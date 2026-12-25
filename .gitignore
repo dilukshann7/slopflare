@@ -4,3 +4,4 @@ dist/
 test/e2e/shots/
 *.log
 .work/
+dist-next/
