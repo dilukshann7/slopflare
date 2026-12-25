@@ -7,6 +7,7 @@ import { ago, dash, dateTime, num } from '../lib/format';
 import { leave } from '../lib/leave';
 import { go } from '../lib/route';
 import { JURISDICTIONS } from '../lib/storage';
+import type { Deployment } from '../lib/releases';
 import type { Bucket, D1Database, KvNamespace, Queue, WorkerScript } from '../lib/types';
 import {
   axisTop, bindingDetail, bindingLabel, BINDINGS, bindingTarget, bucketHours, change, changeBindings, changedElsewhere, fillHours, isSecret, isVariable, lostBindings, nameProblem, newWorker, PERIODS, periodStart, pointTo, STARTERS, targetId,
@@ -14,10 +15,12 @@ import {
 } from '../lib/worker';
 import { BarList } from '../ui/chart';
 import { ask, Async, Badge, Button, Card, Dialog, Empty, ErrorBox, Field, IconButton, Page, SearchBox, Segmented, StaleNote, Switch, Tabs } from '../ui/kit';
+import { PinButton } from '../ui/pin';
 import { toast } from '../ui/toast';
 import { Builds, NoBuilds, useTriggers } from './worker-builds';
 import { checkLive, WorkerEditor } from './worker-editor';
 import { useKeepLogs, WorkerLogs } from './worker-logs';
+import { Releases, useTraffic } from './worker-releases';
 import './workers.css';
 
 const NEEDS = 'Workers Scripts';
@@ -286,7 +289,7 @@ function ChooseSubdomain({ onClose }: { onClose: () => void }) {
   const problem = nameProblem(name);
   const save = useAction(() => call({ method: 'PUT', path: `/accounts/${account.id}/workers/subdomain`, body: { subdomain: name } }), { success: 'Name saved', refresh: [['workers-subdomain', account.id]], needs: NEEDS, onDone: onClose });
   return (
-    <Dialog title="Choose a name on workers.dev" onClose={onClose} onSubmit={() => !problem && save.mutate()} footer={<><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={save.isPending} disabled={!!problem}>Save name</Button></>}>
+    <Dialog title="Choose a name on workers.dev" stay={save.isPending} onClose={() => { if (!save.isPending) onClose(); }} onSubmit={() => !problem && save.mutate()} footer={<><Button disabled={save.isPending} onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={save.isPending} disabled={!!problem}>Save name</Button></>}>
       <Field label="Name" hint={name && problem ? <span className="wk-bad">{problem}</span> : `Your Workers are then reachable below ${name || 'name'}.workers.dev`}><input className="mono" value={name} spellCheck={false} onChange={(e) => setName(e.target.value.trim().toLowerCase())} /></Field>
     </Dialog>
   );
@@ -321,17 +324,18 @@ function CreateWorker({ onClose }: { onClose: () => void }) {
     else done();
   }, { success: `${name} created`, refresh: [['workers', account.id]], needs: NEEDS });
   const publish = useAction(() => call({ method: 'POST', path: `${path}/subdomain`, body: { enabled: true } }), { success: 'Address turned on', refresh: [['worker-subdomain', account.id, name]], needs: NEEDS, onDone: done });
+  const busy = create.isPending;
 
   if (made) {
     return (
-      <Dialog title="Turn on a public address?" onClose={done} onSubmit={() => publish.mutate()} footer={<><Button onClick={done}>Not now</Button><Button type="submit" kind="primary" busy={publish.isPending}>Turn on address</Button></>}>
+      <Dialog key="address" title="Turn on a public address?" stay={publish.isPending} onClose={() => { if (!publish.isPending) done(); }} onSubmit={() => publish.mutate()} footer={<><Button disabled={publish.isPending} onClick={done}>Not now</Button><Button type="submit" kind="primary" busy={publish.isPending}>Turn on address</Button></>}>
         <p className="muted">{name} is deployed, but nobody can reach it yet. With an address on workers.dev, anyone who knows it can open the Worker.</p>
         <div className="inset row"><Globe size={15} className="faint" /><span className="mono break grow">{name}.{subdomain.data}.workers.dev</span></div>
       </Dialog>
     );
   }
   return (
-    <Dialog wide title="Create a Worker" onClose={onClose} onSubmit={() => !problem && create.mutate()} footer={<><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={create.isPending} disabled={!!problem}>Create Worker</Button></>}>
+    <Dialog wide title="Create a Worker" stay={busy} onClose={() => { if (!busy) onClose(); }} onSubmit={() => !problem && create.mutate()} footer={<><Button disabled={busy} onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={busy} disabled={!!problem}>Create Worker</Button></>}>
       <Field label="Name" hint={name && problem ? <span className="wk-bad">{problem}</span> : 'Lowercase letters, numbers and dashes. It cannot be changed later.'}><input className="mono" value={name} placeholder="my-worker" spellCheck={false} onChange={(e) => setName(e.target.value.trim().toLowerCase())} /></Field>
       <fieldset className="wk-starters">
         <legend>Start with</legend>
@@ -369,6 +373,7 @@ function Worker({ name, tab }: { name: string; tab: string }) {
       back={{ label: 'Workers', onClick: () => go('workers') }}
       actions={
         <>
+          <PinButton name={name} to={['workers', name]} />
           {current === 'metrics' && <Segmented label="Period" value={period} onChange={setPeriod} options={(Object.keys(PERIODS) as Period[]).map((id) => [id, PERIODS[id].label])} />}
           {state.data?.enabled && host && <Button title={host} onClick={() => open(host)}>Open <ArrowUpRight size={14} /></Button>}
         </>
@@ -454,25 +459,17 @@ function Metrics({ name, period }: { name: string; period: Period }) {
 
 /* ---------- Deployments ---------- */
 
-interface Deployment {
-  id: string;
-  created_on: string;
-  source: string;
-  author_email?: string;
-  annotations?: Record<string, string>;
-  versions: { version_id: string; percentage: number }[];
-}
-
-const refreshAfterDeploy = (accountId: string, name: string) => [['worker-deployments', accountId, name], ['worker-live', accountId, name], ['worker-settings', accountId, name], ['workers', accountId]];
+const refreshAfterDeploy = (accountId: string, name: string) => [['worker-deployments', accountId, name], ['worker-versions', accountId, name], ['worker-live', accountId, name], ['worker-settings', accountId, name], ['workers', accountId]];
 
 function Deployments({ path, name, tag }: { path: string; name: string; tag?: string }) {
   const account = useAccount();
   const triggers = useTriggers(tag);
   const afterDeploy = [...refreshAfterDeploy(account.id, name), ['worker-code', account.id, name]];
   const query = useApi(['worker-deployments', account.id, name], async () => (await get<{ deployments: Deployment[] }>(`${path}/deployments`, { per_page: 50 })).deployments);
-  const rollback = useAction((d: Deployment) => call({ method: 'POST', path: `${path}/deployments`, body: { strategy: 'percentage', versions: d.versions, annotations: { 'workers/message': `Rollback to deployment ${d.id.slice(0, 8)}` } } }), { success: 'Earlier version is live again', refresh: afterDeploy, needs: NEEDS });
+  const rollback = useTraffic(path, name);
   return (
     <div className="stack">
+      {(query.data || !query.error) && <Releases path={path} name={name} deployments={query.data} />}
       {!!triggers.data?.length && <Builds tag={tag!} triggers={triggers.data} refresh={afterDeploy} />}
       <Card title={<><h2>Deployments</h2>{query.data && query.data.length > 0 && <span className="count">{query.data.length === 50 ? 'Latest 50' : num(query.data.length)}</span>}</>}>
         <Async query={query} needs={NEEDS}>
@@ -489,7 +486,7 @@ function Deployments({ path, name, tag }: { path: string; name: string; tag?: st
                       <td className="muted"><div className="cell" title={d.author_email}>{d.author_email ?? dash}</div></td>
                       <td className="muted" title={dateTime(d.created_on)}>{ago(d.created_on)}</td>
                       <td className="end">{i === 0 ? <Badge status="active" label="Live" /> : <Button disabled={rollback.isPending} onClick={async () => {
-                        if (await ask({ title: 'Roll back to this deployment?', body: `The code and settings from ${dateTime(d.created_on)} replace what is live now. Data in KV, D1 and R2 does not change.`, action: 'Roll back' })) rollback.mutate(d);
+                        if (await ask({ title: 'Roll back to this deployment?', body: `The code and settings from ${dateTime(d.created_on)} replace what is live now. Data in KV, D1 and R2 does not change.`, action: 'Roll back' })) rollback.mutate({ versions: d.versions, seen: list[0].id, message: `Rollback to deployment ${d.id.slice(0, 8)}`, done: 'Earlier version is live again' });
                       }}>Roll back</Button>}</td>
                     </tr>
                   ))}
@@ -608,13 +605,17 @@ function WorkerSettings({ path, name, script }: { path: string; name: string; sc
             {sub.error && <p className="wk-bad">{sub.error.message}</p>}
           </div>
           <Switch label="workers.dev address" checked={sub.data?.enabled ?? false} disabled={!sub.data || toggle.isPending} onChange={async (enabled) => {
-            if (enabled || (await ask({ title: 'Turn off this address?', body: `${host ?? 'The workers.dev address'} stops answering at once. Custom domains and routes keep working.`, action: 'Turn off address' }))) toggle.mutate({ enabled });
+            if (await ask(enabled
+              ? { title: 'Turn on this address?', body: `Everyone on the internet can open ${host ?? 'the workers.dev address'}. It runs the same code with the same data as your own domains, but rules of your domains, such as firewall rules, do not protect it.`, action: 'Make public', safe: true }
+              : { title: 'Turn off this address?', body: `${host ?? 'The workers.dev address'} stops answering at once. Custom domains and routes keep working.${script?.last_deployed_from === 'wrangler' ? ' The next deploy with Wrangler can turn it on again, unless the project says workers_dev = false.' : ''}`, action: 'Turn off address' })) toggle.mutate({ enabled });
           }} />
         </div>
         <div className="setting">
-          <div className="grow"><h3>Preview addresses</h3><p>Every uploaded version gets its own public address, for testing before it goes live</p></div>
+          <div className="grow"><h3>Preview addresses</h3><p>Every version gets its own public address, for testing before it goes live. Workers with Durable Objects have none</p></div>
           <Switch label="Preview addresses" checked={sub.data?.previews_enabled ?? false} disabled={!sub.data || toggle.isPending} onChange={async (previews_enabled) => {
-            if (previews_enabled || (await ask({ title: 'Turn off preview addresses?', body: 'All addresses of single versions stop answering at once.', action: 'Turn off previews' }))) toggle.mutate({ previews_enabled });
+            if (await ask(previews_enabled
+              ? { title: 'Turn on preview addresses?', body: 'Everyone who has the address of a version can open it, also of versions that are not live. A version works with the live data and secrets of this Worker, so what somebody changes there is changed for all. Cloudflare Access can limit who gets in.', action: 'Make public', safe: true }
+              : { title: 'Turn off preview addresses?', body: 'All addresses of single versions stop answering at once.', action: 'Turn off previews' })) toggle.mutate({ previews_enabled });
           }} />
         </div>
         {domains.error && <ErrorBox error={domains.error} retry={() => domains.refetch()} needs={NEEDS} />}
@@ -747,7 +748,7 @@ function CronDialog({ busy, onClose, onSave }: { busy: boolean; onClose: () => v
   const [cron, setCron] = useState('');
   const parts = cron.trim().split(/\s+/);
   return (
-    <Dialog title="Add cron trigger" onClose={onClose} onSubmit={() => parts.length === 5 && onSave(parts.join(' '))} footer={<><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={busy} disabled={parts.length !== 5}>Add trigger</Button></>}>
+    <Dialog title="Add cron trigger" stay={busy} onClose={() => { if (!busy) onClose(); }} onSubmit={() => parts.length === 5 && onSave(parts.join(' '))} footer={<><Button disabled={busy} onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={busy} disabled={parts.length !== 5}>Add trigger</Button></>}>
       <Field label="Cron expression" hint="Minute, hour, day of month, month and weekday, in UTC. For example, */30 * * * * runs every 30 minutes."><input className="mono" value={cron} placeholder="*/30 * * * *" spellCheck={false} onChange={(e) => setCron(e.target.value)} /></Field>
     </Dialog>
   );
@@ -765,8 +766,9 @@ export function SecretDialog({ path, name, secret, taken, refresh, onClose }: { 
     if (!secret && (await get<Settings>(`${path}/settings`)).bindings?.some((b) => b.name === key)) throw new Error(`${key} already exists, so nothing was saved.`);
     await call({ method: 'PUT', path: `${path}/secrets`, body: { name: key, text: value, type: 'secret_text' } });
   }, { success: 'Secret saved', refresh: refresh ?? refreshAfterDeploy(account.id, name), needs: NEEDS, onDone: onClose });
+  const busy = save.isPending;
   return (
-    <Dialog title={secret ? `Replace ${secret}` : 'Add secret'} onClose={onClose} onSubmit={() => ok && save.mutate()} footer={<><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={save.isPending} disabled={!ok}>Save secret</Button></>}>
+    <Dialog title={secret ? `Replace ${secret}` : 'Add secret'} stay={busy} onClose={() => { if (!busy) onClose(); }} onSubmit={() => ok && save.mutate()} footer={<><Button disabled={busy} onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={busy} disabled={!ok}>Save secret</Button></>}>
       {!secret && <Field label="Name" hint={nameHint(key, taken)}><input className="mono" value={key} placeholder="API_KEY" spellCheck={false} onChange={(e) => setKey(e.target.value.trim())} /></Field>}
       <Field label="Value" hint={`${REDEPLOYS} The value cannot be viewed afterwards.`}><textarea rows={3} value={text} spellCheck={false} onChange={(e) => setText(e.target.value)} /></Field>
     </Dialog>
@@ -796,7 +798,7 @@ export function VariableDialog({ old, taken, busy, onClose, onSave }: EditProps)
   }
   const ok = (old || nameOk(key, taken)) && !problem;
   return (
-    <Dialog title={old ? `Edit ${old.name}` : 'Add variable'} onClose={onClose} onSubmit={() => ok && onSave(type === 'json' ? { type, name: key, json } : { type, name: key, text })} footer={<><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={busy} disabled={!ok}>Save variable</Button></>}>
+    <Dialog title={old ? `Edit ${old.name}` : 'Add variable'} stay={busy} onClose={() => { if (!busy) onClose(); }} onSubmit={() => ok && onSave(type === 'json' ? { type, name: key, json } : { type, name: key, text })} footer={<><Button disabled={busy} onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={busy} disabled={!ok}>Save variable</Button></>}>
       {!old && <Field label="Name" hint={nameHint(key, taken)}><input className="mono" value={key} placeholder="ENVIRONMENT" spellCheck={false} onChange={(e) => setKey(e.target.value.trim())} /></Field>}
       <Segmented label="Type" value={type} onChange={setType} options={[['plain_text', 'Text'], ['json', 'JSON']]} />
       <Field label="Value" hint={text && problem ? <span className="wk-bad">{problem}</span> : `${REDEPLOYS} Everyone with access to this account can read it. Use a secret for passwords and keys.`}><textarea rows={5} value={text} spellCheck={false} onChange={(e) => setText(e.target.value)} /></Field>
@@ -840,7 +842,7 @@ export function BindingDialog({ old, taken, busy, onClose, onSave, kinds = Objec
   const choices = useApi(['worker-choices', account.id, type], () => CHOICES[type](`/accounts/${account.id}`), { enabled: !!CHOICES[type] });
   const ok = (old || nameOk(key, taken)) && (!property || !!target) && (!old || target !== targetId(old));
   return (
-    <Dialog title={old ? `Edit ${old.name}` : 'Add binding'} onClose={onClose} onSubmit={() => ok && onSave(pointTo(old, type, key, target))} footer={<><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={busy} disabled={!ok}>Save binding</Button></>}>
+    <Dialog title={old ? `Edit ${old.name}` : 'Add binding'} stay={busy} onClose={() => { if (!busy) onClose(); }} onSubmit={() => ok && onSave(pointTo(old, type, key, target))} footer={<><Button disabled={busy} onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={busy} disabled={!ok}>Save binding</Button></>}>
       {!old && (
         <>
           <Field label="Name" hint={nameHint(key, taken)}><input className="mono" value={key} placeholder="MY_BINDING" spellCheck={false} onChange={(e) => setKey(e.target.value.trim())} /></Field>
@@ -874,7 +876,7 @@ function DomainDialog({ name, refresh, onClose }: { name: string; refresh: strin
   const ok = !!zone && (!label || /^([a-z0-9]([a-z0-9-]*[a-z0-9])?)(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$/.test(label));
   const add = useAction(() => call({ method: 'PUT', path: `/accounts/${account.id}/workers/domains`, body: { hostname, service: name, zone_id: zone!.id, zone_name: zone!.name, enabled: true, previews_enabled: false } }), { success: `${hostname} added`, refresh: [refresh], needs: NEEDS, onDone: onClose });
   return (
-    <Dialog title="Add custom domain" onClose={onClose} onSubmit={() => ok && add.mutate()} footer={<><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={add.isPending} disabled={!ok}>Add domain</Button></>}>
+    <Dialog title="Add custom domain" stay={add.isPending} onClose={() => { if (!add.isPending) onClose(); }} onSubmit={() => ok && add.mutate()} footer={<><Button disabled={add.isPending} onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={add.isPending} disabled={!ok}>Add domain</Button></>}>
       {zones.data && !active.length ? <p className="muted">This account has no active domain yet. Add one under Domains first.</p> : zones.error ? <ErrorBox error={zones.error} bare needs="Zone" /> : (
         <>
           <div className="cols">

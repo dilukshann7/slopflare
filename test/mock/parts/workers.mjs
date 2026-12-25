@@ -115,6 +115,11 @@ function builds({ is, A, q, body, db, ok, fail, paged, hex }) {
   };
   if ((m = is(`GET ${A}/builds/workers/(\\w+)/triggers`))) { ok(own(m[2]) ? db.buildTriggers : []); return true; }
   if ((m = is(`GET ${A}/builds/workers/(\\w+)/builds`))) { paged(own(m[2]) ? db.builds.map((b) => publicly(advance(db, hex, b))) : []); return true; }
+  if (is(`GET ${A}/builds/builds/latest`)) {
+    const tags = (q.get('external_script_ids') ?? '').split(',').filter(Boolean);
+    if (!tags.length || tags.length > 20) { fail(400, 12001, 'Between 1 and 20 external script IDs are needed'); return true; }
+    ok({ builds: Object.fromEntries(tags.filter(own).map((tag) => [tag, publicly(advance(db, hex, db.builds[0]))])) }); return true;
+  }
   if ((m = is(`POST ${A}/builds/workers/(\\w+)/builds/([\\w-]+)/retry`))) return start(db.builds.find((b) => b.build_uuid === m[3]));
   if ((m = is(`POST ${A}/builds/triggers/([\\w-]+)/builds`))) return start(db.builds.find((b) => b.build_trigger_metadata.branch === body.branch));
   if ((m = is(`PUT ${A}/builds/builds/([\\w-]+)/cancel`))) {

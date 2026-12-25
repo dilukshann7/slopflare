@@ -48,7 +48,7 @@
 .wk-log.stored > .wk-log-head, .wk-log.stored .wk-log-row { grid-template-columns: 18px 118px 82px minmax(0, 1fr) 48px 132px; }
 .wk-log-head { min-height: 34px; border-radius: 10px; background: var(--raised); color: var(--ink-2); font-size: 12.5px; }
 .wk-log-row { width: 100%; min-height: 40px; border: 0; border-bottom: 1px solid var(--line); background: none; text-align: left; cursor: pointer; transition: background var(--ease); }
-.wk-log-row:hover { background: #fafbfc; }
+.wk-log-row:hover { background: var(--row-hover); }
 .wk-log-row:focus-visible { outline-offset: -2px; border-radius: 10px; }
 .wk-log-row > svg { color: var(--ink-3); transition: rotate var(--ease); }
 .wk-log-row[aria-expanded='true'] { border-bottom-color: transparent; }
@@ -67,10 +67,10 @@
 .wk-lines { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 12px; margin: 0; font: 12.5px/1.6 var(--mono); }
 .wk-lines div { display: contents; }
 .wk-lines dt { color: var(--ink-3); }
-.wk-lines dt.warn { color: #8a5200; }
+.wk-lines dt.warn { color: var(--warn-ink); }
 .wk-lines dt.error { color: var(--bad-ink); }
 .wk-lines dd { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
-.wk-crash { padding: 10px 14px; border-radius: 11px; background: #fcebea; font: 12.5px/1.6 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.wk-crash { padding: 10px 14px; border-radius: 11px; background: var(--bad-soft); font: 12.5px/1.6 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 .wk-crash b { font-weight: 600; color: var(--bad-ink); }
 .wk-pulse { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--good); animation: wk-pulse 1.6s ease infinite; }
 @keyframes wk-pulse { 50% { opacity: 0.35; } }
@@ -91,7 +91,7 @@
 .wk-files button:hover, .wk-files button[aria-current='true'] { background: var(--hover); color: var(--ink); }
 .wk-files button i { flex: none; width: 7px; height: 7px; margin-left: auto; border-radius: 50%; background: var(--warn); }
 .wk-editor, .wk-files, .wk-cm { --wk-height: max(300px, calc(100vh - 420px)); }
-.wk-cm { height: var(--wk-height); border: 1px solid var(--line-strong); border-radius: 14px; overflow: hidden; }
+.wk-cm { height: var(--wk-height); border: 1px solid var(--field-line); border-radius: 14px; overflow: hidden; }
 .wk-cm:focus-within { border-color: var(--accent); }
 .wk-messages:empty { display: none; }
 .wk-messages { display: flex; flex-direction: column; gap: 10px; padding: 0 14px 12px; }

@@ -3,33 +3,29 @@ import { EditorState, StateEffect, StateField, Text } from '@codemirror/state';
 import { Decoration, keymap, type DecorationSet } from '@codemirror/view';
 import { useQueryClient } from '@tanstack/react-query';
 import { basicSetup, EditorView } from 'codemirror';
-import { CircleAlert, Copy, FileCode, Info, Lock, RotateCcw, Upload } from 'lucide-react';
+import { CircleAlert, Copy, FileCode, GitBranchPlus, Info, Lock, RotateCcw, Upload } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useAccount } from '../lib/account';
 import { call, CfError, copy, get, useAction, useApi } from '../lib/api';
 import type { WorkerScript } from '../lib/types';
 import { useLeaveGuard } from '../lib/leave';
+import { same } from '../lib/tunnel';
 import { contentUpload, errorPlace, isBundled, notLiveReason, readOnlyReason, readSource, sameSource, type Place, type Source } from '../lib/worker';
+import { codeColours } from '../ui/code';
 import { ask, Async, Button, Card, Empty } from '../ui/kit';
 import { toast } from '../ui/toast';
+import { SaveVersion } from './worker-save-version';
 
-export const theme = EditorView.theme({
+export const theme = [codeColours, EditorView.theme({
   '&': { height: '100%', fontSize: '13px', backgroundColor: 'var(--panel)', color: 'var(--ink)' },
   '&.cm-focused': { outline: 'none' },
   '.cm-scroller': { fontFamily: 'var(--mono)', lineHeight: '1.6', fontVariantLigatures: 'none' },
   '.cm-content': { padding: '10px 0' },
-  '.cm-gutters': { backgroundColor: 'var(--panel)', color: '#8b9098', border: '0', paddingLeft: '6px' },
-  '.cm-activeLine': { backgroundColor: '#f6f7f980' },
+  '.cm-gutters': { backgroundColor: 'var(--panel)', color: 'var(--ink-3)', border: '0', paddingLeft: '6px' },
+  '.cm-activeLine': { backgroundColor: 'color-mix(in srgb, var(--raised) 50%, transparent)' },
   '.cm-activeLineGutter': { backgroundColor: 'transparent', color: 'var(--ink)' },
-  '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground': { backgroundColor: '#dfe9c3' },
-  '.cm-selectionMatch': { backgroundColor: '#edf3dd' },
-  '.cm-cursor': { borderLeftColor: 'var(--ink)' },
-  '.cm-wrong': { backgroundColor: '#fcebea' },
-  '.cm-panels': { backgroundColor: 'var(--raised)', color: 'var(--ink)', fontFamily: 'var(--sans)' },
-  '.cm-panels.cm-panels-bottom': { borderTop: '1px solid var(--line)' },
-  '.cm-panel.cm-search': { padding: '8px 10px', fontSize: '13px' },
-  '.cm-tooltip': { border: '0', borderRadius: '11px', overflow: 'hidden', backgroundColor: 'var(--panel)', boxShadow: '0 2px 14px rgb(20 22 15 / 0.16)' },
-}, { dark: false });
+  '.cm-wrong': { backgroundColor: 'var(--bad-soft)' },
+})];
 
 /** Marks the line that Cloudflare complained about, until the text changes there. */
 export const setWrong = StateEffect.define<number | null>();
@@ -108,7 +104,13 @@ function Editor({ path, name, loaded, load, wrangler, draft, keep }: { path: str
   const restored = useRef(draft?.edits ?? {});
   const base = useRef(new Map<string, Text>());
   const jump = useRef<Place | null>(null);
-  const locked = readOnlyReason(source);
+  const noDeploy = readOnlyReason(source);
+  // A version keeps the files that are not text, so such a Worker can still be changed that way.
+  const versionOnly = !!noDeploy && source.esm && source.modules.some((m) => m.name === source.entry && m.text !== undefined);
+  const locked = versionOnly ? null : noDeploy;
+  const [saving, setSaving] = useState(false);
+  /** The version that has exactly what is in the editor now. */
+  const [saved, setSaved] = useState<string | null>(null);
   const module = source.modules.find((m) => m.name === file) ?? source.modules[0];
   const dirty = changed.length > 0;
 
@@ -124,6 +126,7 @@ function Editor({ path, name, loaded, load, wrangler, draft, keep }: { path: str
     base.current = new Map();
     restored.current = {};
     setChanged([]);
+    setSaved(null);
     setWrongFile(null);
     setSource(next);
     setRound((n) => n + 1);
@@ -158,9 +161,10 @@ function Editor({ path, name, loaded, load, wrangler, draft, keep }: { path: str
     for (const [file, text] of Object.entries(edited)) base.current.set(file, toDoc(text));
     setSource(next);
     setChanged((list) => list.filter((file) => read(file) !== (edited[file] ?? '')));
-  }, { refresh: [['worker-deployments', account.id, name], ['worker-live', account.id, name], ['workers', account.id]], needs: 'Workers Scripts' });
+  }, { refresh: [['worker-deployments', account.id, name], ['worker-versions', account.id, name], ['worker-live', account.id, name], ['workers', account.id]], needs: 'Workers Scripts' });
   const save = async () => {
     if (!dirty || locked || deploy.isPending) return;
+    if (versionOnly) return setSaving(true);
     const files = changed.length === 1 ? changed[0] : `${changed.length} files`;
     if (await ask({ title: `Deploy ${name}?`, body: `Your changes to ${files} go live everywhere within seconds.${wrangler ? ' The next deploy from the Wrangler project replaces them.' : ''}`, action: 'Deploy', safe: true })) deploy.mutate(edits());
   };
@@ -193,6 +197,7 @@ function Editor({ path, name, loaded, load, wrangler, draft, keep }: { path: str
         EditorView.contentAttributes.of({ 'aria-label': `Code of ${file}` }),
         EditorView.updateListener.of((u) => {
           if (!u.docChanged) return;
+          setSaved(null);
           const same = u.state.doc.eq(base.current.get(file)!);
           setChanged((list) => (same ? list.filter((n) => n !== file) : list.includes(file) ? list : [...list, file]));
         }),
@@ -209,31 +214,34 @@ function Editor({ path, name, loaded, load, wrangler, draft, keep }: { path: str
     };
   }, [round, module.name]);
 
-  const latest = useRef({ dirty, edits, source });
-  latest.current = { dirty, edits, source };
+  const unsaved = dirty && !saved;
+  const latest = useRef({ unsaved, edits, source });
+  latest.current = { unsaved, edits, source };
   const question = { title: 'Leave without deploying?', body: `Your changes to ${name} are not deployed. Leaving discards them.`, action: 'Discard changes' };
-  const left = useLeaveGuard(() => latest.current.dirty, question, { ...question, title: 'Close without deploying?' });
+  const left = useLeaveGuard(() => latest.current.unsaved, question, { ...question, title: 'Close without deploying?' });
   // Closed without an answer, for example by choosing another account: the changes are there again when this Worker is opened.
   useEffect(() => () => {
-    if (latest.current.dirty && !left.current) keep({ source: latest.current.source, edits: latest.current.edits() });
+    if (latest.current.unsaved && !left.current) keep({ source: latest.current.source, edits: latest.current.edits() });
     else keep(null);
   }, [name]);
 
   return (
     <Card
-      title={<div className="row"><h2>Code</h2><span className="count">{dirty ? 'Not deployed yet' : source.esm ? '' : 'Service worker format'}</span></div>}
+      title={<div className="row"><h2>Code</h2><span className="count">{dirty ? (saved ? `Saved as ${saved}, not deployed` : 'Not deployed yet') : source.esm ? '' : 'Service worker format'}</span></div>}
       actions={
         <>
           {!locked && dirty && <Button disabled={deploy.isPending} onClick={async () => {
             if (await ask({ title: 'Undo all changes?', body: 'The code goes back to what is deployed now.', action: 'Undo changes' })) reset(loaded);
           }}><RotateCcw size={13} /> Undo all</Button>}
           <Button disabled={module.text === undefined} onClick={() => copy(read(module.name), `${module.name} copied`)}><Copy size={13} /> Copy</Button>
-          {!locked && <Button kind="primary" busy={deploy.isPending} disabled={!dirty} title="Ctrl+S" onClick={save}><Upload size={14} /> Deploy</Button>}
+          {!locked && source.esm && <Button kind={versionOnly ? 'primary' : undefined} disabled={!unsaved || deploy.isPending} title="Keeps your code on Cloudflare without deploying it" onClick={() => setSaving(true)}><GitBranchPlus size={14} /> Save as a version</Button>}
+          {!locked && !versionOnly && <Button kind="primary" busy={deploy.isPending} disabled={!dirty} title="Ctrl+S" onClick={save}><Upload size={14} /> Deploy</Button>}
         </>
       }
     >
       <div className="wk-messages">
         {locked && <div className="note-box"><Lock size={15} /><div>{locked}</div></div>}
+        {versionOnly && <div className="note-box"><Info size={15} /><div>This Worker contains files that are not text ({source.modules.filter((m) => m.text === undefined).map((m) => m.name).join(', ')}). They would get lost if you deployed from here. Save your changes as a version instead, which keeps them, and send traffic to it under Deployments.</div></div>}
         {!locked && (wrangler || source.modules.some((m) => m.text !== undefined && isBundled(m.text))) && <div className="note-box"><Info size={15} /><div>This code was built from a project, so it can look different from the original files. The next deploy from that project replaces what you change here.</div></div>}
         {wrong && (
           <div className="error-box wk-error" role="alert">
@@ -253,6 +261,7 @@ function Editor({ path, name, loaded, load, wrangler, draft, keep }: { path: str
         )}
         {module.text === undefined ? <div className="wk-cm"><Empty title="Not a text file">Use Wrangler to download it.</Empty></div> : <div className="wk-cm" ref={host} />}
       </div>
+      {saving && <SaveVersion name={name} source={source} edits={edits()} onSaved={(version, sent) => { if (same(latest.current.edits(), sent)) setSaved(version); }} onClose={() => setSaving(false)} />}
     </Card>
   );
 }
