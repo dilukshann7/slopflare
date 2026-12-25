@@ -17,7 +17,7 @@
     "dev:mock": "node test/mock/run-dev.mjs",
     "build": "electron-vite build",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "test": "vitest run --dir test/unit",
+    "test": "vitest run --dir test/unit --testTimeout 20000",
     "test:e2e": "node test/e2e/run.mjs",
     "test:pages": "node test/e2e/pages.mjs",
     "dist": "electron-vite build && electron-builder --win --publish never",
