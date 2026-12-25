@@ -67,6 +67,17 @@ describe('Tails', () => {
     expect(await tails.start('a', 'w')).toEqual({ error: 'Cloudflare returned an address that is not encrypted.' });
     expect(FakeSocket.all).toHaveLength(0);
   });
+  it('gives the session back when its address cannot be used', async () => {
+    const { tails, deleted } = setup({ url: 'ws://tail.example.com/x' });
+    await tails.start('a', 'w');
+    expect(deleted()).toEqual(['/accounts/a/workers/scripts/w/tails/tail%2F1']);
+  });
+  it('says when Cloudflare sends no address, also where encryption is not asked for', async () => {
+    const { tails, requests } = setup({ secure: false, answer: { ok: true, errors: [], result: { id: 't1' } } });
+    expect(await tails.start('a', { project: 'p', deployment: 'd' })).toEqual({ error: 'Cloudflare returned no address for the log stream.' });
+    expect(requests.at(-1)).toEqual({ method: 'DELETE', path: '/accounts/a/pages/projects/p/deployments/d/tails/t1' });
+    expect(FakeSocket.all).toHaveLength(0);
+  });
   it('allows an unencrypted address only when told so', async () => {
     const { tails } = setup({ url: 'ws://127.0.0.1:1/x', secure: false });
     expect((await tails.start('a', 'w')).id).toBeTruthy();
@@ -106,6 +117,21 @@ describe('Tails', () => {
     await settle();
     expect(deleted()).toHaveLength(1);
     expect(messages.at(-1)).toEqual({ id, kind: 'closed', error: 'The connection to the log stream failed.' });
+  });
+  it('reads the Functions of one Pages deployment, with the same checks', async () => {
+    const { tails, requests, messages, deleted } = setup();
+    const { id, expiresAt } = await tails.start('acc', { project: 'my site', deployment: 'a/../b' });
+    expect(requests).toEqual([{ method: 'POST', path: '/accounts/acc/pages/projects/my%20site/deployments/a%2F..%2Fb/tails', body: { filters: [] } }]);
+    expect(expiresAt).toBeUndefined();
+    const [socket] = FakeSocket.all;
+    expect([socket.url, socket.protocol]).toEqual(['wss://tail.example.com/abc', 'trace-v1']);
+    socket.accept();
+    await tails.stop(id!);
+    await settle();
+    expect(deleted()).toEqual(['/accounts/acc/pages/projects/my%20site/deployments/a%2F..%2Fb/tails/tail%2F1']);
+    expect(messages.map((m) => m.kind)).toEqual(['open', 'closed']);
+    const refused = setup({ url: 'ws://tail.example.com/x' });
+    expect(await refused.tails.start('acc', { project: 'p', deployment: 'd' })).toEqual({ error: 'Cloudflare returned an address that is not encrypted.' });
   });
   it('ignores an ID that it does not know', async () => {
     const { tails, requests } = setup();

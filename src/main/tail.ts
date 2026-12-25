@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { TailEvent, TailMessage } from '../shared/types';
+import type { TailEvent, TailMessage, TailTarget } from '../shared/types';
 import type { CloudflareClient } from './client';
 
 interface Tail {
@@ -7,7 +7,11 @@ interface Tail {
   path: string;
 }
 
-/** Live logs of running Workers. Cloudflare hands out a WebSocket address per session. */
+/** Where Cloudflare starts and ends the log sessions of a Worker or of a Pages deployment. */
+const sessionsOf = (accountId: string, target: TailTarget) =>
+  `/accounts/${encodeURIComponent(accountId)}/${typeof target === 'string' ? `workers/scripts/${encodeURIComponent(target)}` : `pages/projects/${encodeURIComponent(target.project)}/deployments/${encodeURIComponent(target.deployment)}`}/tails`;
+
+/** Live logs of running Workers and Pages Functions. Cloudflare hands out a WebSocket address per session. */
 export class Tails {
   private readonly open = new Map<string, Tail>();
   private over = false;
@@ -19,9 +23,9 @@ export class Tails {
     private readonly send: (message: TailMessage) => void,
   ) {}
 
-  async start(accountId: string, script: string): Promise<{ id?: string; expiresAt?: string; error?: string; status?: number }> {
-    const path = `/accounts/${encodeURIComponent(accountId)}/workers/scripts/${encodeURIComponent(script)}/tails`;
-    const res = await this.client.request<{ id: string; url: string; expires_at?: string }>({ method: 'POST', path, body: { filters: [] } });
+  async start(accountId: string, target: TailTarget): Promise<{ id?: string; expiresAt?: string; error?: string; status?: number }> {
+    const path = sessionsOf(accountId, target);
+    const res = await this.client.request<{ id: string; url?: string; expires_at?: string }>({ method: 'POST', path, body: { filters: [] } });
     if (!res.ok || !res.result) return { error: res.errors[0]?.message ?? 'Cloudflare did not start a log session.', status: res.status };
     const { id: tailId, url, expires_at: expiresAt } = res.result;
     const session = `${path}/${encodeURIComponent(tailId)}`;
@@ -29,7 +33,11 @@ export class Tails {
       await this.client.request({ method: 'DELETE', path: session });
       return { error: 'This login is not in use any more.' };
     }
-    if (this.secure && !(URL.canParse(url) && new URL(url).protocol === 'wss:')) return { error: 'Cloudflare returned an address that is not encrypted.' };
+    if (!url || (this.secure && !(URL.canParse(url) && new URL(url).protocol === 'wss:'))) {
+      // Only a few people can watch at a time, so the place is given back.
+      await this.client.request({ method: 'DELETE', path: session });
+      return { error: url === undefined ? 'Cloudflare returned no address for the log stream.' : 'Cloudflare returned an address that is not encrypted.' };
+    }
 
     const id = randomUUID();
     const socket = new WebSocket(url, 'trace-v1');
