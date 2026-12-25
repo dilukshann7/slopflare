@@ -1,0 +1,119 @@
+/* ---------- Search, filters and tools above a list ---------- */
+.ob-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.ob-bar .search { flex: 0 1 270px; }
+.ob-bar .segmented { flex: none; }
+.ob-tools { display: flex; align-items: center; gap: 2px; margin-left: auto; }
+.ob-group { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--ink-2); }
+
+/* The column that gets all the room that the others leave. */
+.ob-fill { width: 99%; max-width: 0; }
+td.ob-fill.ob-fill > .cell { max-width: none; }
+.ob-fill ~ td { white-space: nowrap; }
+
+/* ---------- One line per request ---------- */
+.ob-runs > .wk-log-head, .ob-runs .wk-log-row { grid-template-columns: 18px 62px minmax(90px, 0.32fr) 82px minmax(0, 1fr) 48px 128px 62px; }
+.ob-runs.long > .wk-log-head, .ob-runs.long .wk-log-row { grid-template-columns: 18px 112px minmax(90px, 0.32fr) 82px minmax(0, 1fr) 48px 128px 62px; }
+.ob-runs.one > .wk-log-head, .ob-runs.one .wk-log-row { grid-template-columns: 18px 62px 82px minmax(0, 1fr) 48px 132px 62px; }
+.ob-runs.one.long > .wk-log-head, .ob-runs.one.long .wk-log-row { grid-template-columns: 18px 112px 82px minmax(0, 1fr) 48px 132px 62px; }
+.ob-took { text-align: right; font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--ink-2); }
+
+.ob-lines { display: flex; flex-direction: column; gap: 2px; font: 12.5px/1.6 var(--mono); }
+.ob-line { display: grid; grid-template-columns: 66px 44px minmax(0, 1fr); gap: 0 10px; padding: 2px 0; }
+.ob-line time, .ob-trail time { color: var(--ink-3); text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ob-line .level, .ob-trail .level { color: var(--ink-3); }
+.ob-line.warn .level, .ob-trail .warn .level { color: var(--warn-ink); }
+.ob-line.error .level, .ob-trail .error .level { color: var(--bad-ink); }
+.ob-line .text { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.ob-line .more { display: flex; flex-wrap: wrap; gap: 0 14px; color: var(--ink-2); font-size: 12px; }
+.ob-line .more i { font-style: normal; color: var(--ink-3); }
+
+/* A name above its value, in as many columns as fit. */
+.ob-facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px 20px; margin: 0; }
+.ob-facts > div { min-width: 0; }
+.ob-facts dt { font-size: 12px; color: var(--ink-2); overflow-wrap: anywhere; }
+.ob-facts dd { margin: 0; font-size: 13px; overflow-wrap: anywhere; user-select: text; }
+.ob-facts dd .mono { font-size: 11.5px; }
+.ob-facts.one { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.ob-facts.one > div { display: grid; grid-template-columns: 112px minmax(0, 1fr); gap: 12px; align-items: baseline; }
+
+/* ---------- Traces ---------- */
+.ob-name { font-size: 12.5px; }
+.ob-long { width: 26%; }
+.ob-time { display: flex; align-items: center; gap: 10px; }
+.ob-time .track { flex: 1; min-width: 40px; height: 6px; border-radius: 3px; background: var(--track); }
+.ob-time i, .ob-today .track i { display: block; height: 100%; min-width: 2px; border-radius: 3px; background: var(--series-1); }
+.ob-time b { width: 62px; font-weight: 400; text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.tile .value .ob-word { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.ob-fall { --ob-name: minmax(180px, 32%); display: flex; flex-direction: column; font-size: 13px; }
+.ob-key { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-bottom: 10px; font-size: 12.5px; color: var(--ink-2); }
+.ob-key span { display: inline-flex; align-items: center; gap: 7px; }
+.ob-key i { width: 10px; height: 10px; border-radius: 3px; }
+.ob-axis, .ob-step { display: grid; grid-template-columns: var(--ob-name) minmax(0, 1fr) 68px; gap: 0 10px; align-items: center; }
+.ob-axis { min-height: 24px; border-bottom: 1px solid var(--line); color: var(--ink-2); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.ob-axis > div { position: relative; height: 18px; }
+.ob-axis > div > span { position: absolute; translate: -50% 0; white-space: nowrap; }
+.ob-axis .start { translate: 0 0; }
+.ob-axis .end { translate: -100% 0; }
+.ob-step:hover { background: var(--row-hover); }
+.ob-step-name { display: flex; align-items: center; min-width: 0; min-height: 30px; }
+.ob-fold { flex: none; display: grid; place-items: center; width: 20px; height: 24px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--ink-3); }
+button.ob-fold { cursor: pointer; }
+button.ob-fold:hover { background: var(--hover); color: var(--ink); }
+.ob-fold svg { transition: rotate var(--ease); }
+.ob-fold[aria-expanded='true'] svg { rotate: 90deg; }
+.ob-pick { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 4px; border: 0; border-radius: 6px; background: none; color: var(--ink); text-align: left; cursor: pointer; }
+.ob-pick svg { flex: none; }
+.ob-pick small { flex: none; color: var(--ink-3); }
+.ob-lane { position: relative; align-self: stretch; cursor: pointer; }
+.ob-lane s { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--line); }
+.ob-lane i { position: absolute; top: 9px; height: 12px; min-width: 2px; border-radius: 3px; }
+.ob-ms { text-align: right; color: var(--ink-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ob-details { grid-column: 1 / -1; margin: 2px 0 10px; padding: 14px 16px; border-radius: 14px; background: var(--raised); }
+.wk-log-open .ob-details { background: var(--panel); }
+.ob-details > p { margin-bottom: 10px; overflow-wrap: anywhere; user-select: text; }
+.ob-fall > .row { margin-top: 12px; }
+.ob-fall > p { margin-top: 12px; }
+
+/* ---------- Issues ---------- */
+.ob-stack { max-height: 340px; overflow-y: auto; }
+.ob-two { display: grid; gap: 22px; grid-template-columns: repeat(auto-fit, minmax(330px, 1fr)); }
+.ob-two h3 { margin-bottom: 10px; font-size: 13px; font-weight: 500; }
+.ob-trail { display: flex; flex-direction: column; gap: 4px; max-height: 320px; overflow-y: auto; margin: 0; padding: 0; list-style: none; font: 12.5px/1.6 var(--mono); }
+.ob-trail li { display: grid; grid-template-columns: 66px 44px minmax(0, 1fr); gap: 0 10px; }
+.ob-trail .text { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.ob-trail .step .text { color: var(--ink-2); }
+.ob-headers { margin-top: 12px; }
+.ob-headers summary { width: max-content; font-size: 13px; color: var(--ink-2); cursor: pointer; }
+.ob-headers dl { margin-top: 10px; }
+
+/* ---------- Recording ---------- */
+.ob-today { display: flex; flex-direction: column; gap: 12px; padding: 14px 18px 16px; }
+.ob-today .tile { padding: 0; background: none; box-shadow: none; }
+.ob-today .track { height: 8px; border-radius: 4px; background: var(--track); }
+.ob-today .track .full { background: var(--bad); }
+.ob-today p { margin-top: auto; }
+.ob-choice { display: flex; align-items: center; gap: 20px; }
+.ob-choice h3 { font-size: 14px; font-weight: 500; }
+.ob-more { gap: 14px; }
+.ob-cost { position: sticky; bottom: 0; z-index: 1; }
+.ob-more .checks { background: var(--field); }
+
+/* ---------- Export ---------- */
+.ob-header { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) auto; gap: 8px; align-items: center; }
+
+/* ---------- Figures of one Worker ---------- */
+.ob-errors { display: flex; flex-direction: column; padding: 0 8px 12px; }
+.ob-errors button { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 14px; align-items: baseline; padding: 8px 12px; border: 0; border-radius: 10px; background: none; color: var(--ink); font-size: 13px; text-align: left; cursor: pointer; transition: background var(--ease); }
+.ob-errors button:hover { background: var(--row-hover); }
+.ob-errors b { font-weight: 500; font-variant-numeric: tabular-nums; }
+
+@media (max-width: 1080px) {
+  .ob-runs > .wk-log-head, .ob-runs .wk-log-row { grid-template-columns: 18px 58px minmax(80px, 0.36fr) 76px minmax(0, 1fr) 40px 122px 52px; }
+  .ob-runs.long > .wk-log-head, .ob-runs.long .wk-log-row { grid-template-columns: 18px 104px minmax(80px, 0.36fr) 76px minmax(0, 1fr) 40px 122px 52px; }
+  .ob-runs.one > .wk-log-head, .ob-runs.one .wk-log-row { grid-template-columns: 18px 58px 76px minmax(0, 1fr) 40px 122px 52px; }
+  .ob-runs.one.long > .wk-log-head, .ob-runs.one.long .wk-log-row { grid-template-columns: 18px 104px 76px minmax(0, 1fr) 40px 122px 52px; }
+}
+@media (forced-colors: active) {
+  .ob-key i, .ob-lane i, .ob-time .track, .ob-today .track { forced-color-adjust: none; }
+}
