@@ -1,4 +1,5 @@
 /** Rules and words for sending email and for the records that prove who sent a message. No requests in here. */
+import type { Filter, FilterField, FilterOp } from './filters.ts';
 import { num } from './format.ts';
 import { ascii } from './tunnel.ts';
 
@@ -127,6 +128,8 @@ const MAIL_STATUS: Record<string, [badge: string, label: string]> = {
   delivered: ['success', 'Delivered'],
   deliveryfailed: ['failed', 'Not delivered'],
   spamrejection: ['failed', 'Stopped as spam'],
+  rejected: ['failed', 'Suppressed'],
+  failed: ['failed', 'Could not be sent'],
 };
 /** Colour and words for the state of a message. States that Cloudflare does not document are shown as it writes them. */
 export const mailStatus = (status: string): [badge: string, label: string] => MAIL_STATUS[status.toLowerCase()] ?? ['pending', inWords(status) || 'Unknown'];
@@ -140,6 +143,30 @@ export function groupMail(events: MailEvent[]): Mail[] {
   }
   return [...groups].map(([key, list]) => ({ ...list.at(-1)!, key, events: list })).sort((a, b) => Date.parse(b.datetime) - Date.parse(a.datetime));
 }
+
+/** What can be looked for among all messages. Cloudflare looks, so it finds also those that are not in the list yet. */
+export const mailFields = (domains: string[]): FilterField[] => [
+  { id: 'status', label: 'State', ops: ['is', 'not'], options: Object.entries({ delivered: 'Delivered', deliveryFailed: 'Not delivered', spamRejection: 'Stopped as spam', rejected: 'Suppressed', failed: 'Could not be sent' }) },
+  { id: 'to', label: 'Recipient', ops: ['is', 'has'], placeholder: 'mia@example.net' },
+  { id: 'from', label: 'Sender', ops: ['is', 'has'], placeholder: 'hello@mail.example.com' },
+  { id: 'subject', label: 'Subject', ops: ['has', 'is'] },
+  { id: 'sendingDomain', label: 'Sending domain', ...(domains.length ? { options: domains.map((d): [string, string] => [d, d]) } : { placeholder: 'mail.example.com' }) },
+];
+const ENDING: Partial<Record<FilterOp, string>> = { is: '', not: '_neq', has: '_like' };
+/** Filters as a part of a GraphQL query. What somebody typed travels as a variable. */
+export function mailFilter(filters: Filter[]): { declare: string; text: string; variables: Record<string, string> } {
+  const known = filters.filter(({ field, op }) => ENDING[op] !== undefined && mailFields([]).some((f) => f.id === field));
+  return {
+    declare: known.map((_, i) => `, $f${i}: string!`).join(''),
+    text: known.length ? `, AND: [${known.map(({ field, op }, i) => `{ ${field}${ENDING[op]}: $f${i} }`).join(', ')}]` : '',
+    variables: Object.fromEntries(known.map(({ op, value }, i) => [`f${i}`, op === 'has' ? `%${value.replace(/[\\%_]/g, '\\$&')}%` : value])),
+  };
+}
+const eventId = (e: MailEvent) => [e.datetime, e.sessionId, e.messageId, e.to, e.status].join(' ');
+/** The events of all loaded pages. Each page starts at the moment at which the one before it ended, so some are in both. */
+export const joinEvents = (pages: MailEvent[][]): MailEvent[] => [...new Map(pages.flat().map((e) => [eventId(e), e])).values()];
+/** Where the next page ends, or undefined if there is none. */
+export const olderThan = (page: MailEvent[], size: number): string | undefined => (page.length < size || page[0].datetime === page.at(-1)!.datetime ? undefined : page.at(-1)!.datetime);
 
 /** An ID with and without its angle brackets, as people copy it either way. */
 export const idForms = (text: string): string[] => { const bare = text.trim().replace(/^<|>$/g, ''); return bare ? [bare, `<${bare}>`] : []; };

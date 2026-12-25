@@ -1,4 +1,5 @@
 // Email sending of the account and its domains, and the checks of DMARC and SPF.
+import { answer } from '../figures.mjs';
 import { SEEDS } from '../seeds.mjs';
 
 const DAY = 86_400_000;
@@ -223,9 +224,11 @@ export function graphql(query, variables, db) {
       event(4, 'lee@example.org', 'News for December', 'spamRejection', 1500, { errorCause: 'spam', errorDetail: 'The message looks like spam', dkim: '', spf: '', dmarc: '' }),
       event(5, 'anna@example.org', 'Sign-in code', 'delivered', 2900),
       event(6, 'sam@example.org', '', 'delivered', 4100),
+      event(7, 'gone@example.net', 'News for December', 'rejected', 5200, { errorCause: 'suppressed', errorDetail: 'The address is on the list of suppressions' }),
+      // More than fit into one answer, so that older ones can be loaded.
+      ...Array.from({ length: 640 }, (_, i) => event(100 + i, `reader${i}@${i % 3 ? 'example.org' : 'example.net'}`, i % 4 ? 'News for November' : 'Your receipt', i % 41 === 7 ? 'deliveryFailed' : 'delivered', 12_000 + i * 47, i % 41 === 7 ? { errorCause: 'hardBounce', errorDetail: '550 5.1.1 No such user' } : {})),
     ];
-    const rows = variables.ids ? events.filter((e) => variables.ids.includes(e.messageId)) : events;
-    return { viewer: { accounts: [{ events: rows }] } };
+    return answer(query, variables, { emailSendingAdaptive: () => events.map(({ datetime, ...d }) => ({ t: Date.parse(datetime), n: 1, d, v: {} })) }, true);
   }
   return undefined;
 }

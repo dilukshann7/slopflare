@@ -1,14 +1,17 @@
-import { ArrowUpRight, Mail as MailIcon, Plus, Send } from 'lucide-react';
+import { keepPreviousData, useInfiniteQuery } from '@tanstack/react-query';
+import { ArrowUpRight, Mail as MailIcon, Plus, RefreshCw, Send } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { REASONS, endOf, sameEntry, suppressions } from '../data/email';
 import { useAccount } from '../lib/account';
 import { bridge, call, CfError, enc, get, graphql, saveAs, useAction, useApi } from '../lib/api';
-import { canSendFrom, chunks, groupMail, idForms, inDays, isAddress, mailStatus, readAddresses, REPUTATION, suspendsAt, type Limits, type MailEvent, type Reputation } from '../lib/email';
+import { canSendFrom, chunks, groupMail, idForms, inDays, isAddress, joinEvents, mailFields, mailFilter, mailStatus, olderThan, readAddresses, REPUTATION, suspendsAt, type Limits, type MailEvent, type Reputation } from '../lib/email';
+import type { Filter } from '../lib/filters';
 import { ago, dash, dateTime, num, percent } from '../lib/format';
 import { createBody, type Resource, type Row } from '../lib/resource';
 import { go } from '../lib/route';
 import { Figures } from '../ui/figures';
-import { Async, Badge, Button, Card, CopyButton, Dialog, Empty, Field, FormError, Page, SearchBox, Segmented } from '../ui/kit';
+import { Filters } from '../ui/filters';
+import { Async, Badge, Button, Card, CopyButton, Dialog, Empty, Field, FormError, IconButton, Page, Segmented } from '../ui/kit';
 import { FormDialog, ResourceCard, useResource } from '../ui/resource';
 import { notAsked, SendingFigures, TestEmail, useLimits, useSendingDomains, Warning } from './email-parts';
 
@@ -253,26 +256,35 @@ function AddMany({ domains, onClose }: { domains: string[]; onClose: () => void 
 const EVENT = 'datetime from to subject status eventType sendingDomain messageId sessionId errorCause errorDetail dkim spf dmarc';
 const LOADED = 500;
 
-async function loadEvents(account: string, days: number, ids?: string[]) {
+async function loadEvents(account: string, { since, until = inDays(0), ids, filters = [] }: { since: string; until?: string; ids?: string[]; filters?: Filter[] }) {
+  const { declare, text, variables } = mailFilter(filters);
   const data = await graphql<{ viewer: { accounts: { events: MailEvent[] }[] } }>(
-    `query EmailMessages($account: string!, $since: Time!, $until: Time!${ids ? ', $ids: [string!]' : ''}) {
+    `query EmailMessages($account: string!, $since: Time!, $until: Time!${ids ? ', $ids: [string!]' : ''}${declare}) {
       viewer { accounts(filter: { accountTag: $account }) {
-        events: emailSendingAdaptive(limit: ${LOADED}, filter: { datetime_geq: $since, datetime_leq: $until${ids ? ', messageId_in: $ids' : ''} }, orderBy: [datetime_DESC]) { ${EVENT} }
+        events: emailSendingAdaptive(limit: ${LOADED}, filter: { datetime_geq: $since, datetime_leq: $until${ids ? ', messageId_in: $ids' : ''}${text} }, orderBy: [datetime_DESC]) { ${EVENT} }
       } }
     }`,
-    { account, since: inDays(-days), until: inDays(0), ...(ids && { ids }) },
+    { account, since, until, ...(ids && { ids }), ...variables },
   );
   return data.viewer.accounts[0]?.events ?? [];
 }
 
+const PERIODS: [string, string][] = [['1', '24 hours'], ['7', '7 days'], ['30', '30 days']];
+
 function Messages() {
-  const account = useAccount();
-  const [id, setId] = useState('');
-  const [text, setText] = useState('');
-  const query = useApi(['email-sending', account.id, 'messages'], () => loadEvents(account.id, 7));
-  const mails = useMemo(() => groupMail(query.data ?? []), [query.data]);
-  const words = text.trim().toLowerCase();
-  const shown = words ? mails.filter((m) => [m.to, m.from, m.subject, m.messageId, mailStatus(m.status)[1]].join(' ').toLowerCase().includes(words)) : mails;
+  const account = useAccount(), domains = useSendingDomains();
+  const [id, setId] = useState(''), [filters, setFilters] = useState<Filter[]>([]);
+  // The range stays the same until another one is chosen, so that older messages fit to those that are there.
+  const [period, setPeriod] = useState(() => ({ days: '7', since: inDays(-7) }));
+  const query = useInfiniteQuery<MailEvent[], CfError, MailEvent[], unknown[], string | undefined>({
+    queryKey: ['email-sending', account.id, 'messages', period.since, filters],
+    queryFn: ({ pageParam }) => loadEvents(account.id, { since: period.since, until: pageParam, filters }),
+    initialPageParam: undefined,
+    getNextPageParam: (page) => olderThan(page, LOADED),
+    select: ({ pages }) => joinEvents(pages),
+    placeholderData: keepPreviousData,
+  });
+  const mails = useMemo(() => groupMail(query.data ?? []), [query.data]), label = PERIODS.find(([days]) => days === period.days)![1];
   return (
     <>
       <Card pad title="What happened to a message">
@@ -281,36 +293,42 @@ function Messages() {
           <Button type="submit" disabled={!id.trim()}>Find message</Button>
         </form>
       </Card>
-      <Figures query={query} what="the messages of the last 7 days" needs="Account Analytics Read">
-        {() => (
-          <Card title={<><h2>Last 7 days</h2>{mails.length > 0 && <span className="count">{num(mails.length)}{query.data!.length === LOADED && '+'}</span>}</>} actions={mails.length > 5 && <SearchBox value={text} onChange={setText} placeholder="Filter messages" />}>
-            {!mails.length ? <Empty title="No messages in the last 7 days">A message shows up here a few minutes after it was sent.</Empty> : !shown.length ? <Empty title={`Nothing matches “${text}”`} action={<Button onClick={() => setText('')}>Clear filter</Button>} /> : (
-              <>
-                <div className="table-wrap">
-                  <table>
-                    <thead><tr><th>To</th><th>Subject</th><th>From</th><th>State</th><th>Sent</th></tr></thead>
-                    <tbody>
-                      {shown.slice(0, 100).map((m) => {
-                        const [badge, label] = mailStatus(m.status);
-                        return (
-                          <tr key={m.key}>
-                            <td><div className="cell" title={m.to}>{m.messageId ? <button className="link" onClick={() => go('email', 'messages', m.messageId)}>{m.to}</button> : m.to}</div></td>
-                            <td><div className="cell" title={m.subject}>{m.subject || <span className="faint">No subject</span>}</div></td>
-                            <td><div className="cell" title={m.from}>{m.from}</div></td>
-                            <td><Badge status={badge} label={label} /></td>
-                            <td className="muted" title={dateTime(m.events[0].datetime)}>{ago(m.events[0].datetime)}</td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-                {(shown.length > 100 || query.data!.length === LOADED) && <p className="table-foot">Only the newest are listed. Use the message ID to find an older one.</p>}
-              </>
-            )}
-          </Card>
-        )}
-      </Figures>
+      <div className="row between wrap">
+        <Filters fields={mailFields(domains.data?.domains.map((d) => d.name) ?? [])} value={filters} onChange={setFilters} />
+        <Segmented label="Period" value={period.days} onChange={(days) => setPeriod({ days, since: inDays(-Number(days)) })} options={PERIODS} />
+      </div>
+      <Card title={<><h2>Messages</h2>{mails.length > 0 && <span className="count">{num(mails.length)}{query.hasNextPage && '+'}</span>}</>} actions={<IconButton label="Load the newest messages" onClick={() => setPeriod({ days: period.days, since: inDays(-Number(period.days)) })}><RefreshCw size={15} className={query.isFetching && !query.isFetchingNextPage ? 'spin' : ''} /></IconButton>}>
+        <Async query={query} rows={8} needs="Account Analytics Read">
+          {() => !mails.length ? <Empty title={filters.length ? 'No message matches' : `No messages in the last ${label}`}>{filters.length ? 'Remove a filter, or choose a longer period. Cloudflare keeps messages for about a month.' : 'A message shows up here a few minutes after it was sent.'}</Empty> : (
+            <>
+              <div className="table-wrap">
+                <table>
+                  <thead><tr><th>To</th><th>Subject</th><th>From</th><th>State</th><th>Sent</th></tr></thead>
+                  <tbody>
+                    {mails.map((m) => {
+                      const [badge, state] = mailStatus(m.status);
+                      return (
+                        <tr key={m.key}>
+                          <td><div className="cell" title={m.to}>{m.messageId ? <button className="link" onClick={() => go('email', 'messages', m.messageId)}>{m.to}</button> : m.to}</div></td>
+                          <td><div className="cell" title={m.subject}>{m.subject || <span className="faint">No subject</span>}</div></td>
+                          <td><div className="cell" title={m.from}>{m.from}</div></td>
+                          <td><Badge status={badge} label={state} /></td>
+                          <td className="muted em-when" title={dateTime(m.events[0].datetime)}>{ago(m.events[0].datetime)}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+              <div className="table-foot">
+                <span>{num(mails.length)} message{mails.length === 1 ? '' : 's'}{query.hasNextPage ? ', the newest of this period' : ` in the last ${label}`}.{filters.some((f) => f.field === 'status') && ' A message can come to another state later. Open it to see all of them.'}</span>
+                {query.hasNextPage && <Button busy={query.isFetchingNextPage} onClick={() => query.fetchNextPage()}>Load older ones</Button>}
+              </div>
+            </>
+          )}
+        </Async>
+        {query.isFetchNextPageError && <p className="wk-bad wk-in-card" role="alert">{query.error?.message}</p>}
+      </Card>
     </>
   );
 }
@@ -319,7 +337,7 @@ const CHECKS = [['spf', 'SPF'], ['dkim', 'DKIM'], ['dmarc', 'DMARC']] as const;
 
 function MessagePage({ id }: { id: string }) {
   const account = useAccount();
-  const query = useApi(['email-sending', account.id, 'message', id], () => loadEvents(account.id, 30, idForms(id)));
+  const query = useApi(['email-sending', account.id, 'message', id], () => loadEvents(account.id, { since: inDays(-30), ids: idForms(id) }));
   const mails = useMemo(() => groupMail(query.data ?? []), [query.data]);
   const [source, setSource] = useState<string | null>(null);
   const [path, setPath] = useState('');
