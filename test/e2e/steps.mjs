@@ -3,7 +3,12 @@
 /** Opens a product the way a person does: its area in the header, then its pill. */
 export async function goTo(ui, area, product) {
   await ui.page.getByRole('navigation', { name: 'Areas' }).getByRole('button', { name: area, exact: true }).click();
-  if (product) await ui.page.getByRole('navigation', { name: area, exact: true }).getByRole('button', { name: product, exact: true }).click();
+  if (!product) return;
+  const row = ui.page.getByRole('navigation', { name: area, exact: true }), place = row.getByRole('button', { name: product, exact: true });
+  await row.waitFor();
+  if (await place.isVisible()) return void (await place.click());
+  await row.getByRole('button', { name: `More in ${area}` }).click();
+  await ui.page.getByRole('group', { name: `More in ${area}` }).getByRole('button', { name: product, exact: true }).click();
 }
 /** Chooses one of the lists of a product, or a part of a domain tab. */
 export const part = (ui, name) => ui.page.getByRole('group', { name: 'Show', exact: true }).getByRole('button', { name, exact: true }).click();

@@ -13,6 +13,7 @@
 .bell-menu .bell-at { flex: none; padding-top: 1px; }
 .bell-wrong { display: flex; gap: 10px; padding: 6px 10px; font-size: 13px; }
 .bell-wrong svg { flex: none; margin-top: 3px; color: var(--warn-ink); }
+.more-menu { position-anchor: --more; width: auto; min-width: 210px; }
 .quick-none { padding: 12px 10px 14px; color: var(--ink-2); font-size: 13px; }
 .quick { display: flex; align-items: center; gap: 11px; width: 100%; padding: 7px 10px; border: 0; border-radius: 13px; background: none; color: inherit; text-align: left; cursor: pointer; transition: background var(--ease); }
 .quick:hover, .quick[aria-current='true'] { background: var(--hover); }

@@ -10,11 +10,10 @@ import { viewOf } from './lib/motion';
 import { go, useRoute } from './lib/route';
 import type { Account } from './lib/types';
 import { groupOf, NAV } from './nav';
-import { AiPlayground } from './pages/ai';
+import { WorkersAi } from './pages/ai-home';
 import { AuditLog } from './pages/audit';
 import { BrowserRun } from './pages/browser-run';
 import { Connect } from './pages/connect';
-import { ContainerPage } from './pages/containers';
 import { D1 } from './pages/d1';
 import { DeviceTests } from './pages/device-tests';
 import { DataLossPrevention } from './pages/dlp';
@@ -30,6 +29,7 @@ import { Lookup } from './pages/lookup';
 import { AccessItem } from './pages/access-pages';
 import { EmailSecurity } from './pages/email-security';
 import { Members } from './pages/members';
+import { Observability } from './pages/observability';
 import { Mesh } from './pages/mesh';
 import { Migration } from './pages/migration';
 import { Palette } from './pages/palette';
@@ -43,13 +43,13 @@ import { ToMarkdown } from './pages/to-markdown';
 import { Trace } from './pages/trace';
 import { Tunnels } from './pages/tunnels';
 import { Workers } from './pages/workers';
-import { WorkflowPage } from './pages/workflows';
 import { UrlScanner } from './pages/url-scanner';
 import { ZonePage } from './pages/zone';
 import { Boundary } from './ui/boundary';
 import { HeroArt } from './ui/hero';
 import { Button, Empty, ErrorBox, HeroSlot, IconButton } from './ui/kit';
 import { Logo } from './ui/logo';
+import { SubNav } from './ui/subnav';
 import { Bell, useWantedPage } from './ui/background';
 import { QuickAccess } from './ui/quick';
 import { closeSettings, SettingsButton } from './ui/settings';
@@ -75,23 +75,6 @@ export function App() {
 /** Turns until everything that somebody asked to refresh is new. What the app loads by itself is not worth a look. */
 function Refresh({ turning, onClick }: { turning: boolean; onClick: () => void }) {
   return <IconButton label="Refresh (F5)" onClick={onClick}><RefreshCw size={15} className={turning ? 'spin' : undefined} /></IconButton>;
-}
-
-/** The products of the current area. They stay while an item is open, so that nothing jumps, and the next product is one click away. */
-function SubNav({ page }: { page: string }) {
-  const group = groupOf(page);
-  if (group.items.length < 2) return null;
-  return (
-    <div className="subnav-bar">
-      <nav key={group.id} className="subnav" aria-label={group.label}>
-        {group.items.map(({ id, label, icon: Icon }) => (
-          <button key={id} className="tab" aria-current={page === id ? 'page' : undefined} onClick={() => go(id)}>
-            <Icon size={15} /> {label}
-          </button>
-        ))}
-      </nav>
-    </div>
-  );
 }
 
 function Shell({ auth, onAuth }: { auth: AuthStatus; onAuth: (status: AuthStatus) => void }) {
@@ -238,9 +221,7 @@ function Shell({ auth, onAuth }: { auth: AuthStatus; onAuth: (status: AuthStatus
 
 function Content({ page, rest }: { page: string; rest: string[] }) {
   const [id, tab, sub, more] = rest;
-  if (page === 'workflows' && tab) return <WorkflowPage name={tab} run={sub} />;
   if (page === 'platforms' && tab) return <PlatformPage namespace={tab} worker={sub} />;
-  if (page === 'containers' && id === 'containers' && tab) return <ContainerPage id={tab} />;
   if (page === 'email') return <EmailSending part={id} id={tab} />;
   if (page === 'device-tests') return <DeviceTests tab={id} id={tab} />;
   if (page === 'dlp') return <DataLossPrevention tab={id} id={tab} />;
@@ -258,6 +239,8 @@ function Content({ page, rest }: { page: string; rest: string[] }) {
       return <Workers name={id} tab={tab} />;
     case 'pages':
       return <PagesProjects name={id} tab={tab} />;
+    case 'observability':
+      return <Observability tab={id} id={tab} />;
     case 'r2':
       return <R2 bucket={id} jurisdiction={tab} />;
     case 'kv':
@@ -267,7 +250,7 @@ function Content({ page, rest }: { page: string; rest: string[] }) {
     case 'browser-run':
       return <BrowserRun />;
     case 'ai':
-      return <AiPlayground />;
+      return <WorkersAi />;
     case 'fine-tunes':
       return <FineTunes id={id} />;
     case 'to-markdown':
