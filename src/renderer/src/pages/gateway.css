@@ -1,0 +1,55 @@
+/* One gateway: figures, stored requests, users and settings. */
+.gw-half { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(min(390px, 100%), 1fr)); align-items: start; }
+.gw-six > .trends { grid-template-columns: repeat(auto-fit, minmax(max(290px, 30%), 1fr)); }
+.gw-line { min-height: 34px; }
+.gw-line h2 { font-size: 16px; }
+.gw-line > label { color: var(--ink-2); white-space: nowrap; }
+.gw-note { align-items: center; }
+.gw-note > svg { margin-top: 0; }
+.gw-center { justify-content: center; }
+.gw-end { justify-content: flex-end; }
+.gw-tools { gap: 6px; }
+.gw-figures td, .gw-log td { white-space: nowrap; }
+.gw-model { max-width: clamp(120px, 20vw, 420px); }
+.gw-log td .cell { max-width: clamp(150px, 26vw, 520px); }
+.gw-result { gap: 6px; }
+.gw-lead { padding: 0 20px 12px; }
+.gw-dates { align-items: flex-end; }
+.gw-dates .field { width: 220px; }
+
+/* The address and the code for an app. */
+.gw-addresses { align-items: start; gap: 14px 22px; }
+.gw-addresses dt { padding-top: 5px; }
+.gw-addresses dt .field { color: var(--ink); min-width: 190px; }
+.gw-addresses dd.stack { padding-top: 24px; }
+.gw-times dt { min-width: 150px; }
+
+/* One request. */
+.gw-facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 12px 20px; margin: 0; padding: 14px 16px; border-radius: 14px; background: var(--raised); }
+.gw-facts dt { font-size: 12.5px; color: var(--ink-2); }
+.gw-facts dd { margin: 0; overflow-wrap: anywhere; user-select: text; }
+.gw-labels { gap: 6px; }
+.gw-labels .tag, .gw-talk .tag { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gw-rating { gap: 4px; }
+.gw-rating .small { margin-right: 4px; }
+.gw-rating .icon-btn[aria-pressed='true'] { background: var(--accent-soft); color: var(--accent-ink); }
+.gw-talk { display: flex; flex-direction: column; gap: 4px; }
+.gw-talk > section { display: grid; grid-template-columns: 70px minmax(0, 1fr); gap: 14px; padding: 12px 14px; border-radius: 14px; }
+.gw-talk > section > h3 { font-size: 12.5px; font-weight: 500; line-height: 1.75; color: var(--ink-2); }
+.gw-talk > section > div { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; min-width: 0; }
+.gw-talk > section > div > * { max-width: 100%; }
+.gw-talk > .user { background: var(--raised); }
+.gw-talk > .answer { background: var(--accent-soft); }
+.gw-talk > .failed { background: var(--bad-soft); }
+.gw-talk summary { cursor: pointer; color: var(--ink-2); overflow-wrap: anywhere; }
+.gw-talk details[open] > summary { margin-bottom: 8px; }
+.gw-talk .answer .ai-code { background: var(--panel); }
+.gw-user .trend-card, .gw-user .card { box-shadow: none; background: var(--raised); }
+.gw-user table { width: 100%; margin: 0; }
+
+/* Room for logs. */
+.gw-track { height: 8px; max-width: 460px; margin-top: 10px; border-radius: 4px; overflow: hidden; background: var(--series-rest); }
+.gw-track i { display: block; height: 100%; min-width: 3px; background: var(--series-1); transition: width 320ms ease; }
+.gw-track.full i { background: var(--bad); }
+.setting p.gw-warn { margin-top: 8px; color: var(--warn-ink); }
+.gw-stored { align-items: flex-start; }
