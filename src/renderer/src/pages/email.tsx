@@ -1,16 +1,16 @@
-import { ArrowUpRight, Mail as MailIcon, Send } from 'lucide-react';
+import { ArrowUpRight, Mail as MailIcon, Plus, Send } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import { REASONS, endOf, suppressions } from '../data/email';
+import { REASONS, endOf, sameEntry, suppressions } from '../data/email';
 import { useAccount } from '../lib/account';
 import { bridge, call, CfError, enc, get, graphql, saveAs, useAction, useApi } from '../lib/api';
 import { canSendFrom, chunks, groupMail, idForms, inDays, isAddress, mailStatus, readAddresses, REPUTATION, suspendsAt, type Limits, type MailEvent, type Reputation } from '../lib/email';
 import { ago, dash, dateTime, num, percent } from '../lib/format';
-import type { Resource, Row } from '../lib/resource';
+import { createBody, type Resource, type Row } from '../lib/resource';
 import { go } from '../lib/route';
 import { Figures } from '../ui/figures';
 import { Async, Badge, Button, Card, CopyButton, Dialog, Empty, Field, FormError, Page, SearchBox, Segmented } from '../ui/kit';
-import { ResourceCard, useResource } from '../ui/resource';
-import { SendingFigures, TestEmail, useLimits, useSendingDomains, Warning } from './email-parts';
+import { FormDialog, ResourceCard, useResource } from '../ui/resource';
+import { notAsked, SendingFigures, TestEmail, useLimits, useSendingDomains, Warning } from './email-parts';
 
 type Part = 'overview' | 'suppressions' | 'messages';
 const PARTS: [Part, string][] = [['overview', 'Overview'], ['suppressions', 'Suppressions'], ['messages', 'Messages']];
@@ -63,7 +63,7 @@ function LimitBody({ limits: { quota, usage, recipient_mode } }: { limits: Limit
           <div className={`bar-track ${usage?.over_quota ? 'full' : ''}`}><i style={{ width: `${Math.min(100, ((usage?.sent ?? 0) / Math.max(1, quota.value)) * 100)}%` }} /></div>
           {usage?.resets_at && <span className="small muted">Starts again {ago(usage.resets_at)}, on {dateTime(usage.resets_at)}</span>}
         </div>
-      ) : <p>Cloudflare set no limit for this account.</p>}
+      ) : <p>Cloudflare has not named a limit for this account yet. New accounts start with a small daily limit.</p>}
       {usage?.over_quota && <Warning title="The limit is reached"><p>Cloudflare refuses further messages until it starts again. Mail to your own confirmed inboxes still works.</p></Warning>}
       <p className="muted small">{recipient_mode === 'verified_only' ? 'Your plan sends only to your own confirmed inboxes. To send to everybody, move to the Workers Paid plan in the Cloudflare dashboard.' : 'You can send to every address. Mail to your own confirmed inboxes does not count.'}</p>
     </div>
@@ -98,7 +98,7 @@ function DomainList() {
   return (
     <Card title={<><h2>Sending domains</h2>{!!query.data?.domains.length && <span className="count">{query.data.domains.length}</span>}</>}>
       <Async query={query} needs="Email Sending Read">
-        {({ domains, unread, more }) => (
+        {({ domains, ...rest }) => (
           <>
             {!domains.length ? <Empty title="No sending domains yet" action={<Button onClick={() => go('zones')}>Open domains</Button>}>Open a domain, then the tab “Email” and the part “Sending”, to set it up for sending.</Empty> : (
               <div className="table-wrap">
@@ -116,7 +116,7 @@ function DomainList() {
                 </table>
               </div>
             )}
-            {(unread > 0 || more) && <p className="table-foot">{[more && 'Only the first 50 domains of the account were checked.', unread > 0 && `${num(unread)} could not be read, for example because your API token does not cover them.`].filter(Boolean).join(' ')}</p>}
+            {notAsked(rest) && <p className="table-foot">{notAsked(rest)}</p>}
           </>
         )}
       </Async>
@@ -130,22 +130,19 @@ function Suppressions() {
   const [reason, setReason] = useState('');
   const [find, setFind] = useState('');
   const [typed, setTyped] = useState('');
-  const [adding, setAdding] = useState(false);
+  const [adding, setAdding] = useState<'one' | 'many' | null>(null);
   const found = useSendingDomains();
-  const names = canSendFrom(found.data?.domains ?? []);
+  // Without all domains, there is nothing to choose from, only a field.
+  const names = notAsked(found.data) ? [] : canSendFrom(found.data?.domains ?? []);
   const query = { ...(reason && { reason }), ...(find && { search: find }) };
   const asked: Resource = { ...suppressions, ...(Object.keys(query).length ? { query } : {}) };
   const list = useResource(asked);
   const rows = list.query.data?.rows;
   const def: Resource = {
     ...asked,
-    ...(asked.query && !rows?.length ? { about: 'No address on the list matches what you chose above.', create: undefined } : { create: { ...suppressions.create!, prepare: (form, ctx) => {
-      const body = suppressions.create!.prepare!(form, ctx) as Row;
-      if (!isAddress(String(body.email ?? ''))) throw new Error('Enter a complete address, such as mia@example.net.');
-      // Cloudflare would leave the old entry as it is and say that all went well.
-      if (rows?.some((r) => r.email.toLowerCase() === body.email.toLowerCase() && (r.scope?.value ?? '') === (body.scope?.value ?? ''))) throw new Error(`${body.email} is on the list already. Edit that entry to change its end or its note.`);
-      return body;
-    } } }),
+    ...(asked.query && !rows?.length && { about: 'No address on the list matches what you chose above.' }),
+    // Added in a window of its own, because the whole list has to be asked first.
+    create: undefined,
     fields: suppressions.fields!.map((f) => (f.path === 'scope.value' && names.length ? { ...f, type: 'select' as const, label: 'Counts for', options: [['', 'All sending domains'], ...names.map((n): [string, string] => [n, `Only mail from ${n}`])], hint: undefined } : f)),
   };
   // Filtering in the list below finds only what was loaded.
@@ -162,10 +159,29 @@ function Suppressions() {
           </form>
         )}
       </div>
-      <ResourceCard key={`${reason} ${find}`} def={def} toolbar={(list.query.data || !list.query.error) && <Button onClick={() => setAdding(true)}>Add many</Button>} />
-      {adding && <AddMany domains={names} onClose={() => setAdding(false)} />}
+      <ResourceCard key={`${reason} ${find}`} def={def} toolbar={(list.query.data || !list.query.error) && <><Button onClick={() => setAdding('many')}>Add many</Button><Button kind="primary" onClick={() => setAdding('one')}><Plus size={15} /> Add suppression</Button></>} />
+      {adding === 'one' && <AddOne fields={def.fields!} onClose={() => setAdding(null)} />}
+      {adding === 'many' && <AddMany domains={names} onClose={() => setAdding(null)} />}
     </>
   );
+}
+
+/** Asks first whether the address is on the list. Cloudflare would leave the old entry as it is and say that all went well. */
+export async function addSuppression(path: string, body: Row) {
+  if (!isAddress(String(body.email ?? ''))) throw new Error('Enter a complete address, such as mia@example.net.');
+  let cursor: string | undefined;
+  do {
+    const { result, resultInfo } = await call<Row[]>({ path, query: { search: body.email, per_page: 1000, cursor } });
+    if (result?.some((r) => sameEntry(r, body))) throw new Error(`${body.email} is on the list already. Edit that entry to change its end or its note.`);
+    cursor = resultInfo?.next_cursor || undefined;
+  } while (cursor);
+  return call({ method: 'POST', path, body });
+}
+
+function AddOne({ fields, onClose }: { fields: NonNullable<Resource['fields']>; onClose: () => void }) {
+  const path = `/accounts/${useAccount().id}/${suppressions.path}`, { label, note, prepare } = suppressions.create!;
+  const add = useAction((body: Row) => addSuppression(path, body), { success: 'Suppression added', refresh: [['resource', path]], needs: 'Email Sending', inline: true, onDone: onClose });
+  return <FormDialog title={label!} note={note} action="Add" mode="create" fields={fields} body={(form) => prepare!(createBody(fields, form), { picked: {} })} send={(body) => add.mutateAsync(body as Row)} onClose={onClose} />;
 }
 
 const PER_CALL = 1000;
@@ -221,7 +237,9 @@ function AddMany({ domains, onClose }: { domains: string[]; onClose: () => void 
       <Field label="Addresses" hint={`One on each line, or a CSV file.${without.length ? ` ${num(without.length)} ${without.length === 1 ? 'line has' : 'lines have'} no address and ${without.length === 1 ? 'is' : 'are'} left out: ${without.slice(0, 3).join(', ').slice(0, 120)}` : ''}`}><textarea rows={8} className="mono" value={text} spellCheck={false} placeholder={'mia@example.net\nlee@example.org'} onChange={(e) => setText(e.target.value)} /></Field>
       <Field label="Or read them from a file"><input type="file" accept=".txt,.csv,.tsv" onChange={async (e) => { const file = e.target.files?.[0]; if (file) setText(await file.text()); }} /></Field>
       <div className="em-sender">
-        <Field label="Counts for"><select value={form.domain} onChange={(e) => setForm({ ...form, domain: e.target.value })}><option value="">All sending domains</option>{domains.map((d) => <option key={d} value={d}>Only mail from {d}</option>)}</select></Field>
+        {domains.length ? (
+          <Field label="Counts for"><select value={form.domain} onChange={(e) => setForm({ ...form, domain: e.target.value })}><option value="">All sending domains</option>{domains.map((d) => <option key={d} value={d}>Only mail from {d}</option>)}</select></Field>
+        ) : <Field label="Only for mail from this domain (optional)" hint="Leave it empty to block the addresses for all sending domains."><input value={form.domain} spellCheck={false} placeholder="mail.example.com" onChange={(e) => setForm({ ...form, domain: e.target.value.trim() })} /></Field>}
         <Field label="Ends"><select value={form.ends} onChange={(e) => setForm({ ...form, ends: e.target.value })}>{suppressions.fields!.find((f) => f.path === 'expires_at')!.options!.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></Field>
       </div>
       <Field label="Note (optional)"><input value={form.note} maxLength={1000} placeholder="Moved from the old newsletter" onChange={(e) => setForm({ ...form, note: e.target.value })} /></Field>

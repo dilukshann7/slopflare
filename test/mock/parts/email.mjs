@@ -10,11 +10,31 @@ const wanted = (name) => [
   { type: 'TXT', name: `cf-bounce._domainkey.${name}`, content: `"${LONG_KEY}"`, ttl: 1 },
 ];
 const dmarcOf = (name) => ({ type: 'TXT', name: `_dmarc.${name}`, content: '"v=DMARC1; p=reject;"', ttl: 1 });
+/** Records have ASCII names, also those of a domain with other letters. */
+const ascii = (name) => new URL(`http://${name}`).hostname;
+/** What the check of the DNS reports, with the codes of the schema. */
+const issuesOf = (name, records) => {
+  const at = (type, n) => records.filter((r) => r.type === type && r.name === n), out = [], add = (code, more) => out.push({ code, ...more });
+  const [mx, spf, dkim] = ['MX', 'TXT', 'TXT'].map((type, i) => wanted(name).filter((r) => r.type === type && (i !== 2) === !r.name.includes('_domainkey')));
+  for (const r of mx) if (!at('MX', r.name).some((x) => x.content === r.content)) add('mx.missing', { missing: r });
+  for (const r of at('MX', mx[0].name)) if (!mx.some((x) => x.content === r.content)) add('mx.foreign', { existing: r });
+  const texts = (r, start) => at('TXT', r.name).filter((x) => x.content.replace(/^"/, '').startsWith(start));
+  const one = (kind, need, have, several) => { if (have.length > 1) add(several, { multiple: have }); else if (!have.length) add(`${kind}.missing`, { missing: need }); };
+  const senders = texts(spf[0], 'v=spf1');
+  one('spf', spf[0], senders, 'spf.multiple');
+  if (senders.length === 1 && senders[0].content !== spf[0].content) add('spf.foreign', { existing: senders[0] });
+  one('dkim', dkim[0], at('TXT', dkim[0].name), 'dkim.conflict');
+  if (!at('CNAME', `_dmarc.${name}`).length) one('dmarc', dmarcOf(name), texts(dmarcOf(name), 'v=DMARC1'), 'dmarc.multiple');
+  for (const r of at('NS', `_domainkey.${name}`)) add('domainkey.delegated', { existing: r });
+  return out;
+};
+/** Refusals that need somebody to clean up the DNS first. */
+const CONFLICTS = { 'mx.foreign': [2008, 'Foreign MX records exist'], 'spf.multiple': [2026, 'Multiple SPF records exist'], 'dmarc.multiple': [2027, 'Multiple DMARC records exist'], 'dkim.conflict': [2027, 'Multiple DKIM records exist'] };
 
 const state = (db, hex, daysAgo) => {
   if (db.mail) return db.mail;
   const domain = (name, days, extra) => ({ tag: hex(`sending ${name}`), name, enabled: true, created: daysAgo(days), modified: daysAgo(days), dkim_selector: 'cf-bounce', return_path_domain: `cf-bounce.${name}`, drop_suppressed_recipients: false, preview_enabled: true, ...extra });
-  db.mail = { domains: { 0: [domain('mail.example.com', 60, { drop_suppressed_recipients: true }), domain('news.example.com', 4)] }, records: {}, list: structuredClone(SEEDS['email/suppressions']), sent: 132, messages: [], dmarc: {}, mode: 'arbitrary', /** Set by a test: the token lacks the permission. */ refused: false };
+  db.mail = { domains: { 0: [domain('mail.example.com', 60, { drop_suppressed_recipients: true }), domain('news.example.com', 4)] }, records: {}, list: structuredClone(SEEDS['email/suppressions']), sent: 132, messages: [], dmarc: {}, mode: 'arbitrary', /** Null in an account that has none yet. */ quota: { unit: 'day', value: 1000 }, /** Set by a test: the token lacks the permission. */ refused: false, /** Set by a test: DMARC records by zone that only the lookup of Cloudflare finds. */ elsewhere: {} };
   // The second one lost a record and has a wrong one.
   db.mail.records['mail.example.com'] = wanted('mail.example.com');
   db.mail.records['news.example.com'] = wanted('news.example.com').slice(1);
@@ -22,15 +42,15 @@ const state = (db, hex, daysAgo) => {
   return db.mail;
 };
 
-export default async function ({ is, A, Z, q, body, method, db, ok, fail, bytes, send, hex, daysAgo }) {
+export default async function ({ is, A, Z, q, body, method, db, ok, fail, paged, bytes, send, hex, daysAgo }) {
   let m;
   const done = () => true;
-  if (!(is(`\\w+ ${A}/email/sending.*`) || is(`\\w+ ${Z}/email/(sending|auth).*`))) return false;
+  if (!(is(`\\w+ ${A}/email/sending.*`) || is(`\\w+ ${Z}/email/(sending|auth).*`) || (is(`GET ${Z}/dns_records`) && q.get('name.exact')?.startsWith('_dmarc.')))) return false;
   const s = state(db, hex, daysAgo);
   const at = (id) => db.zones.findIndex((z) => z.id === id);
   if (s.refused) return done(fail(403, 10_000, 'Authentication error'));
 
-  if (is(`GET ${A}/email/sending/limits`)) return done(ok({ quota: { unit: 'day', value: 1000 }, recipient_mode: s.mode, usage: { sent: s.sent, over_quota: s.sent >= 1000, resets_at: new Date(Math.ceil(Date.now() / DAY) * DAY).toISOString() } }));
+  if (is(`GET ${A}/email/sending/limits`)) return done(ok({ quota: s.quota, recipient_mode: s.mode, usage: s.quota && { sent: s.sent, over_quota: s.sent >= s.quota.value, resets_at: new Date(Math.ceil(Date.now() / DAY) * DAY).toISOString() } }));
   if (is(`GET ${A}/email/sending/reputation`)) return done(ok({
     status: 'warning', status_since: daysAgo(1.4), evaluated_at: daysAgo(0.05), grace_started_at: null,
     active_policy: { complaint: { warning_at: 0.001, at_risk_at: 0.003, minimum_denominator: 500 }, customer_bounce: { warning_at: 0.05, at_risk_at: 0.1, minimum_denominator: 500 }, spam_rejection: { warning_at: 0.05, at_risk_at: 0.1, minimum_denominator: 500 }, suspension_after_hours: 72 },
@@ -94,27 +114,35 @@ export default async function ({ is, A, Z, q, body, method, db, ok, fail, bytes,
 
   /* ---------- Domains ---------- */
 
-  const have = (r) => db.records.some((x) => x.type === r.type && x.name === r.name && x.content === r.content);
-  const addRecords = (zone, name) => {
-    const list = [...wanted(name), ...(db.records.some((r) => r.name === `_dmarc.${name}`) ? [] : [dmarcOf(name)])];
-    db.records.push(...list.filter((r) => !have(r)).map((r) => ({ id: hex(`mail record ${db.records.length} ${r.type} ${r.name} ${r.content}`), proxied: false, proxiable: false, modified_on: daysAgo(0), ...r })));
+  // A name with other letters finds nothing, as at Cloudflare.
+  if ((m = is(`GET ${Z}/dns_records`)) && q.get('name.exact')?.startsWith('_dmarc.')) return done(paged(db.records.filter((r) => r.name === q.get('name.exact'))));
+  const check = (name) => { const errors = issuesOf(name, db.records); return { status: errors.length ? 'misconfigured' : 'ready', records: wanted(name), errors }; };
+  const addRecords = (name) => {
+    const list = issuesOf(name, db.records).flatMap((i) => i.missing ?? []);
+    db.records.push(...list.map((r) => ({ id: hex(`mail record ${db.records.length} ${r.type} ${r.name} ${r.content}`), proxied: false, proxiable: false, modified_on: daysAgo(0), ...r })));
   };
   if ((m = is(`(\\w+) ${Z}/email/sending/subdomains(?:/(\\w+))?(/.*)?`))) {
     const list = (s.domains[at(m[2])] ??= []), rest = m[4] ?? '';
-    if (m[3] === 'preview') return done(ok({ records: [...wanted(body.name), dmarcOf(body.name)] }));
+    if (m[3] === 'preview') return done(ok({ records: [...wanted(ascii(body.name)), dmarcOf(ascii(body.name))], errors: issuesOf(ascii(body.name), db.records) }));
     if (!m[3] && method === 'GET') return done(ok(list));
     if (!m[3]) {
       if (/^blocked\./.test(body.name)) return done(fail(400, 2030, 'Only 30 domains of a zone can be used for email'));
       const row = { tag: hex(`sending ${body.name}`), name: body.name, enabled: true, created: daysAgo(0), modified: daysAgo(0), dkim_selector: 'cf-bounce', return_path_domain: `cf-bounce.${body.name}`, drop_suppressed_recipients: false, preview_enabled: true };
       list.push(row);
-      addRecords(m[2], body.name);
+      addRecords(body.name);
       return done(ok(row));
     }
     const row = list.find((d) => d.tag === m[3]);
     if (!row) return done(fail(404, 2010, 'Sending subdomain not found'));
-    if (rest === '/dns' && method === 'POST') { addRecords(m[2], row.name); return done(ok(wanted(row.name))); }
+    if (rest === '/dns' && method === 'POST') {
+      const conflict = issuesOf(row.name, db.records).map((i) => CONFLICTS[i.code]).find(Boolean);
+      if (conflict) return done(fail(409, ...conflict));
+      addRecords(row.name);
+      return done(ok(check(row.name)));
+    }
+    // The schema does not say that this list contains the DMARC record.
     if (rest === '/dns') return done(ok(wanted(row.name)));
-    if (rest === '/dns/status') return done(ok({ status: wanted(row.name).every(have) ? 'ready' : 'misconfigured', records: wanted(row.name) }));
+    if (rest === '/dns/status') return done(ok(check(row.name)));
     if (rest === '/reputation/complaints') {
       const span = Date.parse(q.get('end_at')) - Date.parse(q.get('start_at'));
       if (!(span > 0 && span <= 7 * DAY)) return done(fail(422, 2011, 'Invalid time window'));
@@ -130,23 +158,25 @@ export default async function ({ is, A, Z, q, body, method, db, ok, fail, bytes,
   if ((m = is(`(GET|PATCH) ${Z}/email/auth/dmarc-reports`))) {
     const zone = db.zones[at(m[2])], set = (s.dmarc[zone.id] ??= { enabled: at(zone.id) === 0 });
     const cloudflare = `mailto:${PREFIX}@dmarc-reports.cloudflare.net`;
-    const main = () => db.records.filter((r) => r.name === `_dmarc.${zone.name}`);
-    if (method === 'GET' && !s.first) { s.first = true; const r = main()[0]; if (r) r.content = `"v=DMARC1; p=none; rua=${cloudflare},mailto:postmaster@example.com"`; }
+    const host = ascii(zone.name), main = () => db.records.filter((r) => r.name === `_dmarc.${host}`);
+    if (method === 'GET' && at(zone.id) === 0 && !s.first) { s.first = true; const r = main()[0]; if (r) r.content = `"v=DMARC1; p=none; rua=${cloudflare},mailto:postmaster@example.com"`; }
     if (method === 'PATCH') {
       Object.assign(set, body);
-      if (body.enabled && !main().length) db.records.push({ id: hex(`dmarc ${zone.id}`), type: 'TXT', name: `_dmarc.${zone.name}`, content: `"v=DMARC1; p=none; rua=${cloudflare}"`, ttl: 1, proxied: false, proxiable: false });
+      if (body.enabled && !main().length) db.records.push({ id: hex(`dmarc ${zone.id}`), type: 'TXT', name: `_dmarc.${host}`, content: `"v=DMARC1; p=none; rua=${cloudflare}"`, ttl: 1, proxied: false, proxiable: false });
       else if (body.enabled && !main()[0].content.includes(PREFIX)) main()[0].content = main()[0].content.replace('rua=', `rua=${cloudflare},`);
     }
     const some = (test) => db.records.filter((r) => r.type === 'TXT' && test(r)).map(({ id, type, name, content, ttl }) => ({ id, type, name, content, ttl, resolved: null }));
     // The schema does not say that these lists hold only the records of the domain itself.
-    const own = (r) => r.name.endsWith(`.${zone.name}`), dmarc = some((r) => r.name === `_dmarc.${zone.name}`);
+    const own = (r) => r.name.endsWith(`.${host}`), dmarc = some((r) => r.name === `_dmarc.${host}`);
+    const found = dmarc.length ? undefined : s.elsewhere[zone.id];
     return done(ok({
       enabled: set.enabled, skip_wizard: true, rua_prefix: PREFIX, zone_id: zone.id, approved_sources: [], created_at: daysAgo(90), modified_at: daysAgo(9),
-      ...(dmarc.length > 1 ? { status: 'multiple-dmarc-reports' } : !dmarc.length ? { status: 'missing-dmarc-report' } : {}),
+      ...(dmarc.length > 1 ? { status: 'multiple-dmarc-reports' } : !dmarc.length && !found ? { status: 'missing-dmarc-report' } : {}),
       records: {
-        dmarc_records: [...some((r) => own(r) && r.name.startsWith('_dmarc.') && r.name !== `_dmarc.${zone.name}`), ...dmarc], spf_records: some((r) => (r.name === zone.name || own(r)) && r.content.includes('v=spf1')), bimi_records: [],
-        dkim_records: some((r) => r.name.endsWith(`_domainkey.${zone.name}`)), cname_dmarc_records: [], cname_spf_records: [{ id: hex(`site ${zone.id}`), type: 'CNAME', name: zone.name, content: 'my-site.pages.dev', ttl: 1, resolved: [] }],
-        cname_dkim_records: at(zone.id) === 0 ? [{ id: hex('dkim alias'), type: 'CNAME', name: `s1._domainkey.${zone.name}`, content: 's1.domainkey.newsletter.example.net', ttl: 1, resolved: [`"${LONG_KEY}"`] }] : [],
+        ...(found ? { resolved_dmarc_records: [{ name: `_dmarc.${host}`, content: found }] } : {}),
+        dmarc_records: [...some((r) => own(r) && r.name.startsWith('_dmarc.') && r.name !== `_dmarc.${host}`), ...dmarc], spf_records: some((r) => (r.name === host || own(r)) && r.content.includes('v=spf1')), bimi_records: [],
+        dkim_records: some((r) => r.name.endsWith(`_domainkey.${host}`)), cname_dmarc_records: [], cname_spf_records: [{ id: hex(`site ${zone.id}`), type: 'CNAME', name: host, content: 'my-site.pages.dev', ttl: 1, resolved: [] }],
+        cname_dkim_records: at(zone.id) === 0 ? [{ id: hex('dkim alias'), type: 'CNAME', name: `s1._domainkey.${host}`, content: 's1.domainkey.newsletter.example.net', ttl: 1, resolved: [`"${LONG_KEY}"`] }] : [],
       },
     }));
   }
@@ -156,9 +186,10 @@ export default async function ({ is, A, Z, q, body, method, db, ok, fail, bytes,
     return done(ok({
       domain: 'example.com', record: record.content, total_lookups: 9,
       components: [
-        { type: 'INCLUDE', value: '_spf.example.net', result: 'pass', lookup_count: 4, nested: { domain: '_spf.example.net', record: 'v=spf1 ip4:192.0.2.0/24 include:old.example.net -all', total_lookups: 3, components: [{ type: 'IP4', value: '192.0.2.0/24', result: 'pass', lookup_count: 0 }, { type: 'INCLUDE', value: 'old.example.net', result: 'pass', lookup_count: 1 }, { type: 'ALL', result: 'fail', lookup_count: 0 }], errors: [{ code: 'spf_not_found', domain: 'old.example.net', message: 'no SPF record found' }] } },
-        { type: 'MX', value: '', result: 'pass', lookup_count: 1 },
-        { type: 'ALL', value: '', result: 'soft_fail', lookup_count: 0 },
+        // Every part is written as in the record, except the addresses.
+        { type: 'INCLUDE', value: 'include:_spf.example.net', result: 'pass', lookup_count: 4, nested: { domain: '_spf.example.net', record: 'v=spf1 ip4:192.0.2.0/24 include:old.example.net a -all', total_lookups: 3, components: [{ type: 'IP4', value: '192.0.2.0/24', result: 'pass', lookup_count: 0 }, { type: 'INCLUDE', value: 'include:old.example.net', result: 'pass', lookup_count: 1 }, { type: 'A', value: 'a', result: 'pass', lookup_count: 1 }, { type: 'ALL', value: '-all', result: 'fail', lookup_count: 0 }], errors: [{ code: 'spf_not_found', domain: 'old.example.net', message: 'no SPF record found' }] } },
+        { type: 'MX', value: 'mx', result: 'pass', lookup_count: 1 },
+        { type: 'ALL', value: '~all', result: 'soft_fail', lookup_count: 0 },
       ],
     }));
   }

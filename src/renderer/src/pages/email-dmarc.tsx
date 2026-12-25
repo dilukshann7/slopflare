@@ -2,9 +2,10 @@ import { ArrowUpRight, CircleCheck, CircleX, TriangleAlert } from 'lucide-react'
 import { useState } from 'react';
 import { useAccount } from '../lib/account';
 import { bridge, call, enc, get, getAll, graphql, useAction, useApi } from '../lib/api';
-import { checkedByDay, groupRecords, isStricter, lastDays, MAX_LOOKUPS, POLICIES, policyOf, readDmarc, recordsFor, reportProblem, sources, spfFindings, spfParts, spfResult, spfWho, unquote, WATCH_ONLY, withPolicy, type AuthKind, type AuthRecord, type AuthRecords, type Policy, type SourceRow, type Spf } from '../lib/email';
+import { alsoBelow, checkedByDay, dmarcElsewhere, groupRecords, isStricter, lastDays, MAX_LOOKUPS, POLICIES, policyOf, readDmarc, recordsFor, reportProblem, reportsSay, sources, spfFindings, spfParts, spfResult, spfWho, unquote, WATCH_ONLY, withPolicy, type AuthKind, type AuthRecord, type AuthRecords, type Policy, type SourceRow, type Spf } from '../lib/email';
 import { num, percent } from '../lib/format';
 import { go } from '../lib/route';
+import { ascii } from '../lib/tunnel';
 import type { DnsRecord, Zone } from '../lib/types';
 import { LineChart } from '../ui/chart';
 import { Figures, Tile } from '../ui/figures';
@@ -19,6 +20,8 @@ interface Reports {
   records?: AuthRecords;
 }
 interface Props { zone: Zone; data: Reports }
+/** Another DNS provider answers for the domain, so records at Cloudflare do not count. */
+const isPartial = (zone: Zone) => zone.type === 'partial';
 
 const useRefresh = (zone: Zone) => [['email', zone.id, 'dmarc'], ['dns', zone.id]];
 const openDns = (zone: Zone) => go('zones', zone.id, 'dns');
@@ -56,8 +59,8 @@ export function DmarcAndSpf({ zone }: { zone: Zone }) {
 
 function PolicyCard({ zone, data }: Props) {
   const [changing, setChanging] = useState(false);
-  const { own, aliases } = recordsFor(data.records, 'dmarc', zone.name);
-  const name = `_dmarc.${zone.name}`, path = `/zones/${zone.id}/dns_records`;
+  const { own, aliases } = recordsFor(data.records, 'dmarc', zone.name), elsewhere = dmarcElsewhere(data, zone.name);
+  const name = `_dmarc.${ascii(zone.name)}`, path = `/zones/${zone.id}/dns_records`;
   const add = useAction(async () => {
     const there = await getAll<DnsRecord>(path, { 'name.exact': name }, 100);
     if (there.length) throw new Error(`There is a record at ${name} already, so nothing was added. Refresh to see it.`);
@@ -67,14 +70,28 @@ function PolicyCard({ zone, data }: Props) {
     if (await ask({ title: 'Add a DMARC record that only watches?', body: <><p>The app adds this record to your DNS. It asks other mail servers to change nothing, so no mail is lost.</p><p className="mono break" style={{ marginTop: 10 }}>TXT {name} {unquote(WATCH_ONLY)}</p></>, action: 'Add DMARC record', safe: true })) add.mutate();
   };
   const one = own.length === 1 && !aliases.length ? own[0] : undefined;
-  const dmarc = readDmarc((one ?? own[0])?.content ?? aliases[0]?.resolved?.find((t) => readDmarc(t).valid) ?? '');
+  const dmarc = readDmarc((one ?? own[0])?.content ?? aliases[0]?.resolved?.find((t) => readDmarc(t).valid) ?? elsewhere?.content ?? '');
   const policy = policyOf(dmarc.policy);
   const count = own.length + aliases.length;
+  /** Nobody asks Cloudflare for these records. */
+  const idle = isPartial(zone) && count > 0;
   return (
-    <Card title={<><h2>Mail that fails the check</h2>{count === 1 && dmarc.valid && <Badge status={dmarc.policy === 'none' ? 'warning' : 'active'} label={policy!.title} />}</>} actions={one && dmarc.valid && <Button onClick={() => setChanging(true)}>Change policy</Button>}>
+    <Card title={<><h2>Mail that fails the check</h2>{((count === 1 && !idle) || (elsewhere && !elsewhere.several)) && dmarc.valid && <Badge status={dmarc.policy === 'none' ? 'warning' : 'active'} label={policy!.title} />}</>} actions={one && !idle && dmarc.valid && <Button onClick={() => setChanging(true)}>Change policy</Button>}>
       <div className="card-body stack tight">
         <p className="muted">DMARC tells other mail servers what to do with messages that say they come from {zone.name} but do not pass the check of SPF or DKIM.</p>
-        {!count ? (
+        {idle ? (
+          <Warning title="The DMARC record at Cloudflare does not count"><p>Another DNS provider answers for {zone.name}, and only its records count. Look there for a TXT record with the name {name}.</p></Warning>
+        ) : elsewhere?.several ? (
+          <Warning title="There is more than one DMARC record"><p>Mail servers then ignore all of them. They are not in this DNS. Keep one and delete the others {isPartial(zone) ? `at the DNS provider of ${zone.name}` : `where ${name} is managed`}.</p></Warning>
+        ) : elsewhere ? (
+          <>
+            {dmarc.valid && <p><strong>p={dmarc.policy}.</strong> {policy!.text}</p>}
+            {elsewhere.content && <p className="mono break">{unquote(elsewhere.content)}</p>}
+            <p>There is a DMARC record for {zone.name}, but not in this DNS. Change it {isPartial(zone) ? 'at your other DNS provider' : `where ${name} is managed, for example at a DMARC service`}.</p>
+          </>
+        ) : !count && isPartial(zone) ? (
+          <Warning title={data.enabled === undefined ? 'The app cannot see the DMARC record' : 'There is no DMARC record'}><p>Another DNS provider answers for {zone.name}, and only its records count. {data.enabled === undefined ? 'Look there for' : 'To start, add'} a TXT record with the name {name}{data.enabled !== undefined && <> and the value <span className="mono">{unquote(WATCH_ONLY)}</span></>}.</p></Warning>
+        ) : !count ? (
           <>
             <Warning title="There is no DMARC record"><p>Anybody can send mail that looks like yours, and you do not learn about it. Start with a record that only watches.</p></Warning>
             <div><Button kind="primary" busy={add.isPending} onClick={start}>Add DMARC record</Button></div>
@@ -106,8 +123,7 @@ function PolicyDialog({ zone, record: opened, reports, onClose }: { zone: Zone; 
   const [policy, setPolicy] = useState<Policy>(now);
   const [sure, setSure] = useState(false);
   const stricter = isStricter(now, policy), next = policyOf(policy)!;
-  const figures = useSenders(zone, '30', !!reports);
-  const total = figures.data?.reduce((n, s) => n + s.total, 0) ?? 0, failed = total - (figures.data?.reduce((n, s) => n + s.dmarc, 0) ?? 0);
+  const figures = useSenders(zone, '30', !!reports), below = alsoBelow(record, zone.name);
   const save = useAction(async () => {
     const path = `/zones/${zone.id}/dns_records/${enc(record.id)}`;
     const current = await get<DnsRecord>(path);
@@ -130,12 +146,11 @@ function PolicyDialog({ zone, record: opened, reports, onClose }: { zone: Zone; 
         <>
           <Warning title={stricter ? 'Your own mail can get lost' : 'This protects your name less'}>
             <p>{next.before}</p>
-            {stricter && (reports
-              ? total > 0 && <p>In the last 30 days, {num(failed)} of {num(total)} messages did not pass. {failed ? 'Look at “Who sends as this domain” to find out which of them are yours.' : ''}</p>
-              : <p>{reports === false ? 'The reports are off, so you cannot see whether your own mail passes. Turn them on first and wait for a few weeks.' : 'The app cannot read the reports, so it cannot tell whether your own mail passes. Look at them in the Cloudflare dashboard first.'}</p>)}
+            {below && <p>{below}</p>}
+            {stricter && <p>{reportsSay(reports, figures)}</p>}
             {now === 'none' && policy === 'reject' && <p>Use “Move to spam” for a few weeks before you refuse mail.</p>}
           </Warning>
-          {stricter && <label className="check"><input type="checkbox" checked={sure} onChange={(e) => setSure(e.target.checked)} /> I know every service that sends as {zone.name}, and its mail passes the check</label>}
+          {stricter && <label className="check"><input type="checkbox" checked={sure} onChange={(e) => setSure(e.target.checked)} /> I know every service that sends as {zone.name}{below && ' or as a name below it'}, and its mail passes the check</label>}
           <p className="small muted break">New record: <span className="mono">{preview(record.content!, policy)}</span></p>
         </>
       )}
@@ -149,13 +164,13 @@ const preview = (content: string, policy: Policy) => { try { return unquote(with
 
 function ReportsCard({ zone, data }: Props) {
   const own = `${data.rua_prefix}@`;
-  const { own: records, aliases } = recordsFor(data.records, 'dmarc', zone.name);
-  const to = [...new Set([...records.map((r) => r.content ?? ''), ...aliases.flatMap((r) => r.resolved ?? [])].flatMap((content) => readDmarc(content).reports))];
+  const { own: records, aliases } = recordsFor(data.records, 'dmarc', zone.name), elsewhere = dmarcElsewhere(data, zone.name);
+  const to = [...new Set([...records.map((r) => r.content ?? ''), ...aliases.flatMap((r) => r.resolved ?? []), elsewhere?.content ?? ''].flatMap((content) => readDmarc(content).reports))];
   const has = records.length + aliases.length > 0;
   const change = useAction((enabled: boolean) => call({ method: 'PATCH', path: `/zones/${zone.id}/email/auth/dmarc-reports`, body: { enabled } }), { success: (on) => (on ? 'DMARC reports turned on' : 'DMARC reports turned off'), refresh: useRefresh(zone), needs: 'Zone Settings' });
   const toggle = async (on: boolean) => {
     const yes = await ask(on
-      ? { title: `Turn on DMARC reports for ${zone.name}?`, body: <><p>{aliases.length ? 'Your DMARC record is a CNAME. Look at its target afterwards: the address of Cloudflare has to be there.' : has ? 'Cloudflare adds its own address to your DMARC record, beside the addresses that are there.' : 'Cloudflare adds a DMARC record with its own address to your DNS. Look at its policy afterwards: “p=none” is a safe start.'} Other mail servers then send their reports about {zone.name} to Cloudflare.</p><p style={{ marginTop: 10 }}>The first figures can take up to 24 hours.</p></>, action: 'Turn on reports', safe: true }
+      ? { title: `Turn on DMARC reports for ${zone.name}?`, body: <><p>{aliases.length ? 'Your DMARC record is a CNAME. Look at its target afterwards: the address of Cloudflare has to be there.' : elsewhere ? 'Your DMARC record is not in this DNS. Look at it afterwards: the address of Cloudflare has to be there.' : isPartial(zone) ? `Another DNS provider answers for ${zone.name}. The address of Cloudflare has to be in the DMARC record there, so add it afterwards.` : has ? 'Cloudflare adds its own address to your DMARC record, beside the addresses that are there.' : 'Cloudflare adds a DMARC record with its own address to your DNS. Look at its policy afterwards: “p=none” is a safe start.'} Other mail servers then send their reports about {zone.name} to Cloudflare.</p><p style={{ marginTop: 10 }}>The first figures can take up to 24 hours.</p></>, action: 'Turn on reports', safe: true }
       : { title: `Turn off DMARC reports for ${zone.name}?`, body: 'Cloudflare stops reading the reports, so you no longer see who sends as this domain. The policy stays. Look in DNS whether the address of Cloudflare is still in the DMARC record.', action: 'Turn off reports' });
     if (yes) change.mutate(on);
   };
@@ -172,9 +187,9 @@ function ReportsCard({ zone, data }: Props) {
           <>
             <h3 className="em-title">Addresses that get the reports</h3>
             <ul className="em-list">{to.map((a) => <li key={a}><span className="mono break">{a}</span>{data.rua_prefix && a.startsWith(own) && <span className="small muted">Cloudflare</span>}</li>)}</ul>
-            <p className="small muted">They stand behind “rua” in the DMARC record. <EditInDns zone={zone} name={`_dmarc.${zone.name}`} /></p>
+            <p className="small muted">They stand behind “rua” in the DMARC record. {!elsewhere && <EditInDns zone={zone} name={`_dmarc.${zone.name}`} />}</p>
           </>
-        ) : <p className="small muted">{has ? 'The DMARC record names no address, so nobody gets reports now.' : 'Without a DMARC record, nobody gets reports.'}</p>}
+        ) : <p className="small muted">{elsewhere && !elsewhere.content ? 'The DMARC record is not in this DNS, so the app cannot show who gets the reports.' : has || elsewhere ? 'The DMARC record names no address, so nobody gets reports now.' : 'Without a DMARC record, nobody gets reports.'}</p>}
       </div>
     </Card>
   );
@@ -248,6 +263,8 @@ function SpfCard({ zone, data }: Props) {
         <p className="muted">SPF lists the servers that may send mail as {zone.name}. Other mail servers read it for every message.</p>
         {!record && aliases[0] ? (
           <><p className="mono break">{unquote(aliases[0].resolved!.find((t) => /v=spf1/i.test(t))!)}</p><p>This record comes from {aliases[0].content || 'the target of a CNAME'}. It is checked and changed there.</p></>
+        ) : !record && isPartial(zone) ? (
+          <p>Another DNS provider answers for {zone.name}, so the app cannot see the SPF record. Look for it there.</p>
         ) : !record ? (
           <Warning title="There is no SPF record"><p>Mail servers cannot tell which servers are yours. If you send mail, ask your mail provider for the record and add it in DNS as TXT. If this domain never sends mail, add “v=spf1 -all”, which allows nobody. <EditInDns zone={zone} name={`the SPF record of ${zone.name}`} /></p></Warning>
         ) : (
@@ -263,7 +280,7 @@ function SpfCard({ zone, data }: Props) {
                     <div className="inset flush"><div className="table-wrap">
                       <table className="plain">
                         <thead><tr><th>Who</th><th>Result</th><th className="num">Lookups</th></tr></thead>
-                        <tbody>{spfParts(spf).map((p, i) => <tr key={i}><td className="break"><div style={{ paddingLeft: p.depth * 18 }}>{spfWho(p, zone.name)}</div></td><td>{spfResult(p.result)}</td><td className="num">{p.lookup_count ? num(p.lookup_count) : ''}</td></tr>)}</tbody>
+                        <tbody>{spfParts(spf).map((p, i) => <tr key={i}><td className="break"><div style={{ paddingLeft: p.depth * 18 }}>{spfWho(p, p.domain || zone.name)}</div></td><td>{spfResult(p.result)}</td><td className="num">{p.lookup_count ? num(p.lookup_count) : ''}</td></tr>)}</tbody>
                       </table>
                     </div></div>
                   )}
@@ -283,6 +300,7 @@ function SpfCard({ zone, data }: Props) {
 const KINDS: [AuthKind, string, string][] = [['dmarc', 'DMARC', 'What to do with mail that fails'], ['spf', 'SPF', 'Which servers may send'], ['dkim', 'DKIM', 'Keys that check signatures']];
 
 function RecordsCard({ zone, data }: Props) {
+  const elsewhere = dmarcElsewhere(data, zone.name);
   const rows = KINDS.flatMap(([kind, title, text]) => { const { own, aliases, below } = recordsFor(data.records, kind, zone.name), list = [...own, ...aliases, ...below]; return (list.length ? list : [undefined]).map((r, i) => ({ kind, title, text, r, first: !i })); });
   return (
     <Card title="Records" actions={<Button onClick={() => openDns(zone)}>Open DNS</Button>}>
@@ -293,7 +311,7 @@ function RecordsCard({ zone, data }: Props) {
             {rows.map(({ kind, title, text, r, first }, i) => (
               <tr key={r?.id ?? `${kind} ${i}`}>
                 <td>{first && <><b>{title}</b><div className="small muted">{text}</div></>}</td>
-                {r ? <><td className="mono break">{r.name}</td><td className="mono break"><span className="em-long" title={unquote(r.content ?? '')}>{r.type === 'CNAME' && <span className="faint">CNAME </span>}{unquote(r.content ?? '')}</span></td><td className="end"><EditInDns zone={zone} name={r.name} /></td></> : <td colSpan={3} className="muted">{kind === 'dkim' ? 'None. The service that sends your mail tells you which record to add.' : 'None'}</td>}
+                {r ? <><td className="mono break">{r.name}</td><td className="mono break"><span className="em-long" title={unquote(r.content ?? '')}>{r.type === 'CNAME' && <span className="faint">CNAME </span>}{unquote(r.content ?? '')}</span></td><td className="end"><EditInDns zone={zone} name={r.name} /></td></> : <td colSpan={3} className="muted">{isPartial(zone) || (kind === 'dmarc' && elsewhere) ? 'None in this DNS' : kind === 'dkim' ? 'None. The service that sends your mail tells you which record to add.' : 'None'}</td>}
               </tr>
             ))}
           </tbody>

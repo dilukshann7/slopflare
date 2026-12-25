@@ -24,8 +24,14 @@ export interface SendingDomain {
 /** Every domain is asked for its own list, so a large account shows only the first ones. */
 const ZONES = 50;
 
+/** What is missing in the list of the whole account, in words. */
+export const notAsked = ({ more, unread }: { more?: boolean; unread?: number } = {}) => [more && `Only the first ${ZONES} domains of the account were checked.`, !!unread && `${num(unread)} could not be read, for example because your API token does not cover them.`].filter(Boolean).join(' ');
+
+/** The sending domains of one domain. */
+export const useZoneSending = (zoneId?: string) => useApi(['email', zoneId, 'sending', 'list'], async () => (await get<SendingDomain[] | null>(`/zones/${zoneId}/email/sending/subdomains`)) ?? [], { enabled: !!zoneId });
+
 /** The sending domains of all active domains of the account. */
-export function useSendingDomains() {
+export function useSendingDomains(enabled = true) {
   const account = useAccount();
   const zones = useZones();
   const active = zones.data?.filter((z) => z.status === 'active');
@@ -37,7 +43,7 @@ export function useSendingDomains() {
     }
     if (errors.length && errors.length === asked.length) throw errors[0];
     return { domains, unread: errors.length, more: active!.length > ZONES };
-  }, { enabled: !!active });
+  }, { enabled: enabled && !!active });
   return zones.error && !zones.data ? { ...query, data: undefined, error: zones.error, refetch: zones.refetch as () => unknown } : query;
 }
 
@@ -52,10 +58,10 @@ export function Warning({ title, children }: { title: string; children?: ReactNo
 
 /* ---------- DNS records ---------- */
 
-const PRESENCE = { there: ['active', 'In your DNS'], missing: ['failed', 'Missing'], different: ['warning', 'Different value'] } as const;
+const PRESENCE = { there: ['active', 'In your DNS'], missing: ['failed', 'Missing'], different: ['warning', 'Different value'], several: ['warning', 'More than one'] } as const;
 
 /** The records of a domain that matter for mail. */
-export const useMailRecords = (zoneId: string) => useApi(['dns', zoneId, 'mail'], async () => (await Promise.all(['TXT', 'MX'].map((type) => getAll<DnsRecord>(`/zones/${zoneId}/dns_records`, { type }, 100)))).flat());
+export const useMailRecords = (zoneId: string) => useApi(['dns', zoneId, 'mail'], async () => (await Promise.all(['TXT', 'MX', 'CNAME'].map((type) => getAll<DnsRecord>(`/zones/${zoneId}/dns_records`, { type }, 100)))).flat());
 
 /** Records that Cloudflare asks for. With `have`, each says whether it is in the DNS of the domain. `adding`: what is missing is about to be added. */
 export function NeededRecords({ records, have, adding }: { records: NeededRecord[]; have?: DnsRecord[]; adding?: boolean }) {
@@ -132,7 +138,8 @@ export function SendingFigures({ zone }: { zone?: Zone }) {
 
 export function TestEmail({ zone, onClose }: { /** Offers only the domains below this one. */ zone?: Zone; onClose: () => void }) {
   const account = useAccount();
-  const found = useSendingDomains();
+  // The list of the account holds only the first domains, and this one may not be among them.
+  const own = useZoneSending(zone?.id), all = useSendingDomains(!zone);
   const limits = useLimits();
   const onlyConfirmed = limits.data?.recipient_mode === 'verified_only';
   const inboxes = useApi(['email-addresses', account.id], () => getAll<{ email: string; verified?: string | null }>(`/accounts/${account.id}/email/routing/addresses`), { enabled: onlyConfirmed });
@@ -140,7 +147,7 @@ export function TestEmail({ zone, onClose }: { /** Offers only the domains below
   const [attempt, setAttempt] = useState(0);
   const [problem, setProblem] = useState('');
   const [result, setResult] = useState<{ to: string; answer: SendResult }>();
-  const domains = canSendFrom((found.data?.domains ?? []).filter((d) => !zone || d.zone.id === zone.id));
+  const domains = canSendFrom((zone ? own.data : all.data?.domains) ?? []), gaps = zone ? '' : notAsked(all.data);
   const domain = form.domain || domains[0] || '';
   const confirmed = inboxes.data?.filter((a) => a.verified).map((a) => a.email) ?? [];
   const to = (onlyConfirmed && !inboxes.error ? form.to || confirmed[0] || '' : form.to).trim();
@@ -177,10 +184,11 @@ export function TestEmail({ zone, onClose }: { /** Offers only the domains below
   const ready = !!domains.length && !limits.isPending;
   return (
     <Dialog title="Send a test email" onClose={onClose} onSubmit={() => ready && !send.isPending && submit()} footer={<><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={send.isPending} disabled={!ready}>Send test email</Button></>}>
-      <Async query={found} rows={3} bare needs="Email Sending Read">
+      <Async<unknown> query={zone ? own : all} rows={3} bare needs="Email Sending Read">
         {() => !domains.length ? (
           <div className="stack tight">
-            <p>{zone ? `${zone.name} has no sending domain yet.` : 'No domain of this account can send yet.'} Add one under a domain, in the tab “Email”, part “Sending”.</p>
+            <p>{zone ? `${zone.name} has no sending domain yet.` : gaps ? 'No sending domain was found.' : 'No domain of this account can send yet.'} Add one under a domain, in the tab “Email”, part “Sending”.</p>
+            {gaps && <p className="small muted">{gaps} You can also send a test email from the page of a domain.</p>}
             {!zone && <div><Button onClick={() => { onClose(); go('zones'); }}>Open domains <ArrowRight size={14} /></Button></div>}
           </div>
         ) : (
@@ -190,6 +198,7 @@ export function TestEmail({ zone, onClose }: { /** Offers only the domains below
               <Field label="From"><input className="mono" value={form.name} spellCheck={false} autoComplete="off" onChange={(e) => set({ name: e.target.value })} /></Field>
               <Field label="At this sending domain"><select value={domain} onChange={(e) => set({ domain: e.target.value })}>{domains.map((d) => <option key={d} value={d}>@{d}</option>)}</select></Field>
             </div>
+            {gaps && <p className="small muted">{gaps} Open the tab “Email” of a domain to send from one that is not in the list.</p>}
             {onlyConfirmed && !inboxes.error ? (
               <Field label="To" hint={confirmed.length || inboxes.isPending ? 'Your plan sends only to your own confirmed inboxes.' : 'Your plan sends only to your own confirmed inboxes, and there is none yet. Add one under Email, Routing of a domain.'}>
                 <select value={to} disabled={!confirmed.length} onChange={(e) => set({ to: e.target.value })}>{confirmed.length ? confirmed.map((a) => <option key={a}>{a}</option>) : <option value="">{inboxes.isPending ? 'Loading' : 'No confirmed inbox'}</option>}</select>

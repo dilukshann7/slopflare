@@ -1,8 +1,15 @@
 /** Rules and words for sending email and for the records that prove who sent a message. No requests in here. */
+import { num } from './format.ts';
+import { ascii } from './tunnel.ts';
 
 const DAY = 86_400_000;
-const ADDRESS = /^[^\s@,;<>"]+@[^\s@,;<>"]+\.[^\s@,;<>"]+$/;
-const FOUND = /[^\s,;<>"'()]+@[^\s,;<>"'()]+\.[^\s,;<>"'().]+/g;
+const ADDRESS = /^[^\s@,;:<>"]+@[^\s@,;:<>"]+\.[^\s@,;:<>"]+$/;
+/** Words with an @. What cannot be in an address, such as the colon of "mailto:", ends a word. An apostrophe can be in it, but only before the @. */
+const FOUND = /[^\s,;:<>"()[\]\\]+@[\p{L}\p{M}\p{N}-]+(?:\.[\p{L}\p{M}\p{N}-]+)+(?![\p{L}\p{M}\p{N}_@-])/gu;
+/** Without the quote or bracket that opens before the address, as in 'mia@example.net' or email='mia@example.net'. */
+const unwrap = (text: string) => text.replace(/^(?:.*=)?[^\p{L}\p{M}\p{N}_]*['‘’“”„«»`{]+/u, '');
+/** Signs that show that more than the address was read. The apostrophe in o'brien@example.com follows a letter. */
+const ODD = /[‘’“”„«»`{}]|(?<![\p{L}\p{M}\p{N}])'/u;
 
 export const isAddress = (text: string) => ADDRESS.test(text.trim());
 export const domainOf = (address: string) => address.slice(address.lastIndexOf('@') + 1).toLowerCase();
@@ -12,8 +19,8 @@ export function readAddresses(text: string): { found: string[]; without: string[
   const found = new Set<string>(), without: string[] = [];
   for (const line of text.split(/\r?\n/)) {
     if (!line.trim()) continue;
-    const here = line.match(FOUND) ?? [];
-    for (const address of here) found.add(address.toLowerCase());
+    const here = (line.match(FOUND) ?? []).map(unwrap);
+    for (const address of here) if (isAddress(address) && !ODD.test(address)) found.add(address.toLowerCase()); else without.push(address);
     if (!here.length) without.push(line.trim());
   }
   return { found: [...found], without };
@@ -163,27 +170,78 @@ export function unquote(content: string): string {
 export const quote = (text: string) => (text.match(/.{1,255}/gs) ?? ['']).map((p) => `"${p.replace(/([\\"])/g, '\\$1')}"`).join(' ');
 
 export interface NeededRecord { type?: string; name?: string; content?: string; priority?: number }
-export type Presence = 'there' | 'missing' | 'different';
+export type Presence = 'there' | 'missing' | 'different' | 'several';
 
-const plainName = (name = '') => name.trim().replace(/\.$/, '').toLowerCase();
+/** Cloudflare names a domain in its own letters, but its DNS records in ASCII: münchen.de has records at xn--mnchen-3ya.de. */
+const plainName = (name = '') => ascii(name);
 const plainText = (r: NeededRecord) => (r.type === 'TXT' ? unquote(r.content ?? '').replace(/\s+/g, ' ') : plainName(r.content));
 /** What a TXT record is for. Two of the same kind on one name do not work. */
 const kindOf = (r: NeededRecord) => (r.type === 'TXT' ? /^v=(spf1|dmarc1|dkim1)\b/i.exec(plainText(r))?.[1].toLowerCase() : undefined);
 
 /** Whether a record that Cloudflare asks for is in the DNS of the domain. */
 export function presence(needed: NeededRecord, have: NeededRecord[]): Presence {
-  const same = have.filter((r) => r.type === needed.type && plainName(r.name) === plainName(needed.name));
-  if (same.some((r) => plainText(r) === plainText(needed))) return 'there';
+  const here = have.filter((r) => plainName(r.name) === plainName(needed.name)), same = here.filter((r) => r.type === needed.type);
   const kind = kindOf(needed), own = same.filter((r) => kindOf(r) === kind);
-  // Any DMARC record will do: Cloudflare leaves the one that is there.
-  if (kind === 'dmarc1' && own.length) return 'there';
+  if (kind && own.length > 1) return 'several';
+  if (same.some((r) => plainText(r) === plainText(needed))) return 'there';
+  // Any DMARC record will do, also one that a CNAME leads to: Cloudflare leaves the one that is there.
+  if (kind === 'dmarc1' && (own.length || here.some((r) => r.type === 'CNAME'))) return 'there';
   return kind && own.length ? 'different' : 'missing';
 }
 
-/** The DMARC policy that Cloudflare would add, or undefined if there is one already or none is needed. */
-export function addsDmarc(needed: NeededRecord[], have: NeededRecord[]): Policy | undefined {
-  const record = needed.find((r) => kindOf(r) === 'dmarc1');
-  return record && presence(record, have) === 'missing' ? readDmarc(record.content ?? '').policy : undefined;
+/** The full name of a new sending domain in ASCII, from its first part or the whole name. */
+export function sendingName(text: string, zone: string): string {
+  // Only the letters are translated. A name that cannot be one stays as it was typed, so that it is refused.
+  const own = ascii(zone), part = /[\s/?#@:\\]/.test(text.trim()) ? text.trim() : ascii(text);
+  return !part || part === own ? own : part.endsWith(`.${own}`) ? part : `${part}.${own}`;
+}
+
+/** Something that Cloudflare found when it compared the DNS with what sending needs. */
+export interface DnsIssue { code: string; conflicting_subdomain?: string; existing?: NeededRecord | null; missing?: NeededRecord | null; multiple?: NeededRecord[] | null }
+
+/** All records that are needed, with those that only the check of the DNS names, such as the one for DMARC. */
+export const withMissing = (needed: NeededRecord[], issues?: DnsIssue[] | null): NeededRecord[] => [...needed, ...(issues ?? []).flatMap((i) => (i.missing && presence(i.missing, needed) === 'missing' ? [i.missing] : []))];
+
+/**
+ * The DMARC record that Cloudflare would add, or undefined if it would add none. Without an answer
+ * about the DNS (`issues` is undefined) it is the one that Cloudflare documents, unless `have` has one.
+ * If the app could not read the DNS (`have` is undefined), only the answer counts.
+ */
+export function dmarcToAdd(domain: string, needed: NeededRecord[], have: NeededRecord[] | undefined, issues?: DnsIssue[] | null): NeededRecord | undefined {
+  const told = issues?.find((i) => i.code === 'dmarc.missing');
+  if (issues && !told && !have) return undefined;
+  const usual = { type: 'TXT', name: `_dmarc.${ascii(domain).replace(/^\*\./, '')}`, content: '"v=DMARC1; p=reject;"' };
+  const record = told?.missing ?? needed.find((r) => kindOf(r) === 'dmarc1') ?? (told || !issues ? usual : undefined);
+  // Next to a CNAME there can be no other record.
+  const there = record && presence(record, (have ?? []).filter((r) => !told || r.type === 'CNAME')) !== 'missing';
+  return there ? undefined : record;
+}
+
+const ISSUES: Record<string, string> = {
+  'mx.foreign': 'Another mail server uses the same name. Delete its MX records.',
+  'spf.foreign': 'The SPF record has another value than the one that is needed.',
+  'spf.multiple': 'There is more than one SPF record, so mail servers count SPF as failed. Keep the one that is needed and delete the others.',
+  'dkim.conflict': 'There is more than one DKIM key at the same name, so mail servers may not accept the signature. Keep the one that is needed and delete the others.',
+  'dmarc.multiple': 'There is more than one DMARC record, so mail servers ignore all of them. Keep one and delete the others.',
+  'dmarc.incompatible': 'The DMARC record does not allow a sending domain with *. It has to be valid, and it must not contain adkim=s or aspf=s.',
+  'domainkey.delegated': 'NS records hand the names of the DKIM keys to other nameservers, so nobody finds the key of Cloudflare. Delete these NS records.',
+};
+/** Cloudflare refuses to add records while one of these is there. */
+const BY_HAND = new Set(['mx.foreign', 'spf.multiple', 'dkim.conflict', 'dmarc.multiple', 'domainkey.delegated', 'dmarc.incompatible', 'sending_subdomain.conflict']);
+
+export interface DnsProblem { code: string; text: string; /** Those that are in the way. */ records: NeededRecord[]; byHand: boolean }
+
+/** What is in the way of the records for sending, each kind once. Records that are only missing are not named, because the list of records shows them. */
+export function dnsProblems(issues?: DnsIssue[] | null): DnsProblem[] {
+  const out = new Map<string, DnsProblem>();
+  for (const { code, existing, multiple, conflicting_subdomain: other } of issues ?? []) {
+    if (code.endsWith('.missing')) continue;
+    const text = code === 'sending_subdomain.conflict' ? `${other || 'Another sending domain'} sends for some of the same names, but signs the mail in another way. Remove one of the two sending domains.` : ISSUES[code] ?? `Cloudflare reports a problem: ${inWords(code)}.`;
+    const entry = out.get(code) ?? { code, text, records: [], byHand: BY_HAND.has(code) };
+    entry.records.push(...(multiple?.length ? multiple : existing ? [existing] : []));
+    out.set(code, entry);
+  }
+  return [...out.values()];
 }
 
 /* ---------- DMARC ---------- */
@@ -231,6 +289,8 @@ export const POLICIES: { id: Policy; title: string; text: string; /** What to do
   { id: 'reject', title: 'Refuse', text: 'Messages that fail the check are not delivered at all. This protects your name best.', before: 'Your own mail is lost too if it does not pass: newsletters, invoices, contact forms and every other service that sends as this domain. Nobody receives it, not even in the spam folder.' },
 ];
 export const policyOf = (id?: Policy) => POLICIES.find((p) => p.id === id);
+/** Says that the policy of the domain itself counts for its subdomains too, unless the record names another one for them. */
+export const alsoBelow = ({ name, content }: NeededRecord, domain: string) => (plainName(name) !== plainName(`_dmarc.${domain}`) || readDmarc(content ?? '').below ? undefined : `This also counts for every name below ${domain} that has no DMARC record of its own, such as news.${domain}.`);
 /** Whether a change of policy can make mail disappear that arrives now. */
 export const isStricter = (from: Policy | undefined, to: Policy) => POLICIES.findIndex((p) => p.id === to) > POLICIES.findIndex((p) => p.id === (from ?? 'none'));
 
@@ -244,9 +304,19 @@ export const REPORT_PROBLEMS: Record<string, string> = {
 };
 export const reportProblem = (status?: string) => status && (REPORT_PROBLEMS[status] ?? `Cloudflare reports a problem: ${inWords(status)}.`);
 
+/** What the reports say about a stricter policy. `on` is undefined if the app could not read whether there are any. */
+export function reportsSay(on: boolean | undefined, { data, error }: { data?: MailSource[]; error?: unknown }): string {
+  if (on === undefined) return 'The app cannot read the reports, so it cannot tell whether your own mail passes. Look at them in the Cloudflare dashboard first.';
+  if (!on) return 'The reports are off, so you cannot see whether your own mail passes. Turn them on first and wait for a few weeks.';
+  if (!data) return error ? 'The app could not read the reports, so it cannot tell whether your own mail passes.' : 'Checking the reports';
+  const total = data.reduce((n, s) => n + s.total, 0), failed = total - data.reduce((n, s) => n + s.dmarc, 0);
+  if (!total) return 'No report has arrived yet, so you cannot see whether your own mail passes. Wait for a few weeks.';
+  return `In the last 30 days, ${num(failed)} of ${num(total)} messages did not pass.${failed ? ' Look at “Who sends as this domain” to find out which of them are yours.' : ''}`;
+}
+
 export interface AuthRecord { id: string; type?: string; name?: string; content?: string; /** What a CNAME leads to. Empty: nothing useful. Not there: nobody looked. */ resolved?: string[] | null }
 export type AuthKind = 'dmarc' | 'spf' | 'dkim';
-export type AuthRecords = Partial<Record<`${'' | 'cname_'}${AuthKind}_records`, AuthRecord[] | null>>;
+export type AuthRecords = Partial<Record<`${'' | 'cname_'}${AuthKind}_records`, AuthRecord[] | null>> & { resolved_dmarc_records?: { content?: string }[] | null };
 
 const isSpf = (content = '') => /^v=spf1(\s|$)/i.test(unquote(content));
 /** The records that count for mail from the domain itself, and in `below` those of its subdomains. */
@@ -257,6 +327,16 @@ export function recordsFor(records: AuthRecords | undefined, kind: AuthKind, dom
   const aliases = (records?.[`cname_${kind}_records`] ?? []).filter(here);
   // A CNAME of the domain itself mostly leads to a website and has nothing to do with mail.
   return { own, aliases: kind === 'spf' ? aliases.filter((r) => !own.length && r.resolved?.some(isSpf)) : aliases, below: all.filter((r) => !here(r)) };
+}
+
+/**
+ * The DMARC record of a domain that has none in its DNS at Cloudflare, for example at another DNS provider.
+ * Cloudflare looks it up itself, and names a state only if something is wrong. Undefined: it found none, or nobody asked.
+ */
+export function dmarcElsewhere({ enabled, status, records }: { enabled?: boolean; status?: string; records?: AuthRecords }, domain: string): { content?: string; several?: boolean } | undefined {
+  const { own, aliases } = recordsFor(records, 'dmarc', domain);
+  if (enabled === undefined || own.length || aliases.length || status === 'missing-dmarc-report' || status === 'cname-on-dmarc-record') return undefined;
+  return { content: records?.resolved_dmarc_records?.[0]?.content, several: status === 'multiple-dmarc-reports' };
 }
 
 /** The same groups as Cloudflare makes, from the plain list of DNS records. */
@@ -319,10 +399,10 @@ const SPF_ERRORS: Record<string, (domain: string) => string> = {
 const up = (text = '') => text.toUpperCase();
 const low = (text = '') => text.toLowerCase().replace(/[-_]/g, '');
 
-/** Every part of the record, also of the records that it includes, with its depth. */
-export function spfParts(spf: Spf, depth = 0): (SpfPart & { depth: number })[] {
+/** Every part of the record, also of the records that it includes, with its depth and the domain whose record it is in. */
+export function spfParts(spf: Spf, depth = 0): (SpfPart & { depth: number; domain?: string })[] {
   if (depth > 12) return [];
-  return (spf.components ?? []).flatMap((c) => [{ ...c, depth }, ...(c.nested ? spfParts(c.nested, depth + 1) : [])]);
+  return (spf.components ?? []).flatMap((c) => [{ ...c, depth, domain: spf.domain }, ...(c.nested ? spfParts(c.nested, depth + 1) : [])]);
 }
 
 /** The parts of the check that an owner has to know, the most serious first. */
@@ -353,18 +433,20 @@ export function spfFindings(spf: Spf): Finding[] {
 const RESULTS: Record<string, string> = { pass: 'May send', neutral: 'No opinion', softfail: 'Suspicious', fail: 'Not allowed', none: 'No answer', temperror: 'Could not be checked', permerror: 'Broken' };
 export const spfResult = (result?: string) => RESULTS[low(result)] ?? (inWords(result ?? '') || 'Unknown');
 
-/** Who a part of the record is about. */
-export function spfWho({ type, value }: SpfPart, domain: string): string {
-  const what = value?.trim();
+/** Who a part of the record is about. Cloudflare writes most parts as in the record, such as "~mx:example.com", but only the address of an IP4 or IP6. */
+export function spfWho({ type, value = '' }: SpfPart, domain: string): string {
+  const name = value.trim().replace(/^[+~?-]?(?:(?:include|exists|redirect|ptr|mx|a)(?=[:=/]|$)[:=]?)?/i, '');
+  // Without a name it is the domain of the record, also before the size of a network as in "mx/24".
+  const what = !name || name.startsWith('/') ? domain + name : name;
   switch (up(type)) {
     case 'ALL': return 'All other servers';
     case 'INCLUDE': return `Servers that ${what} allows`;
     case 'REDIRECT': return `The rules of ${what} count instead`;
-    case 'A': return `Servers of ${what || domain}`;
-    case 'MX': return `Mail servers of ${what || domain}`;
-    case 'IP4': case 'IP6': return what || 'An address';
+    case 'A': return `Servers of ${what}`;
+    case 'MX': return `Mail servers of ${what}`;
+    case 'IP4': case 'IP6': return value.trim() || 'An address';
     case 'EXISTS': return `Servers that ${what} answers for`;
-    case 'PTR': return `Servers whose name ends in ${what || domain}`;
-    default: return [type, what].filter(Boolean).join(' ');
+    case 'PTR': return `Servers whose name ends in ${what}`;
+    default: return [type, value.trim()].filter(Boolean).join(' ');
   }
 }

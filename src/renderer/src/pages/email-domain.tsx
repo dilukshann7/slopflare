@@ -1,14 +1,15 @@
 import { ListChecks, Plus, Send, Trash2, TriangleAlert } from 'lucide-react';
-import { useState } from 'react';
+import { Fragment, useState, type ReactNode } from 'react';
 import { useAccount } from '../lib/account';
 import { call, enc, explain, get, getAll, useAction, useApi } from '../lib/api';
-import { addsDmarc, inDays, presence, WATCH_ONLY, type NeededRecord } from '../lib/email';
+import { alsoBelow, dmarcToAdd, dnsProblems, inDays, presence, readDmarc, sendingName, unquote, WATCH_ONLY, withMissing, type DnsIssue, type DnsProblem, type NeededRecord } from '../lib/email';
 import { ago, dash, dateTime, num } from '../lib/format';
 import { go } from '../lib/route';
+import { ascii } from '../lib/tunnel';
 import type { DnsRecord } from '../lib/types';
 import { ask, Async, Badge, Button, Card, Dialog, Empty, Field, FormError, IconButton, Segmented, Switch } from '../ui/kit';
 import { DmarcAndSpf } from './email-dmarc';
-import { NeededRecords, SendingFigures, TestEmail, useMailRecords, Warning, type SendingDomain } from './email-parts';
+import { NeededRecords, SendingFigures, TestEmail, useMailRecords, useZoneSending, Warning, type SendingDomain } from './email-parts';
 import { Email } from './zone-email';
 import type { PartProps } from './zone-parts';
 
@@ -26,15 +27,18 @@ export function EmailTab({ zone, part, onPart }: PartProps) {
 }
 
 type ZoneProp = Pick<PartProps, 'zone'>;
-interface DnsStatus { status?: string; records?: NeededRecord[] | null }
+interface DnsStatus { status?: string; records?: NeededRecord[] | null; errors?: DnsIssue[] | null }
 
 const DNS: Record<string, { badge: string; label: string; text: string }> = {
   ready: { badge: 'active', label: 'All there', text: 'All records are in your DNS and protected against changes.' },
   unconfigured: { badge: 'failed', label: 'Missing', text: 'Records are missing, so Cloudflare does not send for this domain.' },
-  misconfigured: { badge: 'failed', label: 'Need attention', text: 'Some records are missing or have another value, so messages may not arrive.' },
+  misconfigured: { badge: 'failed', label: 'Need attention', text: 'Some records are missing or not right, so messages may not arrive.' },
   unlocked: { badge: 'warning', label: 'Not protected', text: 'All records are there, but they can be changed by mistake. Adding them again protects them.' },
 };
 const stateOfDns = (status = '') => DNS[status] ?? { badge: 'unknown', label: status || 'Unknown', text: 'Cloudflare uses a state that this app does not know yet. Compare the records below with your DNS.' };
+
+/** What the check found. Without a list, only one state says that nothing is missing. */
+const issuesOf = (found?: DnsStatus) => found?.errors ?? (found?.status === 'unlocked' ? [] : undefined);
 
 const pathOf = (zoneId: string, tag?: string) => `/zones/${zoneId}/email/sending/subdomains${tag ? `/${enc(tag)}` : ''}`;
 const useRefresh = (zoneId: string) => [['email', zoneId, 'sending'], ['email-sending', useAccount().id, 'domains'], ['dns', zoneId]];
@@ -45,7 +49,7 @@ const useDnsStatus = (zoneId: string, tag: string) => useApi(['email', zoneId, '
 function Sending({ zone }: ZoneProp) {
   const [dialog, setDialog] = useState<'add' | 'test' | null>(null);
   const [open, setOpen] = useState<string>();
-  const query = useApi(['email', zone.id, 'sending', 'list'], async () => (await get<SendingDomain[] | null>(pathOf(zone.id))) ?? []);
+  const query = useZoneSending(zone.id);
   const remove = useAction((d: SendingDomain) => call({ method: 'DELETE', path: pathOf(zone.id, d.tag) }), { success: 'Sending domain removed', refresh: useRefresh(zone.id), needs: 'Email Sending' });
   const shown = query.data?.find((d) => d.tag === open);
   const add = <Button kind="primary" onClick={() => setDialog('add')}><Plus size={15} /> Add sending domain</Button>;
@@ -104,42 +108,67 @@ function Complaints({ zoneId, tag }: { zoneId: string; tag: string }) {
   return <span title={error ? error.message : 'Messages that their recipients reported as spam'}>{data ? num(data.complaints) : dash}</span>;
 }
 
-/* ---------- Adding ---------- */
+/* ---------- What adding records does ---------- */
 
-/** Cloudflare leaves a DMARC record that is there already, so one that only watches has to come first. */
-async function addWatching(zoneId: string, domain: string) {
-  const path = `/zones/${zoneId}/dns_records`, name = `_dmarc.${domain}`;
+/** Cloudflare leaves a DMARC record that is there already, so one that only watches has to come before the one that it would add. */
+async function addWatching(zoneId: string, record: NeededRecord) {
+  const path = `/zones/${zoneId}/dns_records`, name = ascii(record.name ?? '');
   try {
     const there = await getAll<DnsRecord>(path, { 'name.exact': name }, 100);
-    if (!there.length) await call({ method: 'POST', path, body: { type: 'TXT', name, content: WATCH_ONLY, ttl: 1 } });
+    if (presence(record, there) === 'missing') await call({ method: 'POST', path, body: { type: 'TXT', name, content: WATCH_ONLY, ttl: 1 } });
   } catch (error) {
-    throw new Error(`Nothing was turned on, because the DMARC record could not be added. ${explain(error, 'DNS')}`);
+    throw new Error(`Nothing was changed, because the DMARC record could not be added. ${explain(error, 'DNS')}`);
   }
 }
+const isDmarc = (r: NeededRecord) => /^"?v=DMARC1/i.test(r.content ?? '');
+const onlyWatching = (records: NeededRecord[]) => records.map((r) => (isDmarc(r) ? { ...r, content: WATCH_ONLY } : r));
+const isStrict = (record?: NeededRecord): record is NeededRecord => !!record && readDmarc(record.content ?? '').policy !== 'none';
+
+/** The DMARC record that Cloudflare adds can stop the mail of other services, so one that only watches is offered instead. */
+function StrictDmarc({ zone, record, lead, watch, busy, onWatch }: ZoneProp & { record: NeededRecord; lead: ReactNode; watch: boolean; busy: boolean; onWatch: (on: boolean) => void }) {
+  const name = ascii(record.name ?? '').replace(/^_dmarc\./, ''), policy = readDmarc(record.content ?? '').policy ?? 'reject', below = alsoBelow(record, zone.name);
+  return (
+    <Warning title={`Mail that other services send as ${name} may no longer arrive`}>
+      <p>{lead} Cloudflare adds one with p={policy}. Other mail servers then {policy === 'reject' ? 'refuse' : 'move to spam'} messages from @{name} that do not pass the check, for example from a newsletter service, a shop or your mail provider.{below && ` ${below}`}</p>
+      <label className="check"><input type="checkbox" checked={watch} disabled={busy} onChange={(e) => onWatch(e.target.checked)} /> Other services send with this name{below && ' or a name below it'} too: add the DMARC record with p=none, which loses no mail</label>
+    </Warning>
+  );
+}
+
+/** What Cloudflare found in the DNS that is in the way, with the records in question. */
+function DnsProblems({ zone, list }: ZoneProp & { list: DnsProblem[] }) {
+  return !!list.length && (
+    <Warning title={list.some((p) => p.byHand) ? 'You have to correct this yourself' : 'Look at this too'}>
+      {list.map((p) => <Fragment key={p.code}><p>{p.text}</p>{p.records.map((r, i) => <p key={i} className="mono small break">{r.type} {r.name} {unquote(r.content ?? '')}</p>)}</Fragment>)}
+      {list.some((p) => p.code !== 'sending_subdomain.conflict') && <p><button type="button" className="link go" onClick={() => go('zones', zone.id, 'dns')}>Open DNS</button></p>}
+    </Warning>
+  );
+}
+
+/* ---------- Adding ---------- */
 
 function AddDomain({ zone, existing, onClose, onAdded }: ZoneProp & { existing: SendingDomain[]; onClose: () => void; onAdded: (tag: string) => void }) {
   const [text, setText] = useState('mail');
   const [attempt, setAttempt] = useState(0);
   const [problem, setProblem] = useState('');
-  const [needed, setNeeded] = useState<{ name: string; records: NeededRecord[] }>();
+  const [needed, setNeeded] = useState<{ name: string; records: NeededRecord[]; errors: DnsIssue[] }>();
   const [watch, setWatch] = useState(false);
   const dns = useMailRecords(zone.id);
-  const part = text.trim().toLowerCase().replace(/\.$/, '');
-  const name = !part || part === zone.name ? zone.name : part.endsWith(`.${zone.name}`) ? part : `${part}.${zone.name}`;
+  const name = sendingName(text, zone.name);
   const preview = useAction(async () => {
-    const { result } = await call<{ records?: NeededRecord[] | null }>({ method: 'POST', path: `${pathOf(zone.id)}/preview`, body: { name } });
-    setNeeded({ name, records: result?.records ?? [] });
+    const { result } = await call<Omit<DnsStatus, 'status'>>({ method: 'POST', path: `${pathOf(zone.id)}/preview`, body: { name } });
+    const errors = result?.errors ?? [];
+    setNeeded({ name, records: withMissing(result?.records ?? [], errors), errors });
   }, { needs: 'Email Sending', inline: true });
-  const policy = needed && addsDmarc(needed.records, dns.data ?? []);
-  const strict = policy && policy !== 'none';
+  const dmarc = needed && dmarcToAdd(needed.name, needed.records, dns.data ?? [], needed.errors);
   const create = useAction(async () => {
-    if (strict && watch) await addWatching(zone.id, needed!.name);
+    if (isStrict(dmarc) && watch) await addWatching(zone.id, dmarc);
     const { result } = await call<SendingDomain>({ method: 'POST', path: pathOf(zone.id), body: { name: needed!.name } });
     onAdded(result?.tag ?? '');
   }, { success: 'Sending domain added', refresh: useRefresh(zone.id), needs: 'Email Sending', inline: true });
   const look = () => {
     setAttempt(attempt + 1);
-    const known = existing.find((d) => d.name.toLowerCase() === name);
+    const known = existing.find((d) => ascii(d.name) === name);
     const wrong = !/^([a-z0-9_]([a-z0-9_-]*[a-z0-9_])?\.)+[a-z0-9-]+$/.test(name) ? 'This is not a valid name. Use letters, digits and hyphens, such as mail or news.shop.' : known?.enabled ? `${known.name} sends already.` : '';
     setProblem(wrong);
     if (!wrong) preview.mutate();
@@ -155,13 +184,9 @@ function AddDomain({ zone, existing, onClose, onAdded }: ZoneProp & { existing: 
       {needed ? (
         <>
           <p className="muted">Cloudflare adds these records to your DNS. They prove that mail from {needed.name} is yours and bring back messages that could not be delivered.</p>
-          {strict && (
-            <Warning title={`Mail that other services send as ${needed.name} may no longer arrive`}>
-              <p>{dns.data ? 'There is no DMARC record yet, so' : 'If there is no DMARC record yet,'} Cloudflare adds one with p={policy}. Other mail servers then {policy === 'reject' ? 'refuse' : 'move to spam'} messages from @{needed.name} that do not pass the check, for example from a newsletter service, a shop or your mail provider.</p>
-              <label className="check"><input type="checkbox" checked={watch} disabled={create.isPending} onChange={(e) => setWatch(e.target.checked)} /> Other services send with this name too: add the DMARC record with p=none, which loses no mail</label>
-            </Warning>
-          )}
-          <NeededRecords adding records={strict && watch ? needed.records.map((r) => (/^"?v=DMARC1/i.test(r.content ?? '') ? { ...r, content: WATCH_ONLY } : r)) : needed.records} have={dns.data} />
+          <DnsProblems zone={zone} list={dnsProblems(needed.errors)} />
+          {isStrict(dmarc) && <StrictDmarc zone={zone} record={dmarc} lead={dns.data ? 'There is no DMARC record yet, so' : 'If there is no DMARC record yet,'} watch={watch} busy={create.isPending} onWatch={setWatch} />}
+          <NeededRecords adding records={isStrict(dmarc) && watch ? onlyWatching(needed.records) : needed.records} have={dns.data} />
           {dns.error && !dns.data && <p className="small muted">The app could not compare these with your DNS. {dns.error.message}</p>}
           <FormError error={create.error} />
         </>
@@ -180,24 +205,37 @@ function AddDomain({ zone, existing, onClose, onAdded }: ZoneProp & { existing: 
 
 type Setting = 'preview_enabled' | 'drop_suppressed_recipients';
 
-function DomainDialog({ zone, domain, onClose }: ZoneProp & { domain: SendingDomain; onClose: () => void }) {
+export function DomainDialog({ zone, domain, onClose }: ZoneProp & { domain: SendingDomain; onClose: () => void }) {
   const path = pathOf(zone.id, domain.tag);
   const status = useDnsStatus(zone.id, domain.tag);
   const needed = useApi(['email', zone.id, 'sending', domain.tag, 'records'], async () => (await get<NeededRecord[] | null>(`${path}/dns`)) ?? []);
   const dns = useMailRecords(zone.id);
   const refresh = useRefresh(zone.id);
-  const fix = useAction(() => call({ method: 'POST', path: `${path}/dns` }), { success: 'DNS records added', refresh, needs: 'Email Sending', inline: true });
+  const [watch, setWatch] = useState(false);
+  const adds = (found?: DnsIssue[]) => dmarcToAdd(domain.name, needed.data ?? [], dns.data, found);
+  const issues = issuesOf(status.data), problems = dnsProblems(issues), dmarc = adds(issues);
+  const fix = useAction(async () => {
+    // The records may have changed since the window was opened.
+    const again = await status.refetch();
+    if (again.error) throw again.error;
+    if (!isStrict(dmarc) && isStrict(adds(issuesOf(again.data)))) throw new Error('The DMARC record is gone meanwhile, so nothing was added. Read the warning above before you add the records.');
+    if (isStrict(dmarc) && watch) await addWatching(zone.id, dmarc);
+    return call({ method: 'POST', path: `${path}/dns` });
+  }, { success: 'DNS records added', refresh, needs: 'Email Sending', inline: true });
   const change = useAction(({ key, on }: { key: Setting; on: boolean }) => call({ method: 'PATCH', path, body: { [key]: on } }), { success: ({ key, on }) => (key === 'preview_enabled' ? (on ? 'Cloudflare keeps a copy of new messages' : 'Cloudflare keeps no copy of new messages') : on ? 'Suppressed addresses are left out' : 'Messages to suppressed addresses fail'), refresh, needs: 'Email Sending' });
   const value = (key: Setting) => (change.isPending && change.variables.key === key ? change.variables.on : domain[key] === true);
   const state = status.data && stateOfDns(status.data.status), ready = status.data?.status === 'ready';
+  const canFix = !!status.data && !ready && !problems.some((p) => p.byHand);
   const missing = needed.data && dns.data ? needed.data.filter((r) => presence(r, dns.data!) !== 'there').length : 0;
   return (
-    <Dialog wide title={domain.name} onClose={onClose} footer={<>{status.data && !ready && <Button className="left" busy={fix.isPending} onClick={() => fix.mutate()}>Add the missing records</Button>}<Button kind="primary" onClick={onClose}>Close</Button></>}>
+    <Dialog wide title={domain.name} onClose={onClose} footer={<>{canFix && <Button className="left" busy={fix.isPending} disabled={needed.isPending || dns.isPending} onClick={() => fix.mutate()}>Add the missing records</Button>}<Button kind="primary" onClick={onClose}>Close</Button></>}>
       <section className="stack tight">
         <div className="row wrap"><h3 className="em-title">DNS records</h3>{state && <Badge status={state.badge} label={state.label} />}</div>
         {state && <p className="muted">{state.text}</p>}
         {ready && missing > 0 && <p className="muted small">A record that was added just now can take a few minutes to show up here.</p>}
-        <Async query={needed} rows={4} bare needs="Email Sending Read">{(records) => <NeededRecords records={records} have={dns.data} />}</Async>
+        <DnsProblems zone={zone} list={problems} />
+        {canFix && !needed.isPending && !dns.isPending && isStrict(dmarc) && <StrictDmarc zone={zone} record={dmarc} lead={dns.data || issues ? 'There is no DMARC record. If you add the missing records,' : 'If there is no DMARC record and you add the missing records,'} watch={watch} busy={fix.isPending} onWatch={setWatch} />}
+        <Async query={needed} rows={4} bare needs="Email Sending Read">{(records) => { const all = withMissing(records, issues); return <NeededRecords records={isStrict(dmarc) && watch ? onlyWatching(all) : all} have={dns.data} />; }}</Async>
         {dns.error && !dns.data && <p className="small muted">The app could not compare these with your DNS. {dns.error.message}</p>}
         <FormError error={fix.error && (/2008|MX/.test(fix.error.message) ? `${fix.error.message} Another mail server uses the same name. Delete its MX records in DNS first.` : fix.error)} />
       </section>

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { endOf, suppressions } from '../../src/renderer/src/data/email';
-import { addsDmarc, canSendFrom, checkedByDay, chunks, groupMail, groupRecords, idForms, isAddress, isStricter, lastDays, mailStatus, outcome, POLICIES, presence, quote, readAddresses, readDmarc, recordsFor, REPORT_PROBLEMS, reportProblem, REPUTATION, sendProblem, sentByDay, sources, spfFindings, spfParts, spfResult, spfWho, suspendsAt, unquote, withPolicy, type MailEvent, type Reputation, type Spf } from '../../src/renderer/src/lib/email';
+import { endOf, sameEntry, suppressions } from '../../src/renderer/src/data/email';
+import { alsoBelow, canSendFrom, checkedByDay, chunks, dmarcElsewhere, dmarcToAdd, dnsProblems, groupMail, groupRecords, idForms, isAddress, isStricter, lastDays, mailStatus, outcome, POLICIES, presence, quote, readAddresses, readDmarc, recordsFor, REPORT_PROBLEMS, reportProblem, reportsSay, REPUTATION, sendingName, sendProblem, sentByDay, sources, spfFindings, spfParts, spfResult, spfWho, suspendsAt, unquote, withMissing, withPolicy, type MailEvent, type Reputation, type Spf } from '../../src/renderer/src/lib/email';
 import { createBody, editBody, toForm } from '../../src/renderer/src/lib/resource';
 
 const NOW = Date.parse('2026-12-25T10:00:00Z');
@@ -10,6 +10,28 @@ describe('addresses', () => {
     expect(readAddresses('Mia <Mia@Example.net>\r\nlee@example.org; sam@example.org,lee@example.org\n\n"anna@example.org","2026-01-01","left"')).toEqual({ found: ['mia@example.net', 'lee@example.org', 'sam@example.org', 'anna@example.org'], without: [] });
   });
   it('leave out lines without one, and say which', () => expect(readAddresses('email\nmia@example.net\nmia@localhost\nno at sign')).toEqual({ found: ['mia@example.net'], without: ['email', 'mia@localhost', 'no at sign'] }));
+  it('keep an apostrophe that belongs to them, and lose the quotes around them', () => {
+    const cases: Record<string, string[]> = {
+      "o'brien@example.com": ["o'brien@example.com"],
+      "Mia O'Neil <mia.o'neil@example.net>": ["mia.o'neil@example.net"],
+      "'mia@example.net','lee@example.org'": ['mia@example.net', 'lee@example.org'],
+      "['mia@example.net', 'o'brien@example.com']": ['mia@example.net', "o'brien@example.com"],
+      "email='mia@example.net'": ['mia@example.net'],
+      "'Mia O'Neil', o'neil@example.net'": ["o'neil@example.net"],
+      'mailto:mia@example.net?subject=Hello': ['mia@example.net'],
+      "'mailto:o'brien@example.com'": ["o'brien@example.com"],
+      '[mia@example.net]': ['mia@example.net'],
+      '“mia@example.net”': ['mia@example.net'],
+      '‘mia@example.net’, „lee@example.org“': ['mia@example.net', 'lee@example.org'],
+      '`mia@example.net` {lee@example.org}': ['mia@example.net', 'lee@example.org'],
+      'jürgen@münchen.de': ['jürgen@münchen.de'],
+    };
+    for (const [line, found] of Object.entries(cases)) expect(readAddresses(line), line).toEqual({ found, without: [] });
+  });
+  it('are never cut to another address', () => {
+    for (const line of ['a@b@example.com', 'mia@example.com_old', "'@example.com", 'mia@example.net|lee@example.org', "gerard.'t.hooft@example.nl", 'o’brien@example.com']) expect(readAddresses(line), line).toEqual({ found: [], without: [line.replace(/^'/, '')] });
+    expect(isAddress('mailto:mia@example.net')).toBe(false);
+  });
   it('do not take the full stop of a sentence', () => expect(readAddresses('Remove mia@example.co.uk.').found).toEqual(['mia@example.co.uk']));
   it('need a name and a complete domain', () => {
     for (const good of ['a@b.co', ' first.last+tag@mail.example.com ']) expect(isAddress(good), good).toBe(true);
@@ -34,6 +56,13 @@ describe('suppressions', () => {
     expect(Date.parse((change(row, { expires_at: '7' }) as { expires_at: string }).expires_at) - Date.now()).toBeCloseTo(7 * 86_400_000, -4);
   });
   it('end never without a number of days', () => expect(endOf('')).toBeNull());
+  it('are the same for one address and one sending domain', () => {
+    const row = { email: 'mia@example.net', scope: { type: 'account' } }, one = { type: 'sending_domain', value: 'mail.example.com' };
+    expect(sameEntry(row, { email: 'Mia@Example.net' })).toBe(true);
+    expect(sameEntry(row, { email: 'mia@example.net', scope: one })).toBe(false);
+    expect(sameEntry({ ...row, scope: one }, { email: 'mia@example.net', scope: { ...one, value: 'Mail.example.com.' } })).toBe(true);
+    expect(sameEntry(row, { email: 'lee@example.org' })).toBe(false);
+  });
   it('of Cloudflare stay as they are', () => expect([edit!.when!({ read_only: true }), suppressions.remove!.when!({ read_only: true }), edit!.when!({ read_only: false })]).toEqual([false, false, true]));
 });
 
@@ -104,10 +133,63 @@ describe('DNS records', () => {
     expect(presence(spf, [{ ...spf, content: '"v=spf1 -all"' }])).toBe('different');
     expect(presence({ type: 'MX', name: 'a.example.com', content: 'route1.mx.cloudflare.net' }, [{ type: 'MX', name: 'a.example.com', content: 'mail.example.net' }])).toBe('missing');
   });
+  it('say that there is more than one of a kind, also if one of them is right', () => {
+    const key = { type: 'TXT', name: 'cf-bounce._domainkey.example.com', content: '"v=DKIM1; p=abc"' };
+    for (const r of [spf, key, dmarc]) expect(presence(r, [r, { ...r, content: r.content.replace(/;? ?[^ ]*"$/, ' x"') }]), r.name).toBe('several');
+  });
   it('warn only if Cloudflare would really add a DMARC policy', () => {
-    expect(addsDmarc([spf, dmarc], [])).toBe('reject');
-    expect(addsDmarc([spf, dmarc], [{ ...dmarc, content: '"v=DMARC1; p=none"' }])).toBeUndefined();
-    expect(addsDmarc([spf], [])).toBeUndefined();
+    expect(dmarcToAdd('example.com', [spf, dmarc], [], [])).toBe(dmarc);
+    expect(dmarcToAdd('example.com', [spf, dmarc], [{ ...dmarc, content: '"v=DMARC1; p=none"' }], [])).toBeUndefined();
+    expect(dmarcToAdd('example.com', [spf], [], [])).toBeUndefined();
+  });
+  it('know that a DMARC record will be added if only the check of the DNS says so, or if nobody can tell', () => {
+    const relaxed = { ...dmarc, content: '"v=DMARC1; p=none;"' };
+    expect(dmarcToAdd('example.com', [spf], [], [{ code: 'dmarc.missing', missing: relaxed }])).toBe(relaxed);
+    // What is known here can be older than the check.
+    expect(dmarcToAdd('example.com', [spf], [dmarc], [{ code: 'dmarc.missing', missing: dmarc }])).toBe(dmarc);
+    expect(dmarcToAdd('*.example.com', [spf], [], [{ code: 'dmarc.missing' }])).toEqual({ type: 'TXT', name: '_dmarc.example.com', content: '"v=DMARC1; p=reject;"' });
+    expect(dmarcToAdd('example.com', [], [])).toEqual(dmarc);
+    expect(dmarcToAdd('example.com', [], [relaxed])).toBeUndefined();
+    // The app may not read the DNS, but Cloudflare looked and misses no DMARC record.
+    for (const issues of [[], [{ code: 'mx.missing' }]]) expect(dmarcToAdd('example.com', [spf, dmarc], undefined, issues)).toBeUndefined();
+    expect(dmarcToAdd('example.com', [spf], undefined, [{ code: 'dmarc.missing', missing: dmarc }])).toBe(dmarc);
+    expect(dmarcToAdd('example.com', [], undefined)).toEqual(dmarc);
+  });
+  it('count a CNAME as a DMARC record, because nothing can be added beside it', () => {
+    const alias = { type: 'CNAME', name: '_dmarc.example.com', content: 'example.dmarc.example.net' };
+    expect(presence(dmarc, [alias])).toBe('there');
+    expect(presence(spf, [{ ...alias, name: spf.name }])).toBe('missing');
+    for (const issues of [[], undefined, [{ code: 'dmarc.missing', missing: dmarc }]]) expect(dmarcToAdd('example.com', [spf, dmarc], [alias], issues)).toBeUndefined();
+  });
+  it('include what only the check of the DNS names, once', () => {
+    expect(withMissing([spf], [{ code: 'spf.missing', missing: spf }, { code: 'dmarc.missing', missing: dmarc }, { code: 'mx.foreign' }])).toEqual([spf, dmarc]);
+    expect(withMissing([spf])).toEqual([spf]);
+  });
+  it('that are in the way are explained once for each kind, with their values', () => {
+    const mx = (content: string) => ({ type: 'MX', name: 'cf-bounce.example.com', content });
+    const list = dnsProblems([{ code: 'mx.foreign', existing: mx('mail.example.net') }, { code: 'mx.foreign', existing: mx('mail2.example.net') }, { code: 'spf.missing', missing: spf }, { code: 'dkim.conflict', multiple: [spf, dmarc] }]);
+    expect(list.map((p) => [p.code, p.records.length, p.byHand])).toEqual([['mx.foreign', 2, true], ['dkim.conflict', 2, true]]);
+    for (const code of ['mx.foreign', 'spf.multiple', 'dkim.conflict', 'dmarc.multiple', 'domainkey.delegated', 'dmarc.incompatible', 'sending_subdomain.conflict']) {
+      const [{ text, byHand }] = dnsProblems([{ code, conflicting_subdomain: '*.example.com' }]);
+      expect([text.includes('Cloudflare reports a problem'), byHand], code).toEqual([false, true]);
+    }
+    expect(dnsProblems([{ code: 'sending_subdomain.conflict', conflicting_subdomain: '*.example.com' }])[0].text).toContain('*.example.com');
+    expect(dnsProblems([{ code: 'spf.foreign', existing: spf }])[0].byHand).toBe(false);
+    expect(dnsProblems([{ code: 'something.new' }])).toEqual([{ code: 'something.new', text: 'Cloudflare reports a problem: Something new.', records: [], byHand: false }]);
+    expect([dnsProblems(), dnsProblems(null)]).toEqual([[], []]);
+  });
+  it('are found for a domain with other letters, which Cloudflare names in ASCII', () => {
+    const at = (name: string) => ({ ...dmarc, name }), own = at('_dmarc.xn--mnchen-3ya.de');
+    expect(presence(at('_dmarc.münchen.de'), [own])).toBe('there');
+    const site = { id: '1', type: 'TXT', name: 'xn--mnchen-3ya.de', content: 'v=spf1 -all' }, policy = { id: '2', ...own };
+    expect(recordsFor({ dmarc_records: [policy], spf_records: [site] }, 'dmarc', 'münchen.de')).toMatchObject({ own: [policy], below: [] });
+    expect(recordsFor({ dmarc_records: [policy], spf_records: [site] }, 'spf', 'münchen.de')).toMatchObject({ own: [site], below: [] });
+  });
+  it('get their name from what was typed, in ASCII', () => {
+    const cases: [string, string, string][] = [['mail', 'example.com', 'mail.example.com'], ['', 'example.com', 'example.com'], [' News.Example.com. ', 'example.com', 'news.example.com'], ['mail', 'münchen.de', 'mail.xn--mnchen-3ya.de'], ['mail.münchen.de', 'münchen.de', 'mail.xn--mnchen-3ya.de'], ['mail.xn--mnchen-3ya.de', 'münchen.de', 'mail.xn--mnchen-3ya.de'], ['', 'münchen.de', 'xn--mnchen-3ya.de'], ['büro', 'example.com', 'xn--bro-hoa.example.com']];
+    for (const [text, zone, name] of cases) expect(sendingName(text, zone), text).toBe(name);
+    // A name that cannot be one must not turn into another one.
+    expect(sendingName('foo/bür', 'example.com')).toBe('foo/bür.example.com');
   });
 });
 
@@ -131,6 +213,34 @@ describe('DMARC', () => {
     expect(isStricter('reject', 'none')).toBe(false);
     expect(isStricter('none', 'none')).toBe(false);
     expect(POLICIES.map((p) => p.id)).toEqual(['none', 'quarantine', 'reject']);
+  });
+  it('says that the policy counts for subdomains too, unless it does not', () => {
+    const at = (content: string, name = '_dmarc.example.com') => alsoBelow({ name, content }, 'example.com');
+    expect(at('v=DMARC1; p=none')).toBe('This also counts for every name below example.com that has no DMARC record of its own, such as news.example.com.');
+    expect(at('v=DMARC1; p=none; sp=none')).toBeUndefined();
+    expect(at('v=DMARC1; p=reject', '_dmarc.mail.example.com')).toBeUndefined();
+    expect(alsoBelow({ name: '_dmarc.xn--mnchen-3ya.de', content: 'v=DMARC1; p=none' }, 'münchen.de')).toContain('news.münchen.de');
+  });
+  it('says what the reports show, or why they show nothing', () => {
+    const source = { name: 'A', total: 200, dmarc: 180, spf: 0, dkim: 0, ips: 1 };
+    expect(reportsSay(true, { data: [source, { ...source, total: 100, dmarc: 100 }] })).toMatch(/^In the last 30 days, 20 of 300 messages did not pass\. Look at /);
+    expect(reportsSay(true, { data: [{ ...source, dmarc: 200 }] })).toBe('In the last 30 days, 0 of 200 messages did not pass.');
+    expect(reportsSay(true, { data: [] })).toContain('No report has arrived yet');
+    expect(reportsSay(true, {})).toBe('Checking the reports');
+    expect(reportsSay(true, { error: new Error('x') })).toContain('could not read the reports');
+    expect([reportsSay(false, {}), reportsSay(undefined, {})]).toEqual([expect.stringContaining('The reports are off'), expect.stringContaining('cannot read the reports')]);
+  });
+  it('is found elsewhere if Cloudflare finds nothing wrong although the domain has no record', () => {
+    const find = (status?: string, more: object = {}) => dmarcElsewhere({ enabled: false, status, records: {}, ...more }, 'example.com');
+    expect(find()).toEqual({ several: false });
+    expect(find(undefined, { records: { resolved_dmarc_records: [{ content: 'v=DMARC1; p=reject' }] } })).toEqual({ content: 'v=DMARC1; p=reject', several: false });
+    // These names say that there is a record.
+    expect(find('missing-dmarc-rua')).toEqual({ several: false });
+    expect(find('multiple-dmarc-reports')).toEqual({ several: true });
+    expect([find('missing-dmarc-report'), find('cname-on-dmarc-record')]).toEqual([undefined, undefined]);
+    // The plain list of records has no state, and a record of the domain itself is not elsewhere.
+    expect(find(undefined, { enabled: undefined })).toBeUndefined();
+    expect(find(undefined, { records: { dmarc_records: [{ id: '1', name: '_dmarc.example.com', content: 'v=DMARC1; p=none' }] } })).toBeUndefined();
   });
   it('explains what stops the reports, also a new reason', () => {
     expect(Object.keys(REPORT_PROBLEMS)).toEqual(['missing-dmarc-report', 'multiple-dmarc-reports', 'missing-dmarc-rua', 'cname-on-dmarc-record', 'unauthorized-reporting-domain']);
@@ -188,6 +298,14 @@ describe('SPF', () => {
   it('names who may send', () => {
     expect(spfWho({ type: 'MX' }, 'example.com')).toBe('Mail servers of example.com');
     expect(spfWho({ type: 'include', value: 'x.example' }, 'example.com')).toBe('Servers that x.example allows');
+    // Cloudflare writes a part as in the record.
+    const cases: [type: string, value: string, text: string][] = [
+      ['INCLUDE', 'include:_spf.example.net', 'Servers that _spf.example.net allows'], ['MX', 'mx', 'Mail servers of example.com'], ['MX', '~mx:example.net', 'Mail servers of example.net'], ['MX', 'mx/24', 'Mail servers of example.com/24'], ['A', '+a', 'Servers of example.com'],
+      ['A', 'a:a.example.net/28', 'Servers of a.example.net/28'], ['A', 'a.example.net', 'Servers of a.example.net'], ['A', 'MX.example.net', 'Servers of MX.example.net'], ['REDIRECT', 'redirect=_spf.example.net', 'The rules of _spf.example.net count instead'],
+      ['EXISTS', 'exists:%{i}.example.net', 'Servers that %{i}.example.net answers for'], ['PTR', '?ptr', 'Servers whose name ends in example.com'], ['ALL', '-all', 'All other servers'], ['IP4', '192.0.2.0/24', '192.0.2.0/24'], ['IP6', 'a::1', 'a::1'],
+    ];
+    for (const [type, value, text] of cases) expect(spfWho({ type, value }, 'example.com'), value).toBe(text);
+    expect(spfParts({ domain: 'example.com', components: [{ type: 'INCLUDE', value: 'include:x.example', nested: { domain: 'x.example', components: [{ type: 'MX', value: 'mx' }] } }] }).map((p) => spfWho(p, p.domain!))).toEqual(['Servers that x.example allows', 'Mail servers of x.example']);
     expect(spfWho({ type: 'ALL' }, 'example.com')).toBe('All other servers');
     expect(['pass', 'soft_fail', 'perm_error', undefined].map(spfResult)).toEqual(['May send', 'Suspicious', 'Broken', 'Unknown']);
   });

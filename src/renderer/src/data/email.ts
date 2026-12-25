@@ -2,11 +2,15 @@
 import { inDays } from '../lib/email.ts';
 import { dateTime } from '../lib/format.ts';
 import type { Resource, Row } from '../lib/resource.ts';
+import { ascii } from '../lib/tunnel.ts';
 
 export const REASONS: [string, string][] = [['manual', 'Added by you'], ['complaint', 'Reported as spam'], ['hard_bounce', 'Address does not work'], ['soft_bounce', 'Did not accept mail'], ['policy', 'Blocked by Cloudflare']];
 
 const SPANS: [string, string][] = [['1', 'In 1 day'], ['7', 'In 7 days'], ['30', 'In 30 days'], ['90', 'In 90 days'], ['365', 'In 1 year']];
 export const endOf = (days: string) => (days ? inDays(Number(days)) : null);
+
+/** Whether two entries are about the same address and the same sending domain. Cloudflare keeps only one of them. */
+export const sameEntry = (a: Row, b: Row) => a.email.toLowerCase() === b.email.toLowerCase() && ascii(a.scope?.value ?? '') === ascii(b.scope?.value ?? '');
 
 const WARNINGS: Record<string, string> = {
   complaint: 'The owner reported a message from you as spam. Send there again only if they asked you to, because another report hurts the reputation of this account.',
