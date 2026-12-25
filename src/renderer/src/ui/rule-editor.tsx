@@ -257,11 +257,11 @@ function RuleEditor({ phase, rule, save, onClose }: { phase: Phase; rule?: Rule;
   const views: [View, string][] = [...(canAll ? [['all', 'Every request'] as [View, string]] : []), ['build', 'Conditions'], ['text', 'Expression']];
   return (
     <Dialog
-      wide title={rule ? `Edit ${rule.description || 'rule'}` : phase.add ?? 'Add rule'} onClose={onClose} onSubmit={submit}
+      wide title={rule ? `Edit ${rule.description || 'rule'}` : phase.add ?? 'Add rule'} stay={busy} onClose={() => { if (!busy) onClose(); }} onSubmit={submit}
       footer={
         <>
           {editable && <Button className="left" onClick={switchJson}>{json === null ? 'Edit as JSON' : 'Back to the form'}</Button>}
-          <Button onClick={onClose}>Cancel</Button>
+          <Button disabled={busy} onClick={onClose}>Cancel</Button>
           <Button type="submit" kind="primary" busy={busy}>{rule ? 'Save rule' : phase.add ?? 'Add rule'}</Button>
         </>
       }

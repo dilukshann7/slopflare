@@ -1,9 +1,9 @@
 import { useQueryClient, type QueryKey } from '@tanstack/react-query';
-import { ArrowDown, ArrowUp, BellOff, CircleStop, Download, Eraser, ExternalLink, Info, KeyRound, LogOut, Pause, Pencil, Play, Plus, RefreshCw, RotateCcw, Save, Send, Trash2, type LucideIcon } from 'lucide-react';
+import { ArrowDown, ArrowUp, ArrowUpRight, BellOff, CircleStop, Download, Eraser, ExternalLink, Info, KeyRound, LogOut, Pause, Pencil, Play, Plus, RefreshCw, RotateCcw, Save, Send, Trash2, type LucideIcon } from 'lucide-react';
 import { useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { ApiRequest } from '../../../shared/types';
 import { useAccount } from '../lib/account';
-import { bridge, call, copy, useAction, useApi } from '../lib/api';
+import { bridge, call, CfError, copy, useAction, useApi } from '../lib/api';
 import { ago, bytes, dash, dateTime, num } from '../lib/format';
 import { useLeaveGuard } from '../lib/leave';
 import { changedSince, createBody, dropPath, editBody, fillPath, formProblem, getPath, revealed, sendsBack, toCsv, toForm, toggleBody, toggleWarning, visible, type Action, type Column, type Field as FieldDef, type Form, type Resource, type Row, type Source, type Write } from '../lib/resource';
@@ -30,7 +30,13 @@ async function load(def: Resource, path: string, query: ApiRequest['query']): Pr
     if (def.tidy) rows.forEach(def.tidy);
     return rows;
   };
-  if (def.paging === 'none') return { rows: read((await call({ path, query })).result), more: false };
+  if (def.paging === 'none') {
+    const res = await call({ path, query }).catch((error) => {
+      if (def.missing && error instanceof CfError && error.status === 404) return undefined;
+      throw error;
+    });
+    return { rows: read(res?.result), more: false };
+  }
   const max = def.max ?? 5000;
   const per = def.perPage ?? 50;
   // With a cursor, a page can be short or empty although more follow.
@@ -38,13 +44,16 @@ async function load(def: Resource, path: string, query: ApiRequest['query']): Pr
   const rows: Row[] = [];
   let cursor: string | undefined;
   for (let page = 1; rows.length < max && page <= last; page++) {
-    const res = await call({ path, query: { ...query, per_page: per, ...(def.paging === 'cursor' ? { cursor } : { page }) } });
+    const res = await call({ path, query: { ...query, ...(def.paging === 'offset' ? { limit: per, offset: rows.length } : { per_page: per, ...(def.paging === 'cursor' ? { cursor } : { page }) }) } });
     const batch = read(res.result);
     rows.push(...batch);
     const info = res.resultInfo ?? {};
     if (def.paging === 'cursor') {
       cursor = info.cursor || info.cursors?.after || info.next_cursor || undefined;
       if (!cursor) return { rows, more: false };
+    } else if (def.paging === 'offset') {
+      const total = Number((res.result as Row | undefined)?.total ?? 0);
+      if (!batch.length || rows.length >= total) return { rows, more: rows.length < total };
     } else {
       const done = info.total_pages !== undefined ? page >= info.total_pages : info.total_count !== undefined ? rows.length >= info.total_count : batch.length < per;
       if (done) return { rows, more: false };
@@ -95,6 +104,11 @@ const wordOf = (def: Resource, c: Column, value: unknown) => c.labels?.[String(v
 /** Seconds of a time such as 1h30m. */
 const spanOf = (text: string) => [...text.matchAll(/(\d+)([smhd])/g)].reduce((sum, [, n, unit]) => sum + Number(n) * { s: 1, m: 60, h: 3600, d: 86_400 }[unit as 's' | 'm' | 'h' | 'd'], 0);
 const isOn = (def: Resource, row: Row) => { const value = getPath(row, def.toggle!.path); return value === def.toggle!.on || (value === undefined && def.toggle!.on === false); };
+/** For the middle of a sentence. Names in capitals, such as DNS, stay as they are. */
+const lower = (title: string) => title.replace(/\b[A-Z][a-z\d]*\b/g, (word) => word.toLowerCase());
+
+/** The state of a switch in words. A dash if Cloudflare does not say it. */
+const stateOf = (def: Resource, row: Row) => (isOn(def, row) ? 'Yes' : typeof getPath(row, def.toggle!.path) === typeof def.toggle!.off ? 'No' : dash);
 
 const expired = (c: Column, value: unknown) => !!c.expires && Date.parse(String(value)) < Date.now();
 const subOf = (row: Row, c: Column) => c.note?.(row) ?? (c.sub && plain(getPath(row, c.sub)));
@@ -293,12 +307,12 @@ export function FormDialog({ title, note, action, fields, row, mode, body, confi
   return (
     <Dialog
       title={title}
-      onClose={onClose}
+      stay={busy} onClose={() => { if (!busy) onClose(); }}
       onSubmit={submit}
       footer={
         <>
           {json && <Button className="left" onClick={() => (text === null ? toJson() : setText(null))}>{text === null ? 'Edit as JSON' : 'Back to the form'}</Button>}
-          <Button onClick={onClose}>Cancel</Button>
+          <Button disabled={busy} onClick={onClose}>Cancel</Button>
           <Button type="submit" kind="primary" busy={busy}>{action}</Button>
         </>
       }
@@ -362,10 +376,17 @@ interface Job {
   dialog?: Opened;
 }
 
+/** Keyed by their place. One that takes the place of another, as "Open again" does after "Dismiss", is the same button then and keeps the focus. */
+export const rowActions = (def: Resource, row: Row, act: (row: Row, action: Action) => void) => def.actions?.filter((a) => !a.when || a.when(row)).map((a, i) => {
+  const Icon = ICONS[a.icon];
+  return <IconButton key={i} label={`${a.label}: ${nameOf(def, row)}`} title={a.label} onClick={() => act(row, a)}><Icon size={15} /></IconButton>;
+});
+
 const editable = (def: Resource, row: Row) => !!def.edit && !!def.fields && (!def.edit.when || def.edit.when(row));
 
 /** List of one product, with everything that can be done to its items. */
 export function ResourceCard({ def, zone, parent, onOpen, toolbar, refresh = [] }: { def: Resource; zone?: Zone; parent?: Row; /** Opens the item's own list. */ onOpen?: (key: string) => void; toolbar?: ReactNode; /** What else a change here makes old. */ refresh?: QueryKey[] }) {
+  const account = useAccount();
   const { key, resolve, query, reload } = useResource(def, zone);
   const [text, setText] = useState('');
   const [limit, setLimit] = useState(PAGE);
@@ -405,9 +426,9 @@ export function ResourceCard({ def, zone, parent, onOpen, toolbar, refresh = [] 
   const target = (row: Row) => (def.edit!.path ? fillPath(def.edit!.path, row) : item(row));
 
   const toggle = async (row: Row, on: boolean) => {
-    const name = nameOf(def, row), word = on ? 'on' : 'off', warning = toggleWarning(row, def, on);
-    if (warning && !(await ask({ title: `Turn ${word} the ${def.noun} ${name}?`, body: warning, action: `Turn ${word} ${def.noun}`, safe: on }))) return;
-    run.mutate({ done: `${name} is ${word}`, req: async () => {
+    const name = nameOf(def, row), word = on ? 'on' : 'off', warning = toggleWarning(row, def, on), verb = def.toggle!.verbs?.[on ? 0 : 1];
+    if (warning && !(await ask({ title: verb ? `${verb} ${name}?` : `Turn ${word} the ${def.noun} ${name}?`, body: warning, action: verb ?? `Turn ${word} ${def.noun}`, safe: on && !def.toggle!.typed, typeToConfirm: def.toggle!.typed && name }))) return;
+    run.mutate({ done: verb ? 'Cloudflare is making the change' : `${name} is ${word}`, req: async () => {
       const now = def.edit!.keep || def.toggle!.path.includes('.') ? await current(row) : row;
       const body = toggleBody(now, def, on);
       return request(def.edit!, 'PATCH', target(now), def.edit!.prepare ? def.edit!.prepare(body, { row: now, picked: {}, zone, parent }) : body);
@@ -437,6 +458,10 @@ export function ResourceCard({ def, zone, parent, onOpen, toolbar, refresh = [] 
     await saveText(toCsv([columns.map(([label]) => label), ...cells]), `${def.title.toLowerCase().replace(/\W+/g, '-')}.csv`);
   };
 
+  const error = query.data ? undefined : query.error;
+  const refusal = def.offer && error instanceof CfError && !error.rejected && error.status >= 400 && error.status < 500 && error.status !== 429 ? (error.denied ? 'token' : 'account') : undefined;
+  const dashboard = def.dashboard && <Button onClick={() => bridge.openExternal(def.dashboard!.startsWith('https:') ? def.dashboard! : `https://dash.cloudflare.com/${account.id}/${zone ? `${zone.name}/` : ''}${def.dashboard}`)}><ArrowUpRight size={14} /> Open in Cloudflare</Button>;
+
   const rows = query.data?.rows;
   const words = useDeferredValue(text).toLowerCase().trim();
   const filtering = !!words;
@@ -463,17 +488,18 @@ export function ResourceCard({ def, zone, parent, onOpen, toolbar, refresh = [] 
         <>
           {rows && rows.length > 0 && (
             <>
-              {(rows.length > 5 || text) && <SearchBox value={text} onChange={filter} placeholder={`Filter ${def.title.toLowerCase()}`} />}
+              {(rows.length > 5 || text) && <SearchBox value={text} onChange={filter} placeholder={`Filter ${lower(def.title)}`} />}
               <Button onClick={() => exportCsv(shown)}><Download size={14} /> Export CSV</Button>
             </>
           )}
+          {rows && dashboard}
           {toolbar}
           {rows && rows.length > 0 && createButton}
         </>
       }
     >
-      <Async query={query} needs={def.needs}>
-        {() => !rows!.length ? <Empty title={def.create ? `No ${def.title.toLowerCase()} yet` : `No ${def.title.toLowerCase()}`} action={createButton}>{def.about}</Empty> : !shown.length ? <Empty title={`Nothing matches “${text}”`} action={<Button onClick={() => filter('')}>Clear filter</Button>} /> : (
+      {refusal === 'account' ? <Empty title={def.offer!.title} action={dashboard}>{def.offer!.text} Cloudflare answered: {error!.message}</Empty> : <Async query={query} needs={def.needs}>
+        {() => !rows!.length ? <Empty title={`No ${lower(def.title)}${def.create ? ' yet' : ''}`} action={createButton}>{def.about}</Empty> : !shown.length ? <Empty title={`Nothing matches “${text}”`} action={<Button onClick={() => filter('')}>Clear filter</Button>} /> : (
           <>
             <div className="table-wrap">
               <table>
@@ -501,10 +527,10 @@ export function ResourceCard({ def, zone, parent, onOpen, toolbar, refresh = [] 
                             </td>
                           );
                         })}
-                        {def.toggle && <td><Switch label={`${def.toggle.label}: ${name}`} checked={isOn(def, row)} disabled={run.isPending} onChange={(on) => toggle(row, on)} /></td>}
+                        {def.toggle && <td>{def.toggle.when && !def.toggle.when(row) ? stateOf(def, row) : <Switch label={`${def.toggle.label}: ${name}`} checked={isOn(def, row)} disabled={run.isPending} onChange={(on) => toggle(row, on)} />}</td>}
                         {tools && (
                           <td className="end">
-                            {def.actions?.filter((a) => !a.when || a.when(row)).map((a) => { const Icon = ICONS[a.icon]; return <IconButton key={a.label} label={`${a.label}: ${name}`} title={a.label} onClick={() => act(row, a)}><Icon size={15} /></IconButton>; })}
+                            {rowActions(def, row, act)}
                             {typeof link === 'string' && link && <IconButton label={`Open in browser: ${name}`} title="Open in browser" onClick={() => bridge.openExternal(/^https?:/.test(link) ? link.replace(/^http:/, 'https:') : `https://${link}`)}><ExternalLink size={15} /></IconButton>}
                             {editable(def, row) && <IconButton label={`Edit ${name}`} onClick={() => setDialog({ kind: 'edit', row })}><Pencil size={15} /></IconButton>}
                             {def.remove && (!def.remove.when || def.remove.when(row)) && <IconButton label={`${def.remove.verb ?? 'Delete'} ${name}`} danger onClick={() => remove(row)}><Trash2 size={15} /></IconButton>}
@@ -524,7 +550,8 @@ export function ResourceCard({ def, zone, parent, onOpen, toolbar, refresh = [] 
             )}
           </>
         )}
-      </Async>
+      </Async>}
+      {refusal === 'token' && <div className="table-foot"><span>{def.offer!.text}</span></div>}
 
       {dialog?.kind === 'create' && (
         <FormDialog
@@ -579,7 +606,7 @@ function Details({ def, row, onClose, onEdit }: { def: Resource; row: Row; onClo
             </div>
           );
         })}
-        {def.toggle && <><dt>{def.toggle.label}</dt><dd>{isOn(def, row) ? 'Yes' : 'No'}</dd></>}
+        {def.toggle && <><dt>{def.toggle.label}</dt><dd>{stateOf(def, row)}</dd></>}
       </dl>
       <div className="inset"><pre style={{ padding: 0, maxHeight: 320 }}>{json}</pre></div>
     </Dialog>

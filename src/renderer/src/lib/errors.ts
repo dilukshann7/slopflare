@@ -34,7 +34,7 @@ export class CfError extends Error {
 export function explain(error: unknown, needs?: string): string {
   if (!(error instanceof CfError)) return error instanceof Error ? error.message : String(error);
   const answer = `Cloudflare answered: ${error.message}`;
-  if (error.rejected) return `Cloudflare no longer accepts your API token. It may have expired or been deleted. Disconnect, then connect with a new one. ${answer}`;
+  if (error.rejected) return `Cloudflare no longer accepts your API token. It may have expired or been deleted. Choose your login at the top, then paste a new token. ${answer}`;
   if (error.withoutR2) return `R2 is not turned on for this account. Turn it on in the Cloudflare dashboard. ${answer}`;
   if (!error.denied) return error.message;
   const name = needs && permissionName(needs, 'Edit');

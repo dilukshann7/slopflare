@@ -1,11 +1,13 @@
 import { ChevronLeft, CircleAlert, CloudOff, Copy, LoaderCircle, Search, X } from 'lucide-react';
 import { cloneElement, createContext, isValidElement, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
-import { createPortal } from 'react-dom';
+import { createPortal, flushSync } from 'react-dom';
 import { SECTIONS } from '../data/resources';
 import { useAccount } from '../lib/account';
 import { bridge, CfError, copy, explain } from '../lib/api';
+import { dropSecondClick, Entered } from '../lib/dialog';
 import { startOf } from '../lib/focus';
 import { dateTime } from '../lib/format';
+import { openLogins } from '../lib/logins';
 import { go, useRoute } from '../lib/route';
 import { permissionName } from '../lib/token';
 import { groupOf } from '../nav';
@@ -139,7 +141,7 @@ export function SearchBox({ value, onChange, placeholder }: { value: string; onC
 
 const GOOD = new Set(['active', 'healthy', 'success', 'accepted', 'enabled', 'on', 'ready', 'running', 'complete', 'completed', 'allow', 'paid', 'live-inprogress', 'low', 'whitelist', 'provisioned']);
 const BAD = new Set(['failure', 'error', 'errored', 'down', 'block', 'blocked', 'deny', 'moved', 'deleted', 'fail', 'failed', 'unhealthy', 'critical', 'expired', 'revoked', 'suspended', 'redemption_period']);
-const IDLE = new Set(['inactive', 'disabled', 'skipped', 'canceled', 'cancelled', 'off', 'idle', 'paused', 'terminated', 'unknown', 'log', 'bypass']);
+const IDLE = new Set(['inactive', 'disabled', 'skipped', 'canceled', 'cancelled', 'off', 'idle', 'paused', 'terminated', 'unknown', 'log', 'bypass', 'skip', 'non_identity']);
 
 export function Badge({ status, label }: { status: string; label?: string }) {
   const id = status.toLowerCase();
@@ -170,14 +172,15 @@ export function ErrorBox({ error, retry, bare, needs }: { error: Error; retry?: 
         <div>
           <strong>{rejected ? 'Cloudflare no longer accepts your API token' : withoutR2 ? 'R2 is not turned on for this account' : denied ? 'Your API token cannot access this' : 'Cloudflare could not complete the request'}</strong>
           <div className="muted small">
-            {rejected ? <>It may have expired or been deleted. Disconnect, then connect with a new one. {answer}</>
+            {rejected ? <>It may have expired or been deleted. Create a new one in Cloudflare. {answer}</>
               : withoutR2 ? <>Turn it on in the Cloudflare dashboard, then try again. {answer}</>
               : denied && needs ? <>Add the permission <b>{permissionName(needs)}</b> to it in Cloudflare. {answer}</>
               : error.message}
           </div>
         </div>
-        <div className="row">
+        <div className="row wrap">
           {retry && <Button onClick={retry}>Try again</Button>}
+          {rejected && <Button onClick={() => openLogins('renew')}>Paste a new token</Button>}
           {denied && <Button onClick={() => bridge.openExternal('https://dash.cloudflare.com/profile/api-tokens')}>Edit token permissions</Button>}
           {withoutR2 && <Button onClick={() => bridge.openExternal(`https://dash.cloudflare.com/${account.id}/r2/overview`)}>Open R2 in the dashboard</Button>}
         </div>
@@ -215,7 +218,7 @@ export function StaleNote({ query: { data, error, dataUpdatedAt, isRefetchError,
     <div className={`stale-note ${bare ? 'bare' : ''}`} role="status">
       <CloudOff size={15} />
       <span className="grow">Could not refresh.{since && ` This is from ${since}.`} {rejected ? 'Cloudflare no longer accepts your API token.' : denied ? 'Your API token cannot access this any more.' : error.message}</span>
-      <button type="button" className="link go" onClick={() => refetch()}>Try again</button>
+      <button type="button" className="link go" onClick={() => (rejected ? openLogins('renew') : refetch())}>{rejected ? 'Paste a new token' : 'Try again'}</button>
     </div>
   );
 }
@@ -241,19 +244,49 @@ export function CopyButton({ text, label = 'Copy', secret }: { text: string; lab
   );
 }
 
-export function Dialog({ title, onClose, children, footer, wide, onSubmit, stay }: { title: string; onClose: () => void; children: ReactNode; footer?: ReactNode; wide?: boolean; onSubmit?: () => void; /** Escape does not close it, for content that cannot be shown again. */ stay?: boolean }) {
+interface DialogProps {
+  title: string;
+  onClose: () => void;
+  children: ReactNode;
+  footer?: ReactNode;
+  wide?: boolean;
+  onSubmit?: () => void;
+  /** Escape does not close it, for content that cannot be shown again. */
+  stay?: boolean;
+  /** Escape closes it without a question, whatever was entered. For questions, and where `onClose` asks itself. */
+  loose?: boolean;
+}
+
+export function Dialog({ title, onClose, children, footer, wide, onSubmit, stay, loose }: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
+  const [entered] = useState(() => new Entered());
+  const asking = useRef(false);
   useLayoutEffect(() => {
     const dialog = ref.current!;
     const opener = document.activeElement as HTMLElement | null;
     dialog.showModal();
     startOf(dialog)?.focus();
+    entered.look(document.activeElement);
     return () => {
+      dropSecondClick();
       // The browser gives the focus back only if the dialog is closed before React removes it.
       dialog.close();
       if (opener?.isConnected && document.activeElement === document.body) opener.focus();
     };
   }, []);
+  /** Events of a dialog that this one has opened arrive here as well. */
+  const own = (target: EventTarget) => (target as Element).closest('dialog') === ref.current;
+  /** Escape is often pressed by habit, for example to close a list. So it does not drop what was entered without a question. */
+  const escape = async () => {
+    if (stay || asking.current) return;
+    // While the form is on its way, closing it drops nothing. A button that only looks something up is not disabled.
+    if (loose || !onSubmit || !entered.any || ref.current!.querySelector('[type="submit"]:disabled .spin')) return onClose();
+    asking.current = true;
+    const yes = await ask({ title: 'Close without saving?', body: 'What you entered is lost.', action: 'Discard changes' });
+    // The key press that closed the question can reach this window right after it.
+    setTimeout(() => { asking.current = false; }, 300);
+    if (yes && ref.current) onClose();
+  };
   return (
     <dialog
       ref={ref}
@@ -263,17 +296,20 @@ export function Dialog({ title, onClose, children, footer, wide, onSubmit, stay 
       onCancel={(e) => {
         if (e.target !== ref.current) return;
         e.preventDefault();
-        if (!stay) onClose();
+        if (e.cancelable) void escape();
       }}
       // The browser closes a dialog itself when Escape is pressed repeatedly. Whether it closes is not its decision.
       onClose={(e) => {
         if (e.target !== ref.current || ref.current.open) return;
         ref.current.showModal();
-        if (!stay) onClose();
+        void escape();
       }}
     >
       <form
         style={{ display: 'contents' }}
+        onFocus={(e) => entered.look(e.target)}
+        onInput={(e) => { if (own(e.target)) entered.note(e.target); }}
+        onClick={(e) => { if (own(e.target)) entered.press(e.target as Element); }}
         onSubmit={(e) => {
           e.preventDefault();
           e.stopPropagation();
@@ -328,12 +364,14 @@ export function ConfirmHost() {
   }, []);
   if (!question) return null;
   const finish = (yes: boolean) => {
+    // Gone first, so that the window below it can give the focus back if the answer closes it.
+    flushSync(() => setQuestion(null));
     question.answer(yes);
-    setQuestion(null);
   };
   const ready = !question.typeToConfirm || typed === question.typeToConfirm;
   return (
     <Dialog
+      loose
       key={question.id}
       title={question.title}
       onClose={() => finish(false)}

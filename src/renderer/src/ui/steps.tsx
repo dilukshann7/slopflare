@@ -29,10 +29,11 @@ export function StepDialog({ title, steps, step, onBack, onNext, next, busy, err
     (body.current?.querySelector<HTMLElement>(':is(input, select, textarea):not(:disabled)') ?? body.current)?.focus();
   }, [step]);
   const close = async () => {
+    if (busy) return;
     if (!unsaved || (await ask({ title: 'Close without finishing?', body: 'What you entered is lost.', action: 'Close' }))) onClose();
   };
   return (
-    <Dialog wide title={title} onClose={close} onSubmit={() => !busy && onNext()} footer={<>{step > 0 && <Button className="left" disabled={busy} onClick={onBack}>Back</Button>}<Button onClick={close}>Cancel</Button><Button type="submit" kind="primary" busy={busy}>{next}</Button></>}>
+    <Dialog wide loose title={title} onClose={close} onSubmit={() => !busy && onNext()} footer={<>{step > 0 && <Button className="left" disabled={busy} onClick={onBack}>Back</Button>}<Button disabled={busy} onClick={close}>Cancel</Button><Button type="submit" kind="primary" busy={busy}>{next}</Button></>}>
       <ol className="mv-steps" aria-label="Steps">
         {steps.map((name, i) => <li key={name} aria-current={i === step ? 'step' : undefined} data-done={i < step || undefined}><i>{i < step ? <Check size={12} /> : i + 1}</i>{name}</li>)}
       </ol>

@@ -125,7 +125,10 @@ export interface Resource {
   scope?: 'account' | 'zone';
   /** Path within the result that holds the items. */
   at?: string;
-  paging?: 'page' | 'cursor' | 'none';
+  /** With `offset`, Cloudflare takes `limit` and `offset`, and says the `total` next to the items. */
+  paging?: 'page' | 'cursor' | 'offset' | 'none';
+  /** Cloudflare answers 404 until there is a first item. */
+  missing?: true;
   perPage?: number;
   /** Stop after this many items. */
   max?: number;
@@ -140,13 +143,17 @@ export interface Resource {
   edit?: Edit;
   remove?: Write & { warning: string | ((row: Row) => string); typed?: boolean; verb?: string; /** False for items that have to stay. */ when?: (row: Row) => boolean };
   /** `warnOff` is asked before switching off, or what it returns before switching either way. */
-  toggle?: { path: string; label: string; on: unknown; off: unknown; warnOff?: string | ((row: Row, turningOn: boolean) => string | undefined) };
+  toggle?: { path: string; label: string; on: unknown; off: unknown; warnOff?: string | ((row: Row, turningOn: boolean) => string | undefined); /** What switching on and off is called, if that says it better. */ verbs?: [on: string, off: string]; /** The name has to be typed before switching. */ typed?: true; /** False for items that only show their state. */ when?: (row: Row) => boolean };
   actions?: Action[];
   child?: (row: Row) => Resource;
   /** Its items have a page of their own, although there is no list inside them. */
   opens?: true;
   /** Address to open in the browser. */
   link?: string;
+  /** For products that only some accounts have: shown calmly instead of an error. */
+  offer?: { title: string; text: string };
+  /** Where the dashboard has more than the app, below the account, or below the domain for a product of a domain. */
+  dashboard?: string;
 }
 
 export function getPath(value: unknown, path: string): unknown {

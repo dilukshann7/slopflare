@@ -1,4 +1,4 @@
-import { keepPreviousData, useMutation, useQuery, useQueryClient, type QueryKey } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient, type QueryClient, type QueryKey } from '@tanstack/react-query';
 import { useEffect, useRef } from 'react';
 import type { ApiError, ApiRequest, ApiResponse, Bridge } from '../../../shared/types';
 import { toast } from '../ui/toast';
@@ -57,6 +57,9 @@ export function useApi<T>(key: QueryKey, fn: () => Promise<T>, options: { enable
   });
 }
 
+/** Loads everything again. Lookups stay, because Cloudflare counts each of them towards a small number per month. One that failed is asked again. */
+export const refreshAll = (client: QueryClient) => client.invalidateQueries({ predicate: ({ queryKey: [what], state }) => what !== 'intel' || state.data === undefined });
+
 interface ActionOptions<V> {
   success?: string | ((vars: V) => string);
   refresh?: QueryKey[];
@@ -78,6 +81,8 @@ export function useAction<V = void>(fn: (vars: V) => Promise<unknown>, options: 
     return () => { here.current = false; };
   }, []);
   const inline = (vars: V) => !!(typeof options.inline === 'function' ? options.inline(vars) : options.inline);
+  // What forms offer to choose from comes from lists all over the app, so every change can make it old.
+  const refresh = () => Promise.all([...(options.refresh ?? []), ['source']].map((queryKey) => client.invalidateQueries({ queryKey })));
   return useMutation<unknown, Error, V>({
     mutationKey: options.tag,
     mutationFn: async (vars) => {
@@ -91,12 +96,12 @@ export function useAction<V = void>(fn: (vars: V) => Promise<unknown>, options: 
     onSuccess: async (_result, vars) => {
       if (options.success) toast.ok(typeof options.success === 'string' ? options.success : options.success(vars));
       if (here.current || !inline(vars)) options.onDone?.(vars);
-      await Promise.all((options.refresh ?? []).map((queryKey) => client.invalidateQueries({ queryKey })));
+      await refresh();
     },
     onError: (error, vars) => {
       if (!here.current || !inline(vars)) toast.error(error.message);
       // A part of the change may have worked. Forms show the error without waiting for this.
-      for (const queryKey of options.refresh ?? []) void client.invalidateQueries({ queryKey });
+      void refresh();
     },
   });
 }

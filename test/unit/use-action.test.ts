@@ -1,3 +1,4 @@
+import { QueryClient } from '@tanstack/react-query';
 import { beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import type { Row } from '../../src/renderer/src/lib/resource';
 
@@ -7,10 +8,10 @@ vi.mock('react', async (original) => ({ ...(await original<object>()), useRef: (
 vi.mock('@tanstack/react-query', async (original) => ({ ...(await original<object>()), useQueryClient: () => ({ invalidateQueries: seen.refreshed }), useMutation: (options: unknown) => options }));
 vi.mock('../../src/renderer/src/ui/toast', () => ({ toast: { ok: seen.ok, error: seen.error } }));
 
-let useAction: typeof import('../../src/renderer/src/lib/api').useAction;
+let useAction: typeof import('../../src/renderer/src/lib/api').useAction, refreshAll: typeof import('../../src/renderer/src/lib/api').refreshAll;
 beforeAll(async () => {
   (globalThis as Row).window = { slopflare: {} };
-  ({ useAction } = await import('../../src/renderer/src/lib/api'));
+  ({ useAction, refreshAll } = await import('../../src/renderer/src/lib/api'));
 });
 beforeEach(() => vi.clearAllMocks());
 
@@ -41,4 +42,24 @@ it('still finishes a change that has no window, such as one that leaves a delete
   expect(onDone).toHaveBeenCalledWith('x');
   options.onError(new Error('Refused'), 'x');
   expect(seen.error).toHaveBeenCalledOnce();
+});
+it('makes forms load their choices again, such as a tag that was just added', async () => {
+  const { options } = action(true);
+  await options.onSuccess(undefined, 'x');
+  expect(seen.refreshed.mock.calls).toEqual([[{ queryKey: ['list'] }], [{ queryKey: ['source'] }]]);
+  seen.refreshed.mockClear();
+  options.onError(new Error('Refused'), 'x');
+  expect(seen.refreshed).toHaveBeenCalledWith({ queryKey: ['source'] });
+});
+
+it('never asks a lookup a second time when everything is refreshed, because each one counts', async () => {
+  const client = new QueryClient();
+  client.setQueryData(['intel', 'acc', 'domain', 'example.com'], { found: true });
+  client.setQueryData(['resource', '/zones'], []);
+  await client.prefetchQuery({ queryKey: ['intel', 'acc', 'domain', 'example.net'], queryFn: () => { throw new Error('Refused'); }, retry: false });
+  await refreshAll(client);
+  const old = client.getQueryCache().getAll().filter((q) => q.state.isInvalidated).map((q) => q.queryKey.at(-1));
+  // A lookup that failed has nothing to keep.
+  expect(old).toEqual(['/zones', 'example.net']);
+  client.clear();
 });
