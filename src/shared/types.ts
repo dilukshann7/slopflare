@@ -20,6 +20,8 @@ export interface ApiRequest {
   jurisdiction?: string;
   /** Default storage class for a bucket, which Cloudflare only takes as a header. */
   storageClass?: 'Standard' | 'InfrequentAccess';
+  /** Version that a change is based on, in quotes, for endpoints that ask for it. */
+  ifMatch?: string;
   /** Return a successful body as text without looking for Cloudflare's JSON envelope. */
   raw?: boolean;
 }

@@ -13,9 +13,9 @@ import './entry.css';
 /** What people call these products besides their name. */
 const WORDS: Record<string, string> = {
   home: 'dashboard start', zones: 'websites sites add a domain', workers: 'scripts functions serverless code live logs tail', pages: 'static sites deployments upload a folder website', queues: 'messages consumers', workflows: 'runs steps durable jobs', containers: 'docker images registry instances', email: 'mail send test email suppressions bounces complaints unsubscribe reputation limits message id smtp transactional', platforms: 'workers for platforms dispatch namespaces customers tenants', 'worker-domains': 'worker hostname',
-  r2: 'object storage files s3', kv: 'key value namespaces', d1: 'sql sqlite', hyperdrive: 'postgres mysql database pool', secrets: 'keys passwords', ai: 'models playground llm', vectorize: 'vector embeddings index', 'ai-search': 'autorag rag',
+  r2: 'object storage files s3', kv: 'key value namespaces', d1: 'sql sqlite', hyperdrive: 'postgres mysql database pool', secrets: 'keys passwords', pipelines: 'events streams sinks ingest sql iceberg parquet data catalog', migration: 'super slurper copy import bucket amazon s3 google cloud storage gcs', ai: 'models playground llm', vectorize: 'vector embeddings index', 'ai-search': 'autorag rag',
   images: 'pictures photos', stream: 'upload video live', realtime: 'calls webrtc turn', tunnels: 'cloudflared', access: 'zero trust sso sign in login application policy', gateway: 'dns filter', networks: 'routes ip', devices: 'warp posture checks intune crowdstrike', 'device-tests': 'dex digital experience monitoring synthetic traceroute warp connected status', dlp: 'dlp sensitive data leak credit card detection entries datasets regex pattern ocr',
-  turnstile: 'captcha', firewall: 'block ip address waf', members: 'users people team invite', audit: 'history logs changes', notifications: 'alerts', tokens: 'keys permissions', billing: 'invoices plan subscription usage cost', registrar: 'domain registration renewal', 'web-analytics': 'rum visitors', logpush: 'logs export', api: 'endpoints requests',
+  turnstile: 'captcha', firewall: 'block ip address waf', members: 'users people team invite', audit: 'history logs changes', trace: 'rules simulator request debug why blocked test', 'url-scanner': 'scan phishing malware suspicious link check investigate', notifications: 'alerts', tokens: 'keys permissions', billing: 'invoices plan subscription usage cost spending limits budget cap alert', registrar: 'domain registration renewal', 'web-analytics': 'rum visitors', logpush: 'logs export send s3 datadog splunk siem jobs', api: 'endpoints requests',
 };
 
 /** Adds the plural or singular that is not a part of the other: people search for "access policy", and the page says "Policies". */
@@ -40,6 +40,7 @@ const TABS: [id: string, label: string, words: string][] = [
   ['balancing', 'Load balancing', ''],
   ['hostnames', 'Custom hostnames', 'saas'],
   ['zaraz', 'Zaraz', 'tag manager tags google analytics gtm ga4 facebook meta pixel tracking third-party scripts'],
+  ['logs', 'Logs', 'logpush export send requests s3 storage'],
 ];
 const tabName = (tab: string) => TABS.find(([id]) => id === tab)![1];
 /** Other words for a part of a tab. */

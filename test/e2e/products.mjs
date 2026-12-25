@@ -326,9 +326,10 @@ export async function security(open) {
   await ui.btn('Try again').click();
   await row(ui, 'requests-to-r2').getByText('r2://logs/http').waitFor();
   await ui.btn('requests-to-r2', true).click();
-  await ui.dialog().getByText('"destination_name"').waitFor();
-  assert.ok(!(await page.content()).includes('made-up-storage-key'), 'neither the list nor the details show the key');
-  await press(ui, 'Close');
+  await page.getByRole('heading', { name: 'What is sent' }).waitFor();
+  await page.getByText('r2://logs/http/{DATE}').waitFor();
+  assert.ok(!(await page.content()).includes('made-up-storage-key'), 'neither the list nor the page of the job shows the key');
+  await ui.btn('Logpush', true).last().click();
   const local = mkdtempSync(join(tmpdir(), 'slopflare-csv-'));
   await ui.app.evaluate(({ dialog }, filePath) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath }); }, join(local, 'logpush.csv'));
   await ui.btn('Export CSV').click();

@@ -35,7 +35,7 @@ describe('permissions to add by hand', () => {
     expect(names('edit')).toEqual(expect.arrayContaining(['Workers AI', 'Cloudflare Tunnel', 'Hyperdrive', 'Vectorize', 'AI Gateway', 'Load Balancers', 'Zone WAF', 'Email Routing Rules']));
   });
   it('leaves out what the link covers', () => {
-    for (const name of ['Zero Trust', 'Cloudflare Images', 'Stream', 'Queues', 'Firewall Services', 'SSL and Certificates', 'Access: Users', 'Billing']) expect(names('edit')).not.toContain(name);
+    for (const name of ['Zero Trust', 'Cloudflare Images', 'Stream', 'Queues', 'Firewall Services', 'SSL and Certificates', 'Access: Users']) expect(names('edit')).not.toContain(name);
   });
   it('covers every permission that a product names, by the link or by hand', () => {
     const LINKED = ['Account Settings', 'Turnstile Sites', 'Notifications', 'Billing', 'Logs', 'Account API Tokens', 'Workers Scripts', 'Queues', 'Images', 'Stream', 'Access: Apps and Policies', 'Access: Organizations, Identity Providers, and Groups', 'Access: Users', 'Access: Service Tokens', 'Access: Audit Logs', 'Zero Trust', 'SSL and Certificates', 'Firewall Services', 'Zone Settings', 'Page Shield'];
@@ -47,7 +47,7 @@ describe('permissions to add by hand', () => {
     expect(access(byHand('edit'), 'Hyperdrive')).toBe('Edit');
     expect(access(byHand('edit'), 'Workers Observability')).toBe('Read');
     expect(access(byHand('edit'), 'Registrar Domains')).not.toBe('Edit');
-    expect(byHand('read').filter((p) => p.access === 'Edit').map((p) => p.name)).toEqual(['Logs']);
+    expect(byHand('read').filter((p) => p.access === 'Edit').map((p) => `${p.scope} ${p.name}`)).toEqual(['Account Logs', 'Zone Logs']);
   });
   it('lists every permission once', () => {
     const ids = byHand('edit').map((p) => p.scope + p.name);

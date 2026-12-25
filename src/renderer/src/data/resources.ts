@@ -4,6 +4,7 @@ import { hasClient, loginBody } from '../lib/zerotrust.ts';
 import { labels, schemas, tokenConfigs, tokenRules } from './api-shield.ts';
 import { acls, detections, peers, tsigs } from './domain.ts';
 import { suppressions } from './email.ts';
+import { logpush, pipelines, sinks, spending, streams, zoneLogpush } from './pipelines.ts';
 import { connections, datasets, deviceTests, dlpProfiles, LOGIN_RISK, posture, samlFields, testRules } from './zerotrust.ts';
 import { canPause, canStop, consumerBody, CONTAINER_HEALTH, DEPLOYED_WITH, isOver, messageBody, REGISTRIES, RUN_STATUS, runningIn, startBody, STARTED_BY } from '../lib/compute.ts';
 
@@ -177,23 +178,6 @@ const secretStores: Resource = {
     fields: [{ ...NAME, on: 'create' }, { path: 'value', label: 'Value', type: 'secret' }, { path: 'scopes', label: 'Usable by', type: 'checks', options: [['workers', 'Workers'], ['ai_gateway', 'AI Gateway'], ['containers', 'Containers'], ['access', 'Access']], value: ['workers'] }, COMMENT],
     create: { prepare: (body) => [body] }, edit: { method: 'PATCH' }, remove: { warning: 'Workers that read this secret may fail.', typed: true },
   }),
-};
-
-const pipelines: Resource = {
-  id: 'pipelines', title: 'Pipelines', noun: 'pipeline', about: 'Pipelines take in events and write them to R2.', path: 'pipelines/v1/pipelines', perPage: 50, key: 'id', name: 'name', needs: 'Pipelines',
-  columns: [{ label: 'Name', path: 'name' }, { label: 'Status', path: 'status', as: 'badge' }, { label: 'SQL', path: 'sql', as: 'mono' }, { label: 'Created', path: 'created_at', as: 'date' }],
-  fields: [NAME, { path: 'sql', label: 'SQL', type: 'area', placeholder: 'INSERT INTO my_sink SELECT * FROM my_stream', hint: 'Create the stream and the sink first' }],
-  create: {}, remove: { warning: 'Events are no longer written to the sink.', typed: true },
-};
-const streams: Resource = {
-  id: 'streams', title: 'Streams', noun: 'stream', about: 'A stream receives the events that a pipeline reads.', path: 'pipelines/v1/streams', perPage: 50, key: 'id', name: 'name', needs: 'Pipelines',
-  columns: [{ label: 'Name', path: 'name' }, { label: 'Address', path: 'endpoint', as: 'mono' }, { label: 'Accepts HTTP', path: 'http.enabled', as: 'yesno' }, { label: 'Created', path: 'created_at', as: 'date' }],
-  remove: { warning: 'Events sent to this stream are rejected.', typed: true },
-};
-const sinks: Resource = {
-  id: 'sinks', title: 'Sinks', noun: 'sink', about: 'A sink is the R2 bucket or catalog that a pipeline writes to.', path: 'pipelines/v1/sinks', perPage: 50, key: 'id', name: 'name', needs: 'Pipelines',
-  columns: [{ label: 'Name', path: 'name' }, { label: 'Type', path: 'type', labels: { r2: 'R2 bucket', r2_data_catalog: 'R2 Data Catalog', basin_catalog: 'Basin catalog' } }, { label: 'Bucket', path: 'config.bucket' }, { label: 'Path', path: 'config.path', as: 'mono' }, { label: 'Created', path: 'created_at', as: 'date' }],
-  remove: { warning: 'Pipelines that write to this sink stop.', typed: true },
 };
 
 /* ---------- AI ---------- */
@@ -671,13 +655,6 @@ const webAnalytics: Resource = {
   create: { reveal: [['snippet', 'Add this to every page']] }, remove: { warning: 'Visits are no longer counted.', typed: true },
 };
 
-const logpush: Resource = {
-  id: 'logpush', title: 'Logpush', noun: 'job', about: 'Logpush sends logs to your own storage. Enterprise plans can create jobs.', path: 'logpush/jobs', paging: 'none', key: 'id', name: 'name', needs: 'Logs',
-  columns: [{ label: 'Name', path: 'name', or: 'dataset' }, { label: 'Logs', path: 'dataset', as: 'word' }, { label: 'Destination', path: 'destination_name', as: 'mono' }, { label: 'Last sent', path: 'last_complete', as: 'date' }, { label: 'Last error', path: 'last_error', as: 'date' }],
-  hide: ['destination_conf'], // It can contain the key of the storage.
-  toggle: { path: 'enabled', label: 'On', on: true, off: false }, edit: { method: 'PUT' }, remove: { warning: 'Logs are no longer sent there.', typed: true },
-};
-
 /* ---------- One domain ---------- */
 
 const Z = 'zone' as const;
@@ -778,7 +755,7 @@ export const SECTIONS: Record<string, Resource[]> = {
   images: [images, variants], stream: [videos, liveInputs, watermarks], realtime: [calls, turnKeys],
   access: [accessApps, accessPolicies, accessGroups, serviceTokens, identity, accessUsers, signIns], gateway: [gatewayRules, gatewayLists, locations], networks: [routes, hostnameRoutes, virtualNetworks], devices: [devices, posture, connections, profiles], 'device-tests': [deviceTests, testRules], dlp: [dlpProfiles, datasets],
   turnstile: [turnstile], firewall: [accessRules('account'), ruleLists], insights: [insights], 'load-balancing': [pools, monitors],
-  members: [members, groups], notifications: [alerts, webhooks, history], tokens: [tokens], billing: [subscriptions, usage, bills], registrar: [registrations], 'web-analytics': [webAnalytics], logpush: [logpush],
+  members: [members, groups], notifications: [alerts, webhooks, history], tokens: [tokens], billing: [subscriptions, usage, bills, spending], registrar: [registrations], 'web-analytics': [webAnalytics], logpush: [logpush],
 };
 
 /** Other lists that know the names behind the codes in a column: by page and product, then by path of the column. */
@@ -792,6 +769,7 @@ export const ZONE = {
   security: [accessRules('zone'), userAgents, lockdowns, pageScripts],
   balancing: [balancers, healthchecks, waitingRooms],
   hostnames: [customHostnames, spectrum],
+  logs: [zoneLogpush],
   snippets: [snippets, errorPages],
   logins: [detections],
   transfers: [peers, acls, tsigs],

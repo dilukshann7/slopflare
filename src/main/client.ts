@@ -100,6 +100,7 @@ export class CloudflareClient {
     }
     if (req.jurisdiction && req.jurisdiction !== 'default') headers['cf-r2-jurisdiction'] = req.jurisdiction;
     if (req.storageClass) headers['cf-r2-storage-class'] = req.storageClass;
+    if (req.ifMatch) headers['If-Match'] = req.ifMatch;
 
     return this.fetchImpl(buildUrl(this.base, req.path, req.query).href, {
       method,

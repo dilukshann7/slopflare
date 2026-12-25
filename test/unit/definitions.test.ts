@@ -10,7 +10,7 @@ import { SEEDS } from '../mock/seeds.mjs';
  * PUT endpoints that merge, although PUT usually replaces the item. Add one here only after reading
  * Cloudflare's documentation: elsewhere an edit without "keep" wipes the customer's settings.
  */
-const MERGES = ['logpush/logpush'];
+const MERGES = ['logpush/logpush', 'logs/logpush'];
 /** Cloudflare documents these as deprecated, so the catalogue leaves them out. They still answer. */
 const DEPRECATED = ['GET /accounts/{}/images/v1', 'GET /accounts/{}/roles', 'POST /accounts/{}/devices/physical-devices/{}/revoke'];
 
@@ -20,7 +20,7 @@ const roots: Entry[] = [...Object.entries(SECTIONS), ...Object.entries(ZONE)].fl
 const children: Entry[] = roots.flatMap(({ id, def }) => {
   if (!def.child) return [];
   const kinds = id === 'firewall/lists' ? ['ip', 'hostname', 'asn', 'redirect'] : [''];
-  return kinds.map((kind) => ({ id: `${id}/${def.child!({}).id}${kind && ` (${kind})`}`, def: { ...def.child!({ id: 'ITEM', name: 'ITEM', queue_id: 'ITEM', uid: 'ITEM', kind }), scope: def.scope } }));
+  return kinds.map((kind) => ({ id: `${id}/${def.child!({}).id}${kind && ` (${kind})`}`, def: { ...def.child!({ id: 'ITEM', name: 'ITEM', queue_id: 'ITEM', uid: 'ITEM', namespace_name: 'ITEM', kind }), scope: def.scope } }));
 });
 const all = [...roots, ...children];
 

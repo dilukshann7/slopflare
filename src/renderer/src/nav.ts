@@ -42,6 +42,7 @@ export const NAV: NavGroup[] = [
       { id: 'hyperdrive', label: 'Hyperdrive', icon: Gauge },
       { id: 'secrets', label: 'Secrets store', icon: Vault },
       { id: 'pipelines', label: 'Pipelines', icon: Waypoints },
+      { id: 'migration', label: 'Data migration', icon: Import },
     ],
   },
   {

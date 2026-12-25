@@ -132,6 +132,8 @@ export function byHand(access: Access): ByHand[] {
   for (const [page, defs] of Object.entries(SECTIONS)) for (const def of defs) product('Account', def, itemOf(page)?.label ?? def.title);
   for (const def of Object.values(ZONE).flat()) product('Zone', def, def.title);
   // The link asks for these too, but with less access.
+  add('Zone', 'Logs', access === 'edit' ? 'Logpush of a domain' : 'Logpush of a domain, which Cloudflare shows only with Edit', 'edit');
+  if (access === 'edit') add('Account', 'Billing', 'Only for spending limits here. With it, a token can also change what the account pays for, so leave it out if you do not need this.');
   if (access === 'edit') add('Account', 'Account API Tokens', 'Only for revoking API tokens here. With it, a token can also create new tokens, so leave it out if you do not need this.');
   else {
     add('Account', 'Logs', 'Logpush, which Cloudflare shows only with Edit', 'edit');

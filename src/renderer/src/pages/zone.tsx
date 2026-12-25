@@ -37,6 +37,7 @@ const TABS: [string, string][] = [
   ['balancing', 'Load balancing'],
   ['hostnames', 'Custom hostnames'],
   ['zaraz', 'Zaraz'],
+  ['logs', 'Logs'],
 ];
 
 /** What GET /zones/{id} returns beyond the list's fields that the app uses everywhere. */
@@ -92,6 +93,7 @@ export function ZonePage({ zoneId, tab = 'analytics', sub }: { zoneId: string; t
               : tab === 'balancing' ? <Parts zone={data} list={ZONE.balancing} part={sub} onPart={open} />
               : tab === 'hostnames' ? <Hostnames zone={data} part={sub} onPart={open} />
               : tab === 'zaraz' ? <Zaraz zone={data} part={sub} onPart={open} />
+              : tab === 'logs' ? <LogsTab zone={data} part={sub} onPart={open} />
               : <Analytics zone={data} />}
             {settings && <DomainSettings zone={data} onClose={() => setSettings(false)} />}
           </div>

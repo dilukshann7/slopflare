@@ -32,6 +32,9 @@ const queue = (name, producers, consumers, days, settings = {}) => ({
 const consumer = (n, script_name, days, settings = {}, dead_letter_queue = '') => ({ consumer_id: hex(`consumer ${n}`), queue_name: 'emails', type: script_name ? 'worker' : 'http_pull', ...(script_name ? { script_name } : {}), dead_letter_queue, created_on: ago(days), settings: { batch_size: 10, max_retries: 3, retry_delay: 0, ...(script_name ? { max_concurrency: null, max_wait_time_ms: 5000 } : { visibility_timeout_ms: 30_000 }), ...settings } });
 const searcher = (id, type, source, status, days, seen, extra = {}) => ({ id, type, source, status, paused: false, enable: true, namespace: 'help-centre', last_activity: seen === null ? null : ago(seen), created_at: ago(days), modified_at: ago(days / 2), cache: true, chunk: true, chunk_size: 256, chunk_overlap: 10, max_num_results: 10, embedding_model: '@cf/qwen/qwen3-embedding-0.6b', ai_search_model: null, source_params: null, ...extra });
 
+const customerWorker = (id, tags, from, created, changed) => ({ dispatch_namespace: 'production', ...on(created, changed), script: { id, tag: hex(`customer worker ${id}`), tags, handlers: ['fetch'], has_modules: true, has_assets: false, compatibility_date: '2026-10-01', compatibility_flags: ['nodejs_compat'], last_deployed_from: from, usage_model: 'standard', logpush: false, ...on(created, changed) } });
+const placementEvent = (n, name, message, hours) => ({ instance_id: uuid(`instance ${n}`), event: { id: uuid(`event ${n}`), name, message, time: ago(hours / 24), type: 'Error', details: {}, statusChange: {} } });
+
 const workflow = (name, script_name, class_name, started, counts) => ({
   id: uuid(`workflow ${name}`), name, script_name, class_name, ...on(started === null ? 1 : started + 90, 12), triggered_on: started === null ? null : ago(started),
   instances: { complete: 0, errored: 0, paused: 0, queued: 0, running: 0, terminated: 0, waiting: 0, ...counts },
@@ -160,6 +163,14 @@ const spectrum = (n, name, protocol, origin_direct, days) => ({ id: hex(`spectru
 const asset = (name, description, size_bytes, days) => ({ name, description, url: `https://example.com/errors/${name.replace(/_/g, '-')}.html`, size_bytes, last_updated: ago(days) });
 const snippet = (snippet_name, created, changed) => ({ snippet_name, ...on(created, changed) });
 
+const suppression = (n, email, reason, days, ends, domain, note = '', read_only = false) => ({ id: uuid(`suppression ${n}`), email, reason, note: note || null, created_at: ago(days), expires_at: ends === null ? null : ahead(ends), read_only, scope: domain ? { type: 'sending_domain', value: domain } : { type: 'account' } });
+
+const spendPolicy = (n, name, action, product_id, threshold_cents, balance_cents, status, extra = {}) => ({
+  id: `policy-${n}`, name, action, product_id, threshold_cents, enabled: true, notification_email: 'dev@example.com', version: n, account_id: hex('account'), created_at: ago(90 - n), updated_at: ago(n * 3),
+  current_state: { status, balance_cents, billing_period_start: ago(19), billing_period_end: ago(-11), evaluated_at: ago(0.01), enforcement: status === 'limit_reached' ? { desired_state: 'active', delivery_status: 'succeeded', desired_generation: 1, applied_generation: 1, expires_at: ago(-11) } : null },
+  ...extra,
+});
+
 export const SEEDS = {
   'queues/queues': [
     queue('emails', 2, 1, 34),
@@ -256,20 +267,22 @@ export const SEEDS = {
   'pipelines/pipelines': [
     { id: hex('pipeline 1'), name: 'clickstream', status: 'running', sql: 'INSERT INTO clicks_iceberg SELECT * FROM clicks', created_at: ago(66), modified_at: ago(2) },
     { id: hex('pipeline 2'), name: 'orders_by_country', status: 'running', sql: "INSERT INTO orders_archive SELECT id, country, total, created_at FROM orders WHERE status = 'paid'", created_at: ago(31), modified_at: ago(31) },
-    { id: hex('pipeline 3'), name: 'sensor_readings', status: 'failed', sql: 'INSERT INTO readings SELECT * FROM sensors', created_at: ago(9), modified_at: ago(1) },
+    { id: hex('pipeline 3'), name: 'sensor_readings', status: 'failed', failure_reason: 'The sink "readings" refused the credentials: 403 InvalidAccessKeyId', sql: 'INSERT INTO readings SELECT * FROM sensors', created_at: ago(9), modified_at: ago(1) },
     { id: hex('pipeline 4'), name: 'new_pipeline', status: 'initializing', sql: 'INSERT INTO audit_lake SELECT * FROM audit', created_at: ago(0.005), modified_at: ago(0.005) },
   ],
   'pipelines/streams': [
-    { id: hex('stream 1'), name: 'clicks', endpoint: `https://${hex('stream 1')}.ingest.example.com`, http: { enabled: true, authentication: true, cors: { origins: ['https://example.com'] } }, worker_binding: { enabled: true }, version: 2, created_at: ago(67), modified_at: ago(9) },
-    { id: hex('stream 2'), name: 'orders', endpoint: `https://${hex('stream 2')}.ingest.example.com`, http: { enabled: true, authentication: false }, worker_binding: { enabled: true }, version: 1, created_at: ago(33), modified_at: ago(33) },
-    { id: hex('stream 3'), name: 'sensors', endpoint: `https://${hex('stream 3')}.ingest.example.com`, http: { enabled: false, authentication: false }, worker_binding: { enabled: true }, version: 1, created_at: ago(9), modified_at: ago(9) },
-    { id: hex('stream 4'), name: 'audit', endpoint: '', http: { enabled: false, authentication: false }, worker_binding: { enabled: true }, version: 1, created_at: ago(0.01), modified_at: ago(0.01) },
+    { id: hex('stream 1'), name: 'clicks', endpoint: `https://${hex('stream 1')}.ingest.example.com`, http: { enabled: true, authentication: true, cors: { origins: ['https://example.com'] } }, worker_binding: { enabled: true }, version: 2, format: { type: 'json' }, created_at: ago(66), modified_at: ago(12),
+      schema: { fields: [{ name: 'user_id', type: 'string', required: true }, { name: 'page', type: 'string', required: true }, { name: 'duration_ms', type: 'int64', required: false }, { name: 'at', type: 'timestamp', unit: 'millisecond', required: true }, { name: 'tags', type: 'list', items: { name: 'tag', type: 'string' }, required: false }] } },
+    { id: hex('stream 2'), name: 'orders', endpoint: `https://${hex('stream 2')}.ingest.example.com`, http: { enabled: true, authentication: false }, worker_binding: { enabled: true }, version: 1, format: { type: 'json' }, schema: { fields: [{ name: 'id', type: 'string', required: true }, { name: 'country', type: 'string', required: false }, { name: 'total', type: 'float64', required: true }] }, created_at: ago(33), modified_at: ago(33) },
+    { id: hex('stream 3'), name: 'sensors', endpoint: `https://${hex('stream 3')}.ingest.example.com`, http: { enabled: false, authentication: false }, worker_binding: { enabled: true }, version: 1, format: { type: 'json', unstructured: true }, created_at: ago(9), modified_at: ago(9) },
+    { id: hex('stream 4'), name: 'audit', endpoint: '', http: { enabled: false, authentication: false }, worker_binding: { enabled: true }, version: 1, format: { type: 'json', unstructured: true }, created_at: ago(0.01), modified_at: ago(0.01) },
   ],
   'pipelines/sinks': [
-    { id: hex('sink 1'), name: 'clicks_iceberg', type: 'r2_data_catalog', config: { bucket: 'media', namespace: 'web', table_name: 'clicks' }, format: { type: 'parquet' }, created_at: ago(66), modified_at: ago(66) },
-    { id: hex('sink 2'), name: 'orders_archive', type: 'r2', config: { bucket: 'backups', path: 'orders/by-country/year=2026/', rolling_policy: { interval_seconds: 300 } }, format: { type: 'json' }, created_at: ago(31), modified_at: ago(31) },
-    { id: hex('sink 3'), name: 'readings', type: 'r2', config: { bucket: 'backups', path: 'sensors/' }, format: { type: 'parquet' }, created_at: ago(9), modified_at: ago(9) },
-    { id: hex('sink 4'), name: 'audit_lake', type: 'r2_data_catalog', config: { bucket: 'backups', namespace: 'security', table_name: 'audit' }, format: { type: 'parquet' }, created_at: ago(0.01), modified_at: ago(0.01) },
+    { id: hex('sink 1'), name: 'clicks_iceberg', type: 'basin_catalog', config: { bucket: 'media', namespace: 'web', table_name: 'clicks' }, format: { type: 'parquet', compression: 'zstd' }, version: 1, created_at: ago(66), modified_at: ago(66) },
+    // Cloudflare says that it never returns the key. The app has to drop it if it ever does.
+    { id: hex('sink 2'), name: 'orders_archive', type: 'r2', config: { bucket: 'backups', path: 'orders/by-country', partitioning: { time_pattern: 'year=%Y/month=%m/day=%d' }, rolling_policy: { interval_seconds: 300, file_size_bytes: 104857600 }, credentials: { access_key_id: 'made-up', secret_access_key: 'made-up-sink-key' } }, format: { type: 'json', compression: 'gzip' }, version: 2, created_at: ago(31), modified_at: ago(3) },
+    { id: hex('sink 3'), name: 'readings', type: 'r2', config: { bucket: 'backups', path: 'sensors' }, format: { type: 'parquet', compression: 'zstd' }, version: 1, created_at: ago(9), modified_at: ago(9) },
+    { id: hex('sink 4'), name: 'audit_lake', type: 'r2_data_catalog', config: { bucket: 'backups', namespace: 'security', table_name: 'audit' }, format: { type: 'parquet' }, version: 1, created_at: ago(0.01), modified_at: ago(0.01) },
   ],
 
   'ai-gateway/ai-gateway': [
@@ -561,8 +574,19 @@ export const SEEDS = {
   'registrar/registrar': [registration('example.com', 'active', 311), registration('example.net', 'active', 24, false), registration('example.org', 'transfer_pending', 140, true, false), registration('a-long-name-that-marketing-once-asked-for.example', 'expired', -9, false), registration('new-brand.example', 'registration_pending', 365), registration('lapsed.example', 'redemption_period', -38, false, false)],
   'web-analytics/web-analytics': [site(1, 'example.com', true, 400), site(2, 'example.net', false, 120), site(3, '', false, 33, 'help.partner-with-a-long-name.example.org'), site(4, 'example.org', true, 2)],
   'logpush/logpush': [
-    { id: 101, name: 'requests-to-r2', dataset: 'http_requests', enabled: true, destination_conf: 'r2://logs/http/{DATE}?account-id=made-up&access-key-id=made-up&secret-access-key=made-up-storage-key', destination_name: 'r2://logs/http/{DATE}', last_complete: ago(0.003), last_error: null, error_message: null },
+    { id: 101, name: 'requests-to-r2', dataset: 'http_requests', enabled: true, destination_conf: 'r2://logs/http/{DATE}?account-id=made-up&access-key-id=made-up&secret-access-key=made-up-storage-key', destination_name: 'r2://logs/http/{DATE}', output_options: { field_names: ['ClientIP', 'ClientRequestHost', 'EdgeResponseStatus', 'EdgeStartTimestamp', 'RayID'], timestamp_format: 'rfc3339', sample_rate: 0.1, 'CVE-2021-44228': true, record_prefix: '{' }, max_upload_interval_seconds: 60, max_upload_bytes: 0, max_upload_records: null, last_complete: ago(0.003), last_error: null, error_message: null },
     { id: 102, name: '', dataset: 'firewall_events', enabled: false, destination_conf: 's3://example-logs/firewall?region=eu-west-1', destination_name: 's3://example-logs/firewall', last_complete: ago(60), last_error: ago(59), error_message: 'Access denied' },
+  ],
+  'logs/logpush': [
+    { id: 201, name: 'visitors', dataset: 'http_requests', enabled: true, destination_conf: 'https://logs.example.com/cloudflare?header_Authorization=Bearer%20made-up-storage-key', destination_name: 'logs.example.com/cloudflare', output_options: { field_names: ['ClientCountry', 'ClientRequestURI', 'EdgeResponseStatus', 'EdgeStartTimestamp'], timestamp_format: 'rfc3339', sample_rate: 1 }, last_complete: ago(0.002), last_error: null, error_message: null },
+    { id: 202, name: 'errors', dataset: 'http_requests', enabled: true, destination_conf: 's3://example-logs/errors?region=eu-west-1', destination_name: 's3://example-logs/errors', output_options: { field_names: ['ClientRequestURI', 'EdgeResponseStatus', 'RayID'], timestamp_format: 'unixnano' }, last_complete: ago(2), last_error: ago(0.01), error_message: 'error writing to the destination: AccessDenied, status code 403' },
+    { id: 203, name: '', dataset: 'dns_logs', enabled: true, destination_conf: 'r2://logs/dns/{DATE}?account-id=made-up&access-key-id=made-up&secret-access-key=made-up-storage-key', destination_name: 'r2://logs/dns/{DATE}', output_options: { field_names: ['QueryName', 'QueryType', 'Timestamp'], timestamp_format: 'rfc3339' }, last_complete: null, last_error: null, error_message: null },
+  ],
+  'billing/spending': [
+    spendPolicy(1, 'Stop Workers at 50 dollars', 'usage_block', 'workers', 5000, 3120, 'below_limit'),
+    spendPolicy(2, 'Mail about Durable Objects', 'notification', 'durable_objects', 2000, 1804, 'below_limit'),
+    spendPolicy(3, 'Old limit from the launch week', 'usage_block', 'workers', 12_000, null, 'disabled', { enabled: false, notification_email: '' }),
+    spendPolicy(4, 'Durable Objects never above 15 dollars', 'usage_block', 'durable_objects', 1500, 1512, 'limit_reached'),
   ],
 
   'ssl/edge': [

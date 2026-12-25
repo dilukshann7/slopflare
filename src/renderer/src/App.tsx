@@ -20,11 +20,15 @@ import { EmailSending } from './pages/email';
 import { Explorer } from './pages/explorer';
 import { Home } from './pages/home';
 import { KV } from './pages/kv';
+import { Logpush } from './pages/logpush';
+import { Migration } from './pages/migration';
 import { Palette } from './pages/palette';
 import { PagesProjects } from './pages/pages';
+import { Pipelines } from './pages/pipelines';
 import { PlatformPage } from './pages/platforms';
 import { R2 } from './pages/r2';
 import { Section } from './pages/section';
+import { Spending } from './pages/spending';
 import { Trace } from './pages/trace';
 import { Tunnels } from './pages/tunnels';
 import { Workers } from './pages/workers';
@@ -204,6 +208,9 @@ function Content({ page, rest }: { page: string; rest: string[] }) {
   if (page === 'email') return <EmailSending part={id} id={tab} />;
   if (page === 'device-tests') return <DeviceTests tab={id} id={tab} />;
   if (page === 'dlp') return <DataLossPrevention tab={id} id={tab} />;
+  if (page === 'pipelines') return <Pipelines part={id} id={tab} />;
+  if (page === 'logpush') return <Logpush id={id === 'logpush' ? tab : undefined} />;
+  if (page === 'billing' && id === 'spending') return <Spending id={tab} />;
   if (SECTIONS[page]) return <Section page={page} tab={id} child={tab} />;
   switch (page) {
     case 'zones':
@@ -222,6 +229,8 @@ function Content({ page, rest }: { page: string; rest: string[] }) {
       return <AiPlayground />;
     case 'tunnels':
       return <Tunnels id={id} />;
+    case 'migration':
+      return <Migration id={id} />;
     case 'audit':
       return <AuditLog />;
     case 'trace':
