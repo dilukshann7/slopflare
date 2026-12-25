@@ -14,6 +14,8 @@ const program = join(process.env.LOCALAPPDATA, 'Programs/Slopflare'), exe = join
 const setupIn = (folder) => join(folder, readdirSync(folder).find((f) => /^Slopflare-Setup-.*\.exe$/.test(f)));
 const versionOf = (file) => /Setup-(.*)\.exe$/.exec(file)[1];
 const ps = (command) => execFileSync('powershell', ['-NoProfile', '-Command', command], { encoding: 'utf8' }).trim();
+/** What starts the app with Windows. */
+const autostart = () => ps("(Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run').'dev.slopflare.app'");
 const installed = () => (existsSync(exe) ? ps(`(Get-Item '${exe}').VersionInfo.ProductVersion`) : undefined);
 async function until(what, test, seconds = 90) {
   for (const end = Date.now() + seconds * 1000; Date.now() < end; await new Promise((r) => setTimeout(r, 1000))) {
@@ -40,7 +42,12 @@ mkdirSync(data, { recursive: true });
 writeFileSync(join(data, 'marker.txt'), 'kept');
 writeFileSync(join(program, 'resources/app-update.yml'), `provider: generic\nurl: http://127.0.0.1:${server.address().port}\nupdaterCacheDirName: slopflare-updater\n`);
 const { page, ended } = await start(exe);
-await page.getByRole('button', { name: 'About Slopflare' }).click();
+await page.getByRole('button', { name: 'Settings', exact: true }).click();
+await page.getByRole('tab', { name: 'Tray and notifications' }).click();
+await page.getByRole('switch', { name: 'Keep Slopflare in the tray when the window is closed' }).click();
+await page.getByRole('switch', { name: 'Start with Windows' }).click();
+await until('it starts with Windows', () => autostart().includes('--in-tray'), 20);
+await page.getByRole('tab', { name: 'Updates' }).click();
 await page.getByRole('button', { name: 'Look for a new version' }).click();
 await page.getByRole('heading', { name: `Slopflare ${next} is available` }).waitFor();
 await page.getByRole('button', { name: 'Download', exact: true }).click();
@@ -51,12 +58,14 @@ await ended;
 await until('the new version is installed', () => installed()?.startsWith(next));
 await until('the new version opens by itself', () => ps('@(Get-Process Slopflare -ErrorAction SilentlyContinue).Count') !== '0');
 assert.ok(existsSync(join(data, 'marker.txt')), 'an update must keep the data');
+assert.ok(autostart().includes('--in-tray'), 'an update must keep the start with Windows');
 console.log(`ok   updated itself to ${installed()}`);
 
 ps('Stop-Process -Name Slopflare -Force; Start-Sleep 2');
 execFileSync(join(program, 'Uninstall Slopflare.exe'), ['/S']);
 await until('the program is gone', () => !existsSync(exe));
 await until('the data is gone', () => !existsSync(join(data, 'marker.txt')), 20);
+await until('it does not start with Windows any more', () => !autostart(), 20);
 console.log('ok   uninstalled, with its data');
 server.close();
 process.exit(0);

@@ -26,7 +26,7 @@ const custom = NAV.flatMap((g) => g.items).map((i) => i.id).filter((id) => !SECT
 /** Pages of single items. {names} are filled from the mock's data. */
 const items = [...['pipelines', 'streams', 'sinks'].map((part) => `pipelines/${part}/${SEEDS[`pipelines/${part}`][1].id}`), `billing/spending/${SEEDS['billing/spending'][3].id}`, 'zones/{zone}/logs/202', 'migration/{job}',
   'workers/api-gateway', 'pages/acme-docs', 'r2/media', 'kv/{namespace}', 'd1/{database}', 'tunnels/{tunnel}', 'zones/{pending}',
-  'device-tests/devices', `device-tests/tests/${SEEDS['device-tests/tests'][0].test_id}`, 'dlp/settings', 'email', 'email/messages', 'url-scanner/{scan}', 'email/suppressions', `containers/containers/${SEEDS['containers/containers'][1].id}`, `workflows/workflows/order-fulfilment/${SEEDS['workflows/workflows/child'][5].id}`, 'platforms/platforms/production/customer-1024-storefront', `dlp/profiles/${SEEDS['dlp/profiles'][0].id}`, `dlp/datasets/${SEEDS['dlp/datasets'][0].id}`];
+  'device-tests/devices', `device-tests/tests/${SEEDS['device-tests/tests'][0].test_id}`, 'dlp/settings', 'email', 'email/messages', 'url-scanner/{scan}', 'lookup/example.com', 'lookup/192.0.2.24', 'lookup/AS64500', 'fine-tunes/{tune}', 'email/suppressions', `containers/containers/${SEEDS['containers/containers'][1].id}`, `workflows/workflows/order-fulfilment/${SEEDS['workflows/workflows/child'][5].id}`, 'platforms/platforms/production/customer-1024-storefront', `dlp/profiles/${SEEDS['dlp/profiles'][0].id}`, `dlp/datasets/${SEEDS['dlp/datasets'][0].id}`];
 /** The code in made-up logs may contain such words. */
 const LOGS = / > Logs/;
 const zone = ['analytics', 'dns', 'ssl', 'security', 'api-shield', 'rules', 'caching', 'speed', 'email', 'balancing', 'hostnames', 'zaraz', 'logs'].map((tab) => `zones/{zone}/${tab}`);
@@ -90,8 +90,9 @@ async function visit(ui, route) {
   if (route.includes('{tunnel}')) { await ui.go('/tunnels'); await settle(ui); }
   if (route.includes('{job}')) { await ui.go('/migration'); await settle(ui); }
   if (route.includes('{scan}')) { await ui.go('/url-scanner'); await settle(ui); }
-  const { zones, namespaces, databases, tunnels, moving, scans } = ui.mock.db;
-  const ids = { zone: zones[0].id, pending: zones[3].id, namespace: namespaces[0].id, database: databases[0].uuid, tunnel: tunnels[0].id, job: moving?.slurper[0].id, scan: scans?.[0].uuid };
+  if (route.includes('{tune}')) { await ui.go('/fine-tunes'); await settle(ui); }
+  const { zones, namespaces, databases, tunnels, moving, scans, lookup } = ui.mock.db;
+  const ids = { zone: zones[0].id, pending: zones[3].id, namespace: namespaces[0].id, database: databases[0].uuid, tunnel: tunnels[0].id, job: moving?.slurper[0].id, scan: scans?.[0].uuid, tune: lookup?.list?.[0].id };
   await ui.go('/' + route.replace(/\{(\w+)\}/, (_, name) => ids[name]));
   await ui.page.waitForTimeout(60);
   await look(ui, route);
@@ -122,12 +123,15 @@ async function visit(ui, route) {
 /** Asks the mock again for everything the app read, to find calls that failed without the page saying so. */
 async function failures({ mock }) {
   const urls = new Map(mock.log.filter((r) => r.method === 'GET').map((r) => [`${r.path}?${new URLSearchParams(r.query)}`, r.headers['cf-r2-jurisdiction']]));
-  await Promise.all([...urls].map(async ([url, jurisdiction]) => {
+  const left = [...urls];
+  const next = async ([url, jurisdiction]) => {
     const res = await fetch(mock.base + url, { headers: { authorization: `Bearer ${TOKEN}`, ...(jurisdiction ? { 'cf-r2-jurisdiction': jurisdiction } : {}) } });
     const text = await res.text();
     // Cloudflare answers 404 for things that were never set up, which the pages expect.
     if (!res.ok && !REFUSED.test(url) && !(res.status === 404 && !text.includes('No mock route'))) report('requests', [`HTTP ${res.status} for GET ${url.replace(/[0-9a-f]{32}/g, '{id}').replace(/\?$/, '')}: ${text.slice(0, 160)}`]);
-  }));
+  };
+  // A few at a time. Windows turns some away if hundreds connect at once.
+  await Promise.all(Array.from({ length: 12 }, async () => { while (left.length) await next(left.shift()); }));
 }
 
 const started = Date.now();

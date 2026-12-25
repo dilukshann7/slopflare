@@ -35,15 +35,16 @@ async function takeSlot() {
   throw new Error('No free slot for another app window');
 }
 
-/** Starts the app against its own mock server and profile. `opened` collects the apps of a scenario, so that a failure can be photographed and cleaned up. */
-export async function open(opened, { build = root, profile = mkdtempSync(join(tmpdir(), 'slopflare-e2e-')), connect = true, mock, env: more } = {}) {
+/** Starts the app against its own mock server and profile. `before` gets the app when it has no window yet. `opened` collects the apps of a scenario, so that a failure can be photographed and cleaned up. */
+export async function open(opened, { build = root, profile = mkdtempSync(join(tmpdir(), 'slopflare-e2e-')), connect = true, mock, env: more, args = [], before } = {}) {
   mock ??= await startMock();
   const [width, height] = (process.env.E2E_SIZE ?? '').split('x').map(Number);
   if (height && !existsSync(join(profile, 'window.json'))) writeFileSync(join(profile, 'window.json'), JSON.stringify({ width, height }));
   const release = await takeSlot();
   const env = { ...process.env, SLOPFLARE_API_BASE: mock.base, ...more };
   delete env.ELECTRON_RUN_AS_NODE;
-  const app = await _electron.launch({ executablePath: electronPath, args: [build, `--user-data-dir=${profile}`, ...QUIET], env }).catch((error) => { release(); throw error; });
+  const app = await _electron.launch({ executablePath: electronPath, args: [build, `--user-data-dir=${profile}`, ...QUIET, ...args], env }).catch((error) => { release(); throw error; });
+  await before?.(app);
   const page = await app.firstWindow();
   // The real mouse pointer may be over the window.
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setIgnoreMouseEvents(true));

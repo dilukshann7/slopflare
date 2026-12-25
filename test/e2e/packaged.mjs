@@ -15,7 +15,8 @@ try {
   assert.doesNotMatch(answer, /Could not reach/, 'the packaged app must reach the real API');
   assert.ok(!readdirSync(profile).includes('credentials.bin'));
 
-  await page.getByRole('button', { name: 'About Slopflare' }).click();
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.getByRole('tab', { name: 'Updates' }).click();
   await page.getByRole('button', { name: 'Look for a new version' }).click();
   const result = page.locator('dialog[open]').locator('[role=status], [role=alert]').or(page.getByRole('heading', { name: /is available/ }));
   console.log(`GitHub answered: ${await result.first().textContent()}`);

@@ -7,6 +7,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { TOKEN } from '../mock/server.mjs';
 import { open, shots } from './app.mjs';
+import { background } from './background.mjs';
+import { logins } from './logins.mjs';
 import { products, security } from './products.mjs';
 import { refusals } from './refusals.mjs';
 import { goTo, part, press } from './steps.mjs';
@@ -17,6 +19,8 @@ const scenarios = {
   security,
   refusals,
   updates,
+  logins,
+  background,
 
   async connect(open) {
     const ui = await open({ connect: false });
@@ -61,10 +65,11 @@ const scenarios = {
 
     const again = await open({ profile: ui.profile, mock: ui.mock, connect: false });
     await again.page.getByRole('heading', { name: 'Acme Test Lab' }).waitFor();
-    await again.btn('Disconnect').first().click();
-    await again.dialog().getByRole('button', { name: 'Disconnect' }).click();
+    await again.btn(/^Logins\./).click();
+    await again.btn('Remove Acme Test Lab and 1 more').click();
+    await again.dialog().getByRole('button', { name: 'Remove login' }).click();
     await again.page.getByRole('heading', { name: 'Connect your Cloudflare account' }).waitFor();
-    assert.ok(!readdirSync(ui.profile).includes('credentials.bin'), 'disconnecting must delete the token');
+    assert.ok(!readdirSync(ui.profile).includes('credentials.bin'), 'removing the only login must delete the token');
     return again;
   },
 
@@ -104,6 +109,9 @@ const scenarios = {
     await ui.toast('An identical record already exists.');
     assert.equal(await ui.input('IPv4 address').inputValue(), '203.0.113.77');
     await page.keyboard.press('Escape');
+    await ui.dialog().getByText('Close without saving?').waitFor();
+    await press(ui, 'Discard changes');
+    await page.waitForFunction(() => document.activeElement.textContent.trim() === 'Add record');
 
     await row.getByRole('button', { name: 'Delete record' }).click();
     await ui.dialog().getByRole('button', { name: 'Cancel' }).click();

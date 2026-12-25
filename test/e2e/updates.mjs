@@ -25,9 +25,11 @@ export async function updates(open) {
     // The button is there before anybody connects, in case an old version no longer can.
     const ui = await open({ connect: false, env: { SLOPFLARE_UPDATE_CONFIG: config } });
     const { page } = ui, dialog = ui.dialog();
-    await ui.btn('About Slopflare').click();
+    await ui.btn('Settings', true).click();
+    await dialog.getByRole('tab', { name: 'About' }).click();
     await dialog.getByText('not made or endorsed by Cloudflare').waitFor();
     await ui.shot('60-about');
+    await dialog.getByRole('tab', { name: 'Updates' }).click();
     await ui.btn('Look for a new version').click();
     await page.getByRole('heading', { name: 'Slopflare 99.1.0 is available' }).waitFor();
     await ui.shot('61-update');
@@ -55,7 +57,8 @@ export async function updates(open) {
 
     version = '0.0.1';
     const same = await open({ connect: false, env: { SLOPFLARE_UPDATE_CONFIG: config } });
-    await same.btn('About Slopflare').click();
+    await same.btn('Settings', true).click();
+    await same.dialog().getByRole('tab', { name: 'Updates' }).click();
     await same.btn('Look for a new version').click();
     await same.dialog().getByText('This is the newest version').waitFor();
     return same;

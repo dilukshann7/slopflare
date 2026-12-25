@@ -6,8 +6,11 @@ import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { resourceStore } from './resources.mjs';
+import { createS3 } from './s3.mjs';
 
 export const TOKEN = 'mock-token-0123456789-abcdefghij';
+/** Another login, which only sees the second account. */
+export const OTHER_TOKEN = 'mock-other-0123456789-klmnopqrst';
 const hex = (seed) => createHash('md5').update(`mock ${seed}`).digest('hex');
 const daysAgo = (d) => new Date(Date.now() - d * 86_400_000).toISOString();
 const wave = (i, base, seed) => Math.round(base * (1 + 0.45 * Math.sin((i + seed) / 3.8) + 0.18 * Math.sin((i * seed) / 1.7)));
@@ -41,6 +44,7 @@ function seed() {
   ];
   const settings = { development_mode: 'off', cache_level: 'aggressive', browser_cache_ttl: 14400, always_online: 'on', ssl: 'full', always_use_https: 'on', min_tls_version: '1.2', automatic_https_rewrites: 'on', opportunistic_encryption: 'on', security_level: 'medium', browser_check: 'on', email_obfuscation: 'on', hotlink_protection: 'off', http3: 'on', '0rtt': 'off', websockets: 'on', ipv6: 'on', rocket_loader: 'off' };
   return {
+    logins: { [TOKEN]: {}, [OTHER_TOKEN]: { accounts: [other.id], expires_on: daysAgo(-9) } },
     accounts: [account, other], zones, records, settings, deployments, dnssec: { status: 'disabled', ds: null },
     routes: [{ id: hex(400), pattern: 'example.com/api/*', script: 'api-gateway' }],
     pagerules: [{ id: hex(401), status: 'active', priority: 1, targets: [{ target: 'url', constraint: { operator: 'matches', value: 'example.com/static/*' } }], actions: [{ id: 'cache_level', value: 'cache_everything' }] }],
@@ -89,6 +93,8 @@ export async function startMock({ port = 0 } = {}) {
   const products = resourceStore();
   db.products = products.store;
   const log = [];
+  db.s3 = createS3({ tokens: () => Object.keys(db.logins).map((token) => [token, hex(9)]), objects: db.objects });
+  for (const [key, days] of [['videos/launch film, final cut.mp4', 2], ['server/2026-12-19.tar', 5]]) db.s3.uploads.set(`left-${days}`, { key, parts: new Map(), started: daysAgo(days) });
   const server = createServer(async (req, res) => {
     const chunks = [];
     // The app may cancel an upload in the middle.
@@ -98,8 +104,15 @@ export async function startMock({ port = 0 } = {}) {
     const path = url.pathname.replace('/client/v4', '');
     const q = url.searchParams;
     const type = req.headers['content-type'] ?? '';
-    const body = type.includes('json') && raw.length ? JSON.parse(raw) : undefined;
-    log.push({ method: req.method, path, query: Object.fromEntries(q), body, raw, headers: req.headers });
+    const toS3 = path.startsWith('/s3/');
+    const body = !toS3 && type.includes('json') && raw.length ? JSON.parse(raw) : undefined;
+    // Parts of large files are not kept.
+    log.push({ method: req.method, path, query: Object.fromEntries(q), body, raw: toS3 ? undefined : raw, size: raw.length, headers: req.headers });
+    // A test can keep an answer back.
+    await db.hold?.(req.method, path);
+    if (toS3) return db.s3.handle(req, raw, res);
+    // Files of D1 wait at addresses that carry their own signature (parts/moving-data.mjs).
+    if (path.startsWith('/signed/')) return modules.find((m) => m.signed).signed({ method: req.method, path, q, headers: req.headers, raw, res, db });
 
     const send = (status, value) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(value)); };
     const ok = (result, result_info) => send(200, { success: true, errors: [], messages: [], result, ...(result_info ? { result_info } : {}) });
@@ -111,7 +124,10 @@ export async function startMock({ port = 0 } = {}) {
     const bytes = (data, contentType = 'application/octet-stream') => { res.writeHead(200, { 'content-type': contentType }); res.end(data); };
 
     // Files of a Pages site take a login of their own instead of the token (parts/direct-uploads.mjs).
-    if (path.startsWith('/pages/assets/') ? !req.headers.authorization?.startsWith('Bearer mock.') : req.headers.authorization !== `Bearer ${TOKEN}`) return fail(path === '/user/tokens/verify' ? 401 : 403, 1000, 'Invalid API Token');
+    if (path.startsWith('/pages/assets/') ? !req.headers.authorization?.startsWith('Bearer mock.') : !db.logins[req.headers.authorization?.slice(7)]) return fail(path === '/user/tokens/verify' ? 401 : 403, 1000, 'Invalid API Token');
+    const login = db.logins[req.headers.authorization?.slice(7)] ?? {};
+    const reaches = (account) => !login.accounts || !account || login.accounts.includes(account);
+    if (!reaches(path.match(/^\/accounts\/(\w{32})/)?.[1]) || !reaches(db.zones.find((z) => path.startsWith(`/zones/${z.id}`))?.account.id)) return fail(403, 9109, 'Unauthorized to access requested resource');
     const route = `${req.method} ${path}`;
     let m;
     const is = (pattern) => (m = route.match(new RegExp(`^${pattern}$`)));
@@ -125,9 +141,9 @@ export async function startMock({ port = 0 } = {}) {
       const data = modules.reduce((hit, m) => hit ?? m.graphql?.(body.query, body.variables, db), undefined);
       return send(200, { data: data ?? graphql(db, body), errors: null });
     }
-    if (route === 'GET /user/tokens/verify') return ok({ id: hex(9), status: 'active' });
-    if (route === 'GET /accounts') return paged(db.accounts);
-    if (route === 'GET /zones') return paged(db.zones.filter((z) => !q.get('account.id') || z.account.id === q.get('account.id')));
+    if (route === 'GET /user/tokens/verify') return ok({ id: hex(9), status: login.status ?? 'active', expires_on: login.expires_on });
+    if (route === 'GET /accounts') return paged(db.accounts.filter((a) => reaches(a.id)));
+    if (route === 'GET /zones') return paged(db.zones.filter((z) => reaches(z.account.id) && (!q.get('account.id') || z.account.id === q.get('account.id'))));
     if (route === 'POST /zones') { const z = { ...db.zones[3], id: hex(77), name: body.name }; db.zones.push(z); return ok(z); }
     if (is(`GET ${Z}`)) { const z = db.zones.find((x) => x.id === m[1]); return z ? ok(z) : fail(404, 1001, 'Invalid zone identifier'); }
     if (is(`PUT ${Z}/activation_check`)) return ok({ id: m[1] });
@@ -185,7 +201,7 @@ export async function startMock({ port = 0 } = {}) {
     if (is(`DELETE ${A}/r2/buckets/([\\w-]+)`)) return fail(409, 10008, 'The bucket you tried to delete is not empty');
     if (is(`GET ${A}/r2/buckets/([\\w-]+)/objects`)) {
       const prefix = q.get('prefix') ?? '', keys = [...db.objects.keys()].filter((k) => k.startsWith(prefix)).sort();
-      const nested = (k) => k.slice(prefix.length).includes('/');
+      const nested = (k) => q.has('delimiter') && k.slice(prefix.length).includes('/');
       const delimited = [...new Set(keys.filter(nested).map((k) => prefix + k.slice(prefix.length).split('/')[0] + '/'))];
       return ok(keys.filter((k) => !nested(k)).map((key) => ({ key, size: Buffer.byteLength(db.objects.get(key)), last_modified: daysAgo(5), etag: 'e', http_metadata: { contentType: key.endsWith('.svg') ? 'image/svg+xml' : 'application/octet-stream' }, storage_class: 'Standard' })), { delimited, is_truncated: false, per_page: 500 });
     }

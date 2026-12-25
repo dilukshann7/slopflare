@@ -287,19 +287,23 @@ export async function security(open) {
   assert.deepEqual(ui.last('PATCH', '/healthchecks/').body, { suspended: false });
 
   await goTo(ui, 'Account', 'Members');
-  // Sending roles would lift the limit of this member.
+  // This member has a right that the app does not understand, so nothing can be changed.
   await ui.btn('lee@example.org', true).click();
-  await ui.dialog().getByText('Has access to selected domains or products only').waitFor();
-  assert.equal(await ui.btn('Edit', true).count(), 0);
-  await ui.dialog().getByRole('button', { name: 'Close', exact: true }).last().click();
-  assert.equal(await ui.btn('Edit lee@example.org').count(), 0);
-  await ui.btn('Edit noor@example.com').click();
-  await ui.dialog().getByRole('checkbox', { name: 'Billing' }).check();
-  await ui.dialog().getByRole('checkbox', { name: 'Analytics' }).uncheck();
+  await page.getByText('does not understand every right here').waitFor();
+  assert.equal(await ui.btn('Change rights').count(), 0);
+  await ui.btn('Members', true).last().click();
+  await ui.btn('noor@example.com', true).click();
+  await ui.btn('Change rights').click();
+  await ui.dialog().getByRole('checkbox', { name: /^Billing/ }).check();
+  await ui.dialog().getByRole('checkbox', { name: /^Analytics/ }).uncheck();
   await press(ui, 'Save');
-  await page.locator('dialog').waitFor({ state: 'detached' });
+  await ui.dialog().getByText('Billing, DNS and Workers Platform Admin in the whole account').waitFor();
+  await press(ui, 'Save rights');
+  await ui.toast('Rights saved');
   const roles = Object.fromEntries(ROLES.map((r) => [r.name, r.id]));
-  assert.deepEqual(ui.last('PUT', '/members/').body, { roles: [roles.DNS, roles['Workers Platform Admin'], roles.Billing].map((id) => ({ id })) });
+  const [noor] = ui.last('PUT', '/members/').body.policies;
+  assert.deepEqual(Object.keys(ui.last('PUT', '/members/').body), ['policies'], 'roles alone would count for the whole account');
+  assert.deepEqual(noor.permission_groups, [roles.DNS, roles['Workers Platform Admin'], roles.Billing].map((id) => ({ id })));
 
   await goTo(ui, 'Account', 'Notifications');
   await ui.btn('Add notification').click();

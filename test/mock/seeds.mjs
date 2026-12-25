@@ -3,7 +3,11 @@
  * People, companies and hosts are invented: only names and addresses that are reserved for examples.
  */
 import { createHash } from 'node:crypto';
+import { PAGE, PAGES, TAGS } from './access.mjs';
 import * as shield from './api-shield.mjs';
+import { LISTS } from './email-security.mjs';
+import { MEMBERS, PEOPLE, PERMISSION_GROUPS, TEAMS } from './members.mjs';
+import { RARE } from './rare.mjs';
 import { start as zeroTrust } from './zerotrust.mjs';
 
 const DAY = 86_400_000;
@@ -131,12 +135,8 @@ const pool = (key, name, origins, extra = {}) => ({ id: POOL[key], name, descrip
 
 /* ---------- Account ---------- */
 
-const ROLE = { admin: { id: hex('role admin'), name: 'Super Administrator - All Privileges' }, dns: { id: hex('role dns'), name: 'DNS' }, analytics: { id: hex('role analytics'), name: 'Analytics' }, billing: { id: hex('role billing'), name: 'Billing' }, workers: { id: hex('role workers'), name: 'Workers Platform Admin' } };
 /** What GET /accounts/{id}/roles answers. */
-export const ROLES = Object.values(ROLE).map((r) => ({ ...r, description: `Can use ${r.name}` }));
-const member = (email, first_name, last_name, status, roles, mfa) => ({ id: hex(`member ${email}`), email, status, roles: roles.map((r) => ROLES.find((x) => x.id === ROLE[r].id)), user: status === 'pending' ? { email } : { id: hex(`person ${email}`), email, first_name, last_name, two_factor_authentication_enabled: mfa } });
-const team = (name, days, policies) => ({ id: hex(`team ${name}`), name, ...on(days, days / 3), policies: Array.from({ length: policies }, (_, i) => ({ id: hex(`team ${name} ${i}`), access: 'allow', permission_groups: [{ id: ROLE.dns.id }], resource_groups: [{ id: hex(`resources ${i}`) }] })) });
-const grant = (key, role, object) => ({ id: hex(`grant ${key}`), access: 'allow', permission_groups: [{ id: ROLE[role].id, name: ROLE[role].name }], resource_groups: [{ id: hex(`resources ${key}`), name: 'Resources', scope: { key: `com.cloudflare.api.account.${hex('account')}`, objects: [{ key: object }] } }] });
+export const ROLES = PERMISSION_GROUPS.map(({ id, name, meta }) => ({ id, name, description: meta.description }));
 const HOOK = { chat: hex('hook chat'), pager: hex('hook pager') };
 const alert = (n, name, alert_type, description, extra = {}) => ({ id: hex(`alert ${n}`), name, alert_type, description, enabled: true, mechanisms: { email: [{ id: 'ops@example.com' }] }, filters: {}, created: ago(200 - n), modified: ago(n * 6), ...extra });
 const sent = (n, name, alert_type, description, mechanism, mechanism_type, days) => ({ id: hex(`sent ${n}`), name, alert_type, description, mechanism, mechanism_type, sent: ago(days), policy_id: hex('alert 1'), alert_body: `{"message":"${name}"}` });
@@ -347,8 +347,8 @@ export const SEEDS = {
   'realtime/turn': [named('turn', 'support-calls', 88), named('turn', 'classroom-behind-school-firewalls', 31, 3), named('turn', 'load-test', 1), named('turn', 'mobile-apps', 240, 100)],
 
   'access/apps': [
-    app('Admin panel', 'admin.example.com', { policies: attached('staff', 'contractors'), session_duration: '6h' }),
-    app('Internal wiki', 'wiki.example.com'),
+    app('Admin panel', 'admin.example.com', { policies: attached('staff', 'contractors'), session_duration: '6h', tags: ['Engineering'], custom_pages: [PAGE.staff] }),
+    app('Internal wiki', 'wiki.example.com', { tags: ['Engineering', 'Human Resources'], custom_pages: [PAGE.old, PAGE.login] }),
     app('Staging environment for the new checkout and payments flow', 'staging.example.com/checkout', { policies: attached('staff', 'robots'), session_duration: '168h', custom_deny_message: 'Ask in the platform channel for access.', cors_headers: { allowed_origins: ['https://example.com'], allow_credentials: true } }),
     app('Office printer', 'printer.example.net', { policies: attached('office'), session_duration: '30m', destinations: [{ type: 'public', uri: 'printer.example.net' }, { type: 'private', cidr: '10.0.4.0/24' }] }),
     app('Company calendar', 'calendar.example.com', { type: 'bookmark', session_duration: undefined, policies: undefined, destinations: undefined, self_hosted_domains: undefined }),
@@ -359,6 +359,8 @@ export const SEEDS = {
     app('Time sheets', 'time.example.net', { type: 'saas', destinations: undefined, self_hosted_domains: undefined, saas_app: { auth_type: 'saml', sp_entity_id: 'https://time.example.net' }, scim_config: { enabled: true, remote_uri: 'https://time.example.net/scim', idp_uid: uuid('idp google'), authentication: { scheme: 'oauthbearertoken', token: 'made-up-scim-token' } } }),
   ],
   'access/policies': POLICIES,
+  'access/tags': TAGS.map((t, i) => ({ ...t, app_count: [2, 1, 0, 0][i] })),
+  'access/block-pages': PAGES.map(({ custom_html, ...p }) => ({ ...p, app_count: p.uid === PAGE.country ? 0 : 1 })),
   'access/groups': [
     group('Employees', [{ email_domain: { domain: 'example.com' } }], { is_default: [{ everyone: {} }] }),
     group('On-call engineers', [{ email: { email: 'ana@example.com' } }, { email: { email: 'noor@example.com' } }], { exclude: [{ email: { email: 'former@example.com' } }] }),
@@ -510,20 +512,14 @@ export const SEEDS = {
     monitor('ping', '', 'icmp_ping', { interval: 3600 }),
   ],
 
-  'members/members': [
-    member('ana@example.com', 'Ana', 'Example', 'accepted', ['admin'], true),
-    member('noor@example.com', 'Noor', 'Sample', 'accepted', ['dns', 'analytics', 'workers'], false),
-    member('accounts-payable-shared-mailbox@finance.example.com', '', '', 'accepted', ['billing'], true),
-    member('sam@example.net', '', '', 'pending', ['analytics'], false),
-    { ...member('kit@example.net', 'Kit', 'Placeholder', 'accepted', ['workers', 'dns'], true), policies: ['workers', 'dns'].map((r) => grant(`kit ${r}`, r, '*')) },
-    // The roles of this member look like those of the others, but count for one domain only.
-    { ...member('lee@example.org', 'Lee', 'Partner', 'accepted', ['dns'], true), policies: [grant('lee', 'dns', `com.cloudflare.api.account.zone.${COM}`)] },
-  ],
-  'members/groups': [team('Web team', 210, 2), team('Accounting', 90, 1), team('Partners who maintain the shop and its campaign pages', 14, 0)],
-  'members/groups/child': [
-    ...['noor@example.com', 'kit@example.net'].map((email) => ({ id: hex(`member ${email}`), email, status: 'accepted' })),
-    { id: hex('member sam@example.net'), email: 'sam@example.net', status: 'pending' },
-  ],
+  'email-security/allowed': LISTS.allowed,
+  'email-security/blocked': LISTS.blocked,
+  'email-security/domains': LISTS.domains,
+  'email-security/names': LISTS.names,
+
+  'members/members': MEMBERS,
+  'members/groups': TEAMS,
+  'members/groups/child': MEMBERS.filter((m) => PEOPLE[TEAMS[0].id].includes(m.email)).map(({ id, email, status }) => ({ id, email, status })),
   'notifications/alerts': [
     alert(1, 'Certificate problems', 'universal_ssl_event_type', 'Someone has to act before visitors see an error', { mechanisms: { email: [{ id: 'ops@example.com' }, { id: 'security@example.com' }], webhooks: [{ id: HOOK.chat }] } }),
     alert(2, 'Origin is unreachable', 'load_balancing_health_alert', '', { filters: { pool_id: [POOL.eu], new_health: ['Unhealthy'] }, mechanisms: { webhooks: [{ id: HOOK.pager }] } }),
@@ -665,6 +661,7 @@ export const SEEDS = {
   ],
   'transfers/acls': [{ id: hex('acl 1'), name: 'Second provider', ip_range: '192.0.2.0/28' }, { id: hex('acl 2'), name: 'Second provider, IPv6', ip_range: '2001:db8:53::/64' }],
   'transfers/tsigs': [{ id: hex('tsig 1'), name: 'tsig.example.com.', algo: 'hmac-sha512.', secret: 'made-up-secret-1' }, { id: hex('tsig 2'), name: 'old-key.example.com.', algo: 'hmac-sha512.', secret: 'made-up-secret-2' }],
+  ...RARE,
   'apishield/labels': shield.LABELS, 'apishield/schemas': shield.SCHEMAS, 'apishield/token-configs': shield.CONFIGS, 'apishield/token-rules': shield.RULES,
   'snippets/error-pages': [asset('500_error_template', 'Shown when the server fails', 18_440, 60), asset('maintenance', 'Planned work, with a link to the status page', 7210, 9), asset('blocked_visitors_from_regions_that_the_shop_does_not_serve', 'Shown instead of the shop', 25_900, 210)],
 };
