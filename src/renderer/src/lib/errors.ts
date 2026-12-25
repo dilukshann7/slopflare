@@ -14,8 +14,8 @@ export class CfError extends Error {
 
   /** The token lacks a permission. Cloudflare answers 403 then, or 401/400 with these codes. */
   get denied() {
-    // The analytics API says this about figures that the plan leaves out. The last one is about where the token may be used.
-    if (this.rejected || this.errors.some((e) => NOT_THE_TOKEN.has(e.code ?? 0) || /does not have access to the path|cannot use the access token from/i.test(e.message))) return false;
+    // The analytics API says the first about figures that the plan leaves out. The second is about where the token may be used, the third about an account or domain that cannot send mail.
+    if (this.rejected || this.errors.some((e) => NOT_THE_TOKEN.has(e.code ?? 0) || /does not have access to the path|cannot use the access token from|^email\.sending\.error/i.test(e.message))) return false;
     return this.status === 403 || this.errors.some((e) => e.code === 10000 || e.code === 9109);
   }
 

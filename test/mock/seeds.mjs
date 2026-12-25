@@ -195,10 +195,34 @@ export const SEEDS = {
   ],
   'durable-objects/durable-objects/child': Array.from({ length: 7 }, (_, i) => ({ id: hex(`object ${i}`) + hex(`object end ${i}`), hasStoredData: i % 3 !== 1 })),
   'containers/containers': [
-    { id: uuid('container 1'), name: 'video-transcoder', configuration: { image: 'registry.example.com/acme/video-transcoder:2.4.1', instance_type: 'standard-2', vcpu: 1, memory_mib: 6144 }, health: { summary: 'healthy', instances: { active: 4, assigned: 4 }, errors: [] }, instances: 4, max_instances: 20, scheduling_policy: 'default', version: 12, ...dated(80, 0.5) },
-    { id: uuid('container 2'), name: 'pdf-renderer', configuration: { image: 'registry.example.com/acme/pdf-renderer:1.0.9', instance_type: 'basic' }, health: { summary: 'degraded', instances: { active: 1, assigned: 2 }, errors: [] }, instances: 2, max_instances: 5, scheduling_policy: 'default', version: 3, ...dated(41, 6) },
-    { id: uuid('container 3'), name: 'code-sandbox-for-support-engineers', configuration: { image: 'registry.example.com/acme/tools/code-sandbox-for-support-engineers:2026-12-01-nightly', instance_type: 'lite' }, health: { summary: 'pending' }, instances: 0, max_instances: 1, scheduling_policy: 'durable_object', version: 1, ...dated(2, 1) },
-    { id: uuid('container 4'), name: 'legacy-importer', configuration: { image: 'registry.example.com/acme/legacy-importer:0.3' }, health: { summary: 'unhealthy', instances: { active: 0, assigned: 1 }, errors: [] }, instances: 1, max_instances: 1, scheduling_policy: 'default', version: 7, ...dated(400, 190) },
+    { id: uuid('container 1'), name: 'video-transcoder', configuration: { image: 'registry.example.com/acme/video-transcoder:2.4.1', instance_type: 'standard-2', environment_variables: [{ name: 'QUEUE_PASSWORD', value: 'made-up-container-password' }] }, observability: { logs: { enabled: true } }, health: { summary: 'healthy', instances: { active: 4, assigned: 0 }, errors: [] }, instances: 0, max_instances: 20, rollout_active_grace_period: 300, active_rollout_id: uuid('rollout 1'), scheduling_policy: 'default', version: 12, ...dated(80, 0.5) },
+    { id: uuid('container 2'), name: 'pdf-renderer', configuration: { image: 'registry.example.com/acme/pdf-renderer:1.0.9', instance_type: 'basic' }, health: { summary: 'degraded', instances: { active: 1, assigned: 1 }, errors: [placementEvent(1, 'RuntimeStartFailed', 'exec /app/render: no such file or directory', 3), placementEvent(2, 'ImagePullError', 'registry.example.com/acme/pdf-renderer:1.0.9 could not be loaded: connection reset by peer', 20)] }, instances: 0, max_instances: 5, scheduling_policy: 'default', version: 3, ...dated(41, 6) },
+    { id: uuid('container 3'), name: 'code-sandbox-for-support-engineers', configuration: { image: 'registry.example.com/acme/tools/code-sandbox-for-support-engineers:2026-12-01-nightly', instance_type: 'lite' }, health: { summary: 'pending', instances: { active: 0, starting: 0 } }, durable_objects: { namespace_id: hex('do 2') }, scheduling_policy: 'durable_object', version: 1, ...dated(2, 1) },
+    { id: uuid('container 4'), name: 'legacy-importer', configuration: { image: 'registry.example.com/acme/legacy-importer:0.3' }, health: { summary: 'unhealthy', instances: { active: 0, assigned: 1 }, errors: [placementEvent(3, 'VMFailedToStart', 'The program ended with exit code 137 before it was ready.', 0.4)] }, instances: 0, max_instances: 1, scheduling_policy: 'default', version: 7, ...dated(400, 190) },
+  ],
+  'containers/registries': [
+    { domain: 'registry.cloudflare.com', kind: 'default', public_key: 'made-up-public-key', created_at: ago(300) },
+    { domain: 'docker.io', kind: 'DockerHub', public_key: 'acme-builds', created_at: ago(44) },
+    { domain: '123456789012.dkr.ecr.us-east-1.amazonaws.com', kind: 'ECR', public_key: 'MADEUPACCESSKEYID000', created_at: ago(6) },
+  ],
+  'platforms/platforms': [
+    { namespace_id: uuid('namespace production'), namespace_name: 'production', script_count: 4, trusted_workers: false, ...on(210, 1) },
+    { namespace_id: uuid('namespace staging'), namespace_name: 'staging-for-all-customers-in-europe', script_count: 4, trusted_workers: true, ...on(90, 12) },
+    { namespace_id: uuid('namespace old'), namespace_name: 'first-try', script_count: 0, trusted_workers: false, ...on(400, 400) },
+  ],
+  'platforms/platforms/child': [
+    customerWorker('customer-1024-storefront', ['customer-1024', 'pro-plan', 'production'], 'wrangler', 200, 0.1),
+    customerWorker('customer-1187-checkout-with-local-payment-methods', ['customer-1187', 'free-plan'], 'api', 120, 3),
+    customerWorker('customer-2001', ['customer-2001'], 'api', 31, 31),
+    customerWorker('demo', null, 'dash', 8, 8),
+  ],
+  'email/suppressions': [
+    suppression(1, 'lee@example.org', 'complaint', 2, null, 'mail.example.com'),
+    suppression(2, 'old.address.of.a.former.customer@mail.partner-with-a-long-name.example.net', 'hard_bounce', 1, 6, 'mail.example.com', '550 5.1.1 The email account that you tried to reach does not exist'),
+    suppression(3, 'mia@example.net', 'manual', 12, null, undefined, 'Unsubscribed by phone'),
+    suppression(4, 'full-inbox@example.net', 'soft_bounce', 0.3, 0.7, 'mail.example.com'),
+    suppression(5, 'abuse-report@example.org', 'policy', 40, null, undefined, '', true),
+    suppression(6, 'pause@example.net', 'manual', 3, 27, 'news.example.com', 'On holiday until next month'),
   ],
   'worker-domains/domains': [
     { id: hex('worker domain 1'), hostname: 'api.example.com', service: 'api-gateway', zone_id: COM, zone_name: 'example.com', enabled: true, previews_enabled: false },

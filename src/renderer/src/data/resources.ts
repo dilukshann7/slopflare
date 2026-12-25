@@ -1,6 +1,7 @@
 import type { Field, Form, Resource, Row, Source } from '../lib/resource.ts';
 import { fromOrigins, fromRules, toOrigins, toRules } from '../lib/access.ts';
 import { acls, detections, peers, tsigs } from './domain.ts';
+import { suppressions } from './email.ts';
 import { canPause, canStop, consumerBody, CONTAINER_HEALTH, DEPLOYED_WITH, isOver, messageBody, REGISTRIES, RUN_STATUS, runningIn, startBody, STARTED_BY } from '../lib/compute.ts';
 
 const pick = (...values: string[]): [string, string][] => values.map((v) => [v, v.replace(/[-_]/g, ' ').replace(/^./, (c) => c.toUpperCase())]);
@@ -769,7 +770,7 @@ const errorPages: Resource = {
 
 /** Tabs of the account sections, by section. */
 export const SECTIONS: Record<string, Resource[]> = {
-  queues: [queues], workflows: [workflows], 'durable-objects': [durableObjects], containers: [containers], 'worker-domains': [workerDomains],
+  queues: [queues], workflows: [workflows], 'durable-objects': [durableObjects], containers: [containers, registries], platforms: [platforms], 'worker-domains': [workerDomains], email: [suppressions],
   hyperdrive: [hyperdrive], secrets: [secretStores], pipelines: [pipelines, streams, sinks],
   'ai-gateway': [aiGateways], vectorize: [vectorize], 'ai-search': [aiSearch],
   images: [images, variants], stream: [videos, liveInputs, watermarks], realtime: [calls, turnKeys],

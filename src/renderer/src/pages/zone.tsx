@@ -28,7 +28,7 @@ const TABS: [string, string][] = [
   ['rules', 'Rules'],
   ['caching', 'Caching'],
   ['speed', 'Speed and network'],
-  ['email', 'Email routing'],
+  ['email', 'Email'],
   ['balancing', 'Load balancing'],
   ['hostnames', 'Custom hostnames'],
 ];
@@ -81,7 +81,7 @@ export function ZonePage({ zoneId, tab = 'analytics', sub }: { zoneId: string; t
               : tab === 'rules' ? <Rules zone={data} part={sub} onPart={open} />
               : tab === 'caching' ? <Caching zone={data} />
               : tab === 'speed' ? <Speed zone={data} />
-              : tab === 'email' ? <Email zone={data} />
+              : tab === 'email' ? <EmailTab zone={data} part={sub} onPart={open} />
               : tab === 'balancing' ? <Parts zone={data} list={ZONE.balancing} part={sub} onPart={open} />
               : tab === 'hostnames' ? <Hostnames zone={data} part={sub} onPart={open} />
               : <Analytics zone={data} />}

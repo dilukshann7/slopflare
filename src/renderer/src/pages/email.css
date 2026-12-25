@@ -1,0 +1,37 @@
+/* Email: sending, DMARC and SPF. */
+.em-title { margin: 0; font-size: 14px; }
+.em-records :is(th, td):nth-child(2) { min-width: 200px; }
+.em-warning p + p, .em-warning .check { margin-top: 6px; }
+.em-long { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
+.em-sender { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); align-items: start; gap: 12px; }
+.em-meter { display: flex; flex-direction: column; gap: 8px; }
+.em-meter .amount { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; color: var(--ink-2); font-size: 13px; }
+.em-meter .amount b { color: var(--ink); font-size: 30px; font-weight: 400; line-height: 1.2; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; }
+.em-meter .bar-track { height: 14px; border-radius: 5px; overflow: hidden; background: var(--series-rest); }
+.em-meter .bar-track i { display: block; height: 100%; min-width: 3px; background: var(--series-1); }
+.em-meter .bar-track.full i { background: var(--bad); }
+.em-filter { align-items: flex-end; gap: 14px; }
+.em-filter .field { min-width: 180px; }
+.em-filter form { align-items: flex-end; }
+.em-filter form .field { min-width: 260px; }
+.em-find { display: flex; align-items: flex-start; gap: 12px; }
+.em-find .field { flex: 1; min-width: 0; }
+.em-find .btn { margin-top: 24px; }
+.em-scroll { max-height: 260px; overflow-y: auto; }
+.em-source pre { max-height: 420px; margin: 0; padding: 0; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.em-time { white-space: nowrap; }
+.em-settings .setting { margin: 0; }
+.em-policies { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; border: 0; }
+.em-policies legend { margin-bottom: 10px; padding: 0; color: var(--ink-2); }
+.em-policies label { display: flex; gap: 12px; padding: 12px 14px; border: 1px solid var(--line-strong); border-radius: 14px; cursor: pointer; }
+.em-policies label:has(:checked) { border-color: var(--ink); }
+.em-policies input { flex: none; margin-top: 2px; }
+.em-block { display: block; margin-top: 3px; }
+.em-below { padding: 4px 20px 18px; }
+.em-list, .em-findings { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.em-list li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; font-size: 13px; }
+.em-findings li { display: flex; gap: 10px; }
+.em-findings svg { flex: none; margin-top: 2px; }
+.em-good { color: var(--good); }
+.em-warn { color: #a96900; }
+.em-bad, .em-low { color: var(--bad-ink); }

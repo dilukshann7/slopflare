@@ -30,6 +30,7 @@ export const NAV: NavGroup[] = [
       { id: 'containers', label: 'Containers', icon: Container },
       { id: 'platforms', label: 'Platforms', icon: Building2 },
       { id: 'worker-domains', label: 'Custom domains', icon: Link2 },
+      { id: 'email', label: 'Email sending', icon: Mail },
     ],
   },
   {

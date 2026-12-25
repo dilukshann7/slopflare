@@ -152,7 +152,7 @@ const scenarios = {
     await part(ui, 'Custom rules');
     await page.getByText('Challenge logins').waitFor();
     await ui.shot('10-rules');
-    await page.getByRole('tab', { name: 'Email routing' }).click();
+    await page.getByRole('tab', { name: 'Email', exact: true }).click();
     await page.getByText('hello@example.com', { exact: true }).waitFor();
     await ui.shot('11-email');
     await goTo(ui, 'Domains');

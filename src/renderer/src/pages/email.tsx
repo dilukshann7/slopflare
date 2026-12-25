@@ -1,0 +1,363 @@
+import { ArrowUpRight, Mail as MailIcon, Send } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { REASONS, endOf, suppressions } from '../data/email';
+import { useAccount } from '../lib/account';
+import { bridge, call, CfError, enc, get, graphql, saveAs, useAction, useApi } from '../lib/api';
+import { canSendFrom, chunks, groupMail, idForms, inDays, isAddress, mailStatus, readAddresses, REPUTATION, suspendsAt, type Limits, type MailEvent, type Reputation } from '../lib/email';
+import { ago, dash, dateTime, num, percent } from '../lib/format';
+import type { Resource, Row } from '../lib/resource';
+import { go } from '../lib/route';
+import { Figures } from '../ui/figures';
+import { Async, Badge, Button, Card, CopyButton, Dialog, Empty, Field, FormError, Page, SearchBox, Segmented } from '../ui/kit';
+import { ResourceCard, useResource } from '../ui/resource';
+import { SendingFigures, TestEmail, useLimits, useSendingDomains, Warning } from './email-parts';
+
+type Part = 'overview' | 'suppressions' | 'messages';
+const PARTS: [Part, string][] = [['overview', 'Overview'], ['suppressions', 'Suppressions'], ['messages', 'Messages']];
+
+/** Email that the account sends, for all of its domains. The domains themselves are set up in their own tab. */
+export function EmailSending({ part, id }: { part?: string; id?: string }) {
+  const [testing, setTesting] = useState(false);
+  if (part === 'messages' && id) return <MessagePage key={id} id={id} />;
+  const current = PARTS.find(([p]) => p === part)?.[0] ?? 'overview';
+  return (
+    <Page title="Email sending" actions={<Button kind="primary" onClick={() => setTesting(true)}><Send size={14} /> Send a test email</Button>}>
+      <Segmented label="Show" value={current} onChange={(p) => (p === 'overview' ? go('email') : go('email', p))} options={PARTS} />
+      {current === 'overview' ? <Overview /> : current === 'suppressions' ? <Suppressions /> : <Messages />}
+      {testing && <TestEmail onClose={() => setTesting(false)} />}
+    </Page>
+  );
+}
+
+const inDashboard = (path: string) => bridge.openExternal(`https://dash.cloudflare.com/?to=/:account/${path}`);
+
+/* ---------- Overview ---------- */
+
+function Overview() {
+  const account = useAccount();
+  const limits = useLimits();
+  const reputation = useApi(['email-sending', account.id, 'reputation'], () => get<Reputation>(`/accounts/${account.id}/email/sending/reputation`));
+  // One missing permission is said once.
+  const refused = limits.error?.denied && reputation.error?.denied && !limits.data && !reputation.data;
+  return (
+    <>
+      {refused ? <Async query={limits} needs="Email Sending Read">{() => null}</Async> : (
+        <div className="zone-columns">
+          <Card title="Sending limit" actions={<Button onClick={() => inDashboard('limits-usage')}><ArrowUpRight size={14} /> Ask for more</Button>}><Async query={limits} rows={3} bare needs="Email Sending Read">{(data) => <LimitBody limits={data} />}</Async></Card>
+          <Card title="Reputation"><Async query={reputation} rows={3} bare needs="Email Sending Read">{(data) => <ReputationBody reputation={data} />}</Async></Card>
+        </div>
+      )}
+      <SendingFigures />
+      {!refused && <DomainList />}
+    </>
+  );
+}
+
+function LimitBody({ limits: { quota, usage, recipient_mode } }: { limits: Limits }) {
+  const per = quota?.unit === 'hour' ? 'this hour' : 'today';
+  return (
+    <div className="card-body stack tight">
+      {quota ? (
+        <div className="em-meter">
+          <div className="amount"><b>{usage ? usage.sent.toLocaleString('en-US') : dash}</b><span>of {quota.value.toLocaleString('en-US')} messages {per}</span></div>
+          <div className={`bar-track ${usage?.over_quota ? 'full' : ''}`}><i style={{ width: `${Math.min(100, ((usage?.sent ?? 0) / Math.max(1, quota.value)) * 100)}%` }} /></div>
+          {usage?.resets_at && <span className="small muted">Starts again {ago(usage.resets_at)}, on {dateTime(usage.resets_at)}</span>}
+        </div>
+      ) : <p>Cloudflare set no limit for this account.</p>}
+      {usage?.over_quota && <Warning title="The limit is reached"><p>Cloudflare refuses further messages until it starts again. Mail to your own confirmed inboxes still works.</p></Warning>}
+      <p className="muted small">{recipient_mode === 'verified_only' ? 'Your plan sends only to your own confirmed inboxes. To send to everybody, move to the Workers Paid plan in the Cloudflare dashboard.' : 'You can send to every address. Mail to your own confirmed inboxes does not count.'}</p>
+    </div>
+  );
+}
+
+const SIGNS: [keyof Pick<Reputation['active_policy'], 'customer_bounce' | 'complaint' | 'spam_rejection'>, string][] = [['customer_bounce', 'Messages that bounce'], ['complaint', 'Reported as spam'], ['spam_rejection', 'Stopped as spam']];
+
+function ReputationBody({ reputation: r }: { reputation: Reputation }) {
+  const { label, badge, text } = REPUTATION[r.status] ?? { label: r.status, badge: 'unknown', text: 'Cloudflare uses a state that this app does not know yet.' };
+  const ends = suspendsAt(r);
+  return (
+    <div className="card-body stack tight">
+      <div className="row wrap"><Badge status={badge} label={label} />{r.status_since && <span className="small muted" title={dateTime(r.status_since)}>since {dateTime(r.status_since)}</span>}</div>
+      <p>{text}</p>
+      {ends && <Warning title={`Sending stops ${ago(ends)}`}><p>Cloudflare suspends sending on {dateTime(ends)} if the numbers do not get better until then.</p></Warning>}
+      {r.active_policy && (
+        <div className="inset flush">
+          <table className="plain">
+            <thead><tr><th>Share of your messages</th><th className="num">Warning</th><th className="num">At risk</th></tr></thead>
+            <tbody>{SIGNS.map(([key, name]) => { const t = r.active_policy[key]; return t && <tr key={key}><td>{name}</td><td className="num">{percent(t.warning_at, 1)}</td><td className="num">{percent(t.at_risk_at, 1)}</td></tr>; })}</tbody>
+          </table>
+        </div>
+      )}
+      <p className="small muted">Cloudflare compares your messages with these limits.{r.evaluated_at && ` It last did so ${ago(r.evaluated_at)}.`}</p>
+    </div>
+  );
+}
+
+function DomainList() {
+  const query = useSendingDomains();
+  return (
+    <Card title={<><h2>Sending domains</h2>{!!query.data?.domains.length && <span className="count">{query.data.domains.length}</span>}</>}>
+      <Async query={query} needs="Email Sending Read">
+        {({ domains, unread, more }) => (
+          <>
+            {!domains.length ? <Empty title="No sending domains yet" action={<Button onClick={() => go('zones')}>Open domains</Button>}>Open a domain, then the tab “Email” and the part “Sending”, to set it up for sending.</Empty> : (
+              <div className="table-wrap">
+                <table>
+                  <thead><tr><th>Domain</th><th>State</th><th>Added</th></tr></thead>
+                  <tbody>
+                    {domains.map((d) => (
+                      <tr key={d.tag}>
+                        <td className="break"><button className="link" onClick={() => go('zones', d.zone.id, 'email', 'sending')}>{d.name}</button></td>
+                        <td>{d.enabled ? <Badge status="active" /> : <Badge status="off" />}</td>
+                        <td className="muted" title={dateTime(d.created)}>{ago(d.created)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+            {(unread > 0 || more) && <p className="table-foot">{[more && 'Only the first 50 domains of the account were checked.', unread > 0 && `${num(unread)} could not be read, for example because your API token does not cover them.`].filter(Boolean).join(' ')}</p>}
+          </>
+        )}
+      </Async>
+    </Card>
+  );
+}
+
+/* ---------- Suppressions ---------- */
+
+function Suppressions() {
+  const [reason, setReason] = useState('');
+  const [find, setFind] = useState('');
+  const [typed, setTyped] = useState('');
+  const [adding, setAdding] = useState(false);
+  const found = useSendingDomains();
+  const names = canSendFrom(found.data?.domains ?? []);
+  const query = { ...(reason && { reason }), ...(find && { search: find }) };
+  const asked: Resource = { ...suppressions, ...(Object.keys(query).length ? { query } : {}) };
+  const list = useResource(asked);
+  const rows = list.query.data?.rows;
+  const def: Resource = {
+    ...asked,
+    ...(asked.query && !rows?.length ? { about: 'No address on the list matches what you chose above.', create: undefined } : { create: { ...suppressions.create!, prepare: (form, ctx) => {
+      const body = suppressions.create!.prepare!(form, ctx) as Row;
+      if (!isAddress(String(body.email ?? ''))) throw new Error('Enter a complete address, such as mia@example.net.');
+      // Cloudflare would leave the old entry as it is and say that all went well.
+      if (rows?.some((r) => r.email.toLowerCase() === body.email.toLowerCase() && (r.scope?.value ?? '') === (body.scope?.value ?? ''))) throw new Error(`${body.email} is on the list already. Edit that entry to change its end or its note.`);
+      return body;
+    } } }),
+    fields: suppressions.fields!.map((f) => (f.path === 'scope.value' && names.length ? { ...f, type: 'select' as const, label: 'Counts for', options: [['', 'All sending domains'], ...names.map((n): [string, string] => [n, `Only mail from ${n}`])], hint: undefined } : f)),
+  };
+  // Filtering in the list below finds only what was loaded.
+  const long = !!list.query.data?.more || !!find;
+  return (
+    <>
+      <div className="row wrap em-filter">
+        <Field label="Reason"><select value={reason} onChange={(e) => setReason(e.target.value)}><option value="">All reasons</option>{REASONS.map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></Field>
+        {long && (
+          <form className="row" onSubmit={(e) => { e.preventDefault(); setFind(typed.trim()); }}>
+            <Field label="Look up an address in the whole list"><input value={typed} spellCheck={false} placeholder="mia@example.net" onChange={(e) => setTyped(e.target.value)} /></Field>
+            <Button type="submit">Look up</Button>
+            {find && <Button onClick={() => { setFind(''); setTyped(''); }}>Show all</Button>}
+          </form>
+        )}
+      </div>
+      <ResourceCard key={`${reason} ${find}`} def={def} toolbar={(list.query.data || !list.query.error) && <Button onClick={() => setAdding(true)}>Add many</Button>} />
+      {adding && <AddMany domains={names} onClose={() => setAdding(false)} />}
+    </>
+  );
+}
+
+const PER_CALL = 1000;
+/** Cloudflare takes ten lists a minute. */
+const MOST = 10 * PER_CALL;
+interface BulkItem { email?: string; status?: string; error?: string | null }
+interface BulkAnswer { processed?: number; deduplicated?: number; items?: BulkItem[] }
+
+function AddMany({ domains, onClose }: { domains: string[]; onClose: () => void }) {
+  const account = useAccount();
+  const [text, setText] = useState('');
+  const [form, setForm] = useState({ domain: '', ends: '', note: '' });
+  const [attempt, setAttempt] = useState(0);
+  const [problem, setProblem] = useState('');
+  const [done, setDone] = useState<{ added: number; refused: BulkItem[] }>();
+  const { found, without } = useMemo(() => readAddresses(text), [text]);
+  const add = useAction(async () => {
+    const expires_at = endOf(form.ends), note = form.note.trim();
+    let added = 0;
+    const refused: BulkItem[] = [];
+    for (const some of chunks(found, PER_CALL)) {
+      const items = some.map((email) => ({ email, ...(expires_at && { expires_at }), ...(note && { note }), ...(form.domain && { scope: { type: 'sending_domain', value: form.domain } }) }));
+      try {
+        const { result } = await call<BulkAnswer>({ method: 'POST', path: `/accounts/${account.id}/email/sending/suppressions/bulk`, body: { items } });
+        added += result?.processed ?? 0;
+        refused.push(...(result?.items ?? []).filter((i) => i.status !== 'processed'));
+      } catch (error) {
+        if (!added || !(error instanceof Error)) throw error;
+        throw new Error(`${num(added)} addresses were added before this problem: ${error.message} You can add the same list again later. Nothing is added twice.`);
+      }
+    }
+    setDone({ added, refused });
+  }, { refresh: [['resource', `/accounts/${account.id}/${suppressions.path}`]], needs: 'Email Sending', inline: true });
+  const submit = () => {
+    setAttempt(attempt + 1);
+    const wrong = !found.length ? 'Enter at least one address.' : found.length > MOST ? `Cloudflare takes ${num(MOST)} addresses a minute. Split the list.` : '';
+    setProblem(wrong);
+    if (!wrong) add.mutate();
+  };
+  if (done) return (
+    <Dialog title={done.added ? `${num(done.added)} ${done.added === 1 ? 'address' : 'addresses'} added` : 'No address was added'} onClose={onClose} footer={<Button kind="primary" onClick={onClose}>Close</Button>}>
+      {done.refused.length ? (
+        <>
+          <p>Cloudflare did not take {done.refused.length === 1 ? 'this one' : `these ${num(done.refused.length)}`}:</p>
+          <div className="inset flush em-scroll"><table className="plain"><thead><tr><th>Address</th><th>Reason</th></tr></thead><tbody>{done.refused.slice(0, 200).map((r, i) => <tr key={i}><td className="mono break">{r.email || dash}</td><td className="break">{r.error || (r.status === 'skipped' ? 'It is on the list already and cannot be changed' : 'It is not a valid address')}</td></tr>)}</tbody></table></div>
+        </>
+      ) : <p>They get no mail from {form.domain || 'this account'} any more. It can take a moment until this works everywhere.</p>}
+    </Dialog>
+  );
+  return (
+    <Dialog wide title="Add many suppressions" onClose={onClose} onSubmit={() => !add.isPending && submit()} footer={<><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={add.isPending}>Add {found.length ? `${num(found.length)} ${found.length === 1 ? 'address' : 'addresses'}` : 'addresses'}</Button></>}>
+      <p className="muted">These addresses get no mail from this account any more. An address that is on the list already gets the note and the end that you choose here.</p>
+      <Field label="Addresses" hint={`One on each line, or a CSV file.${without.length ? ` ${num(without.length)} ${without.length === 1 ? 'line has' : 'lines have'} no address and ${without.length === 1 ? 'is' : 'are'} left out: ${without.slice(0, 3).join(', ').slice(0, 120)}` : ''}`}><textarea rows={8} className="mono" value={text} spellCheck={false} placeholder={'mia@example.net\nlee@example.org'} onChange={(e) => setText(e.target.value)} /></Field>
+      <Field label="Or read them from a file"><input type="file" accept=".txt,.csv,.tsv" onChange={async (e) => { const file = e.target.files?.[0]; if (file) setText(await file.text()); }} /></Field>
+      <div className="em-sender">
+        <Field label="Counts for"><select value={form.domain} onChange={(e) => setForm({ ...form, domain: e.target.value })}><option value="">All sending domains</option>{domains.map((d) => <option key={d} value={d}>Only mail from {d}</option>)}</select></Field>
+        <Field label="Ends"><select value={form.ends} onChange={(e) => setForm({ ...form, ends: e.target.value })}>{suppressions.fields!.find((f) => f.path === 'expires_at')!.options!.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></Field>
+      </div>
+      <Field label="Note (optional)"><input value={form.note} maxLength={1000} placeholder="Moved from the old newsletter" onChange={(e) => setForm({ ...form, note: e.target.value })} /></Field>
+      <FormError error={problem || add.error} attempt={attempt} />
+    </Dialog>
+  );
+}
+
+/* ---------- Messages ---------- */
+
+const EVENT = 'datetime from to subject status eventType sendingDomain messageId sessionId errorCause errorDetail dkim spf dmarc';
+const LOADED = 500;
+
+async function loadEvents(account: string, days: number, ids?: string[]) {
+  const data = await graphql<{ viewer: { accounts: { events: MailEvent[] }[] } }>(
+    `query EmailMessages($account: string!, $since: Time!, $until: Time!${ids ? ', $ids: [string!]' : ''}) {
+      viewer { accounts(filter: { accountTag: $account }) {
+        events: emailSendingAdaptive(limit: ${LOADED}, filter: { datetime_geq: $since, datetime_leq: $until${ids ? ', messageId_in: $ids' : ''} }, orderBy: [datetime_DESC]) { ${EVENT} }
+      } }
+    }`,
+    { account, since: inDays(-days), until: inDays(0), ...(ids && { ids }) },
+  );
+  return data.viewer.accounts[0]?.events ?? [];
+}
+
+function Messages() {
+  const account = useAccount();
+  const [id, setId] = useState('');
+  const [text, setText] = useState('');
+  const query = useApi(['email-sending', account.id, 'messages'], () => loadEvents(account.id, 7));
+  const mails = useMemo(() => groupMail(query.data ?? []), [query.data]);
+  const words = text.trim().toLowerCase();
+  const shown = words ? mails.filter((m) => [m.to, m.from, m.subject, m.messageId, mailStatus(m.status)[1]].join(' ').toLowerCase().includes(words)) : mails;
+  return (
+    <>
+      <Card pad title="What happened to a message">
+        <form className="em-find" onSubmit={(e) => { e.preventDefault(); if (id.trim()) go('email', 'messages', id.trim()); }}>
+          <Field label="Message ID" hint="Your Worker or app gets it when it sends a message. It is also in the header “Message-ID” of the message."><input className="mono" value={id} spellCheck={false} onChange={(e) => setId(e.target.value)} /></Field>
+          <Button type="submit" disabled={!id.trim()}>Find message</Button>
+        </form>
+      </Card>
+      <Figures query={query} what="the messages of the last 7 days" needs="Account Analytics Read">
+        {() => (
+          <Card title={<><h2>Last 7 days</h2>{mails.length > 0 && <span className="count">{num(mails.length)}{query.data!.length === LOADED && '+'}</span>}</>} actions={mails.length > 5 && <SearchBox value={text} onChange={setText} placeholder="Filter messages" />}>
+            {!mails.length ? <Empty title="No messages in the last 7 days">A message shows up here a few minutes after it was sent.</Empty> : !shown.length ? <Empty title={`Nothing matches “${text}”`} action={<Button onClick={() => setText('')}>Clear filter</Button>} /> : (
+              <>
+                <div className="table-wrap">
+                  <table>
+                    <thead><tr><th>To</th><th>Subject</th><th>From</th><th>State</th><th>Sent</th></tr></thead>
+                    <tbody>
+                      {shown.slice(0, 100).map((m) => {
+                        const [badge, label] = mailStatus(m.status);
+                        return (
+                          <tr key={m.key}>
+                            <td><div className="cell" title={m.to}>{m.messageId ? <button className="link" onClick={() => go('email', 'messages', m.messageId)}>{m.to}</button> : m.to}</div></td>
+                            <td><div className="cell" title={m.subject}>{m.subject || <span className="faint">No subject</span>}</div></td>
+                            <td><div className="cell" title={m.from}>{m.from}</div></td>
+                            <td><Badge status={badge} label={label} /></td>
+                            <td className="muted" title={dateTime(m.events[0].datetime)}>{ago(m.events[0].datetime)}</td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+                {(shown.length > 100 || query.data!.length === LOADED) && <p className="table-foot">Only the newest are listed. Use the message ID to find an older one.</p>}
+              </>
+            )}
+          </Card>
+        )}
+      </Figures>
+    </>
+  );
+}
+
+const CHECKS = [['spf', 'SPF'], ['dkim', 'DKIM'], ['dmarc', 'DMARC']] as const;
+
+function MessagePage({ id }: { id: string }) {
+  const account = useAccount();
+  const query = useApi(['email-sending', account.id, 'message', id], () => loadEvents(account.id, 30, idForms(id)));
+  const mails = useMemo(() => groupMail(query.data ?? []), [query.data]);
+  const [source, setSource] = useState<string | null>(null);
+  const [path, setPath] = useState('');
+  const file = `message-${id.replace(/[^\w.-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60)}.eml`;
+  const show = useAction(async () => {
+    // The ID is written with or without angle brackets.
+    for (const form of new Set([id, ...idForms(id)])) {
+      const from = `/accounts/${account.id}/email/sending/messages/${enc(form)}`;
+      try {
+        const { text } = await call({ path: from, raw: true });
+        setPath(from);
+        return setSource(text ?? '');
+      } catch (error) {
+        if (!(error instanceof CfError) || error.status !== 404) throw error;
+      }
+    }
+    throw new Error('Cloudflare has no copy of this message. It keeps one for about seven days, and only while “Keep a copy of sent messages” is on for the sending domain.');
+  }, { needs: 'Email Sending Read' });
+  const first = mails[0];
+  return (
+    <Page title={first?.subject || 'Message'} sub={<span className="row"><span className="mono break">{id}</span><CopyButton text={id} label="Copy message ID" /></span>} back={{ label: 'Messages', onClick: () => go('email', 'messages') }} actions={<Button busy={show.isPending} onClick={() => show.mutate()}><MailIcon size={14} /> Show message</Button>}>
+      <Figures query={query} what="what happened to this message" needs="Account Analytics Read">
+        {() => !mails.length ? <Card><Empty title="Nothing is known about this message" action={<Button onClick={() => query.refetch()}>Look again</Button>}>A new message shows up after a few minutes, and Cloudflare forgets it after about a month. Check that the ID is complete.</Empty></Card> : (
+          <div className="stack">
+            {mails.map((m) => {
+              const [badge, label] = mailStatus(m.status);
+              return (
+                <Card key={m.key} title={<><h2 className="break">{m.to}</h2><Badge status={badge} label={label} /></>}>
+                  <div className="card-body stack">
+                    <dl className="kv-list">
+                      <dt>From</dt><dd>{m.from}</dd>
+                      <dt>Subject</dt><dd>{m.subject || dash}</dd>
+                      <dt>Checks</dt><dd className="row wrap">{CHECKS.map(([key, name]) => <span key={key} className="tag plain">{name} {m[key] || 'not checked'}</span>)}</dd>
+                    </dl>
+                    <div className="inset flush">
+                      <table className="plain">
+                        <thead><tr><th>Time</th><th>State</th><th>Details</th></tr></thead>
+                        <tbody>
+                          {m.events.map((e, i) => <tr key={i}><td className="em-time">{dateTime(e.datetime)}</td><td>{mailStatus(e.status)[1]}</td><td className="break">{e.errorDetail || e.errorCause || <span className="faint">{dash}</span>}</td></tr>)}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                </Card>
+              );
+            })}
+          </div>
+        )}
+      </Figures>
+      {source !== null && (
+        <Dialog wide title="Message as it was sent" onClose={() => setSource(null)} footer={<><Button className="left" onClick={() => saveAs({ path }, file, 'Email Sending Read')}>Save as file</Button><Button kind="primary" onClick={() => setSource(null)}>Close</Button></>}>
+          <p className="muted small">{source ? 'This is the text that mail servers see. Save it as a file to open it in your mail program.' : 'This message cannot be shown as text. Save it as a file and open it in your mail program.'}</p>
+          {source && <div className="inset em-source"><pre tabIndex={0} aria-label="Message">{source.slice(0, 100_000)}</pre></div>}
+          {source.length > 100_000 && <p className="small muted">This is only the beginning. Save the file to get all of it.</p>}
+        </Dialog>
+      )}
+    </Page>
+  );
+}

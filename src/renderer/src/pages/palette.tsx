@@ -12,7 +12,7 @@ import './entry.css';
 
 /** What people call these products besides their name. */
 const WORDS: Record<string, string> = {
-  home: 'dashboard start', zones: 'websites sites add a domain', workers: 'scripts functions serverless code live logs tail', pages: 'static sites deployments', queues: 'messages', 'worker-domains': 'worker hostname',
+  home: 'dashboard start', zones: 'websites sites add a domain', workers: 'scripts functions serverless code live logs tail', pages: 'static sites deployments upload a folder website', queues: 'messages consumers', workflows: 'runs steps durable jobs', containers: 'docker images registry instances', email: 'mail send test email suppressions bounces complaints unsubscribe reputation limits message id smtp transactional', platforms: 'workers for platforms dispatch namespaces customers tenants', 'worker-domains': 'worker hostname',
   r2: 'object storage files s3', kv: 'key value namespaces', d1: 'sql sqlite', hyperdrive: 'postgres mysql database pool', secrets: 'keys passwords', ai: 'models playground llm', vectorize: 'vector embeddings index', 'ai-search': 'autorag rag',
   images: 'pictures photos', stream: 'video live', realtime: 'calls webrtc turn', tunnels: 'cloudflared', access: 'zero trust sso sign in login application policy', gateway: 'dns filter', networks: 'routes ip', devices: 'warp',
   turnstile: 'captcha', firewall: 'block ip address waf', members: 'users people team invite', audit: 'history logs changes', notifications: 'alerts', tokens: 'keys permissions', billing: 'invoices plan subscription usage cost', registrar: 'domain registration renewal', 'web-analytics': 'rum visitors', logpush: 'logs export', api: 'endpoints requests',
@@ -35,7 +35,7 @@ const TABS: [id: string, label: string, words: string][] = [
   ['rules', 'Rules', 'redirects page rules routes'],
   ['caching', 'Caching', 'cache purge development mode'],
   ['speed', 'Speed and network', 'performance http/3 compression image resizing transformations challenge passage'],
-  ['email', 'Email routing', 'mail addresses forward'],
+  ['email', 'Email', 'mail addresses forward routing sending'],
   ['balancing', 'Load balancing', ''],
   ['hostnames', 'Custom hostnames', 'saas'],
 ];
@@ -49,6 +49,7 @@ const PLACES: Place[] = [
   { label: 'Show the traffic of {zone}', group: 'Actions', to: ['analytics'], words: 'analytics requests' },
   ...([
     ['ssl', 'encryption', 'Encryption'], ['security', 'events', 'Events'], ['security', 'bots', 'Bots'], ['security', 'managed', 'Managed rules'], ['rules', 'routes', 'Worker routes'], ['rules', 'page-rules', 'Page rules'], ['rules', 'managed-headers', 'Managed headers'],
+    ['email', 'routing', 'Email routing'], ['email', 'sending', 'Sending domains'], ['email', 'dmarc', 'DMARC and SPF'],
     ...PHASES.map((p) => [p.where, p.id, p.title]),
     ...([['ssl', ZONE.ssl], ['security', ZONE.security], ['rules', ZONE.snippets], ['balancing', ZONE.balancing], ['hostnames', ZONE.hostnames]] as const).flatMap(([tab, defs]) => defs.map((d) => [tab, d.id, d.title])),
   ]).filter(([tab, , title]) => title !== tabName(tab)).map(([tab, id, label]) => ({ label, group: 'In your domains', to: [tab, id], words: forms(tabName(tab), label, PART_WORDS[id]) })),
