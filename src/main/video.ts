@@ -55,7 +55,7 @@ export async function uploadVideo(job: VideoJob): Promise<void> {
   }
 }
 
-async function readAt(file: FileHandle, at: number, length: number): Promise<Buffer> {
+export async function readAt(file: FileHandle, at: number, length: number): Promise<Buffer<ArrayBuffer>> {
   const part = Buffer.allocUnsafe(length);
   for (let done = 0; done < length; ) {
     const { bytesRead } = await file.read(part, done, length - done, at + done);

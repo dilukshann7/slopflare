@@ -69,6 +69,7 @@ function normalizeErrors(value: unknown): ApiError[] {
 }
 
 export class CloudflareClient {
+  /** A client is for one login. Another login gets another client, so that requests on their way never meet the wrong token. */
   constructor(
     private readonly getToken: () => string | null,
     readonly base = DEFAULT_BASE,
@@ -113,13 +114,13 @@ export class CloudflareClient {
   }
 
   /** Sends one file as the multipart field "file". */
-  upload(path: string, name: string, data: Buffer, type = 'application/octet-stream') {
+  upload(path: string, name: string, data: Buffer, type = 'application/octet-stream', cancel?: AbortSignal) {
     const body = new FormData();
     body.append('file', new Blob([new Uint8Array(data)], { type }), name);
     return this.answer(async (signal) => {
       const token = this.getToken();
       if (!token) throw new Error('Not connected to Cloudflare');
-      return this.fetchImpl(buildUrl(this.base, path).href, { method: 'POST', headers: { Authorization: `Bearer ${token}` }, body, redirect: 'error', signal });
+      return this.fetchImpl(buildUrl(this.base, path).href, { method: 'POST', headers: { Authorization: `Bearer ${token}` }, body, redirect: 'error', signal: cancel ? AbortSignal.any([signal, cancel]) : signal });
     });
   }
 
@@ -165,6 +166,7 @@ export class CloudflareClient {
           out.ok = res.ok && body.success !== false;
           out.result = body.result;
           out.resultInfo = body.result_info ?? undefined;
+          out.meta = body.meta ?? undefined;
           out.errors = normalizeErrors(body.errors);
         } else {
           // GraphQL answers and raw JSON values stored in KV.

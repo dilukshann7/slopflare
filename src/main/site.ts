@@ -38,8 +38,8 @@ function reason(name: string, top: boolean): string | undefined {
 }
 
 /** On Windows, a list calls everything a link that some other program looks after, also the files and folders of OneDrive and Dropbox. Asking for the entry itself tells what it is. If Windows cannot open it, as with links that Linux made, it stays a link. */
-const kindOf = async (entry: Dirent, path: string) => (entry.isSymbolicLink() ? lstat(path).catch(() => entry) : entry);
-const LINK = 'A link to another place';
+export const kindOf = async (entry: Dirent, path: string) => (entry.isSymbolicLink() ? lstat(path).catch(() => entry) : entry);
+export const LINK = 'A link to another place';
 
 const mib = (size: number) => `${(size / 1024 ** 2).toFixed(1).replace('.0', '')} MiB`;
 const some = (list: string[], text: (name: string) => string) => [...list.slice(0, 5).map(text), ...(list.length > 5 ? [`The same goes for ${list.length - 5} more files.`] : [])];
@@ -130,7 +130,7 @@ async function hasCode(folder: string): Promise<boolean> {
   return false;
 }
 
-function entriesOf(files: SiteFile[]): SitePlan['entries'] {
+export function entriesOf(files: Pick<SiteFile, 'path' | 'size'>[]): SitePlan['entries'] {
   const found = new Map<string, SitePlan['entries'][number]>();
   for (const { path, size } of files) {
     const [name, more] = path.split('/', 2);

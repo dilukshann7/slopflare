@@ -10,6 +10,7 @@ interface Tail {
 /** Live logs of running Workers. Cloudflare hands out a WebSocket address per session. */
 export class Tails {
   private readonly open = new Map<string, Tail>();
+  private over = false;
 
   constructor(
     private readonly client: CloudflareClient,
@@ -23,12 +24,17 @@ export class Tails {
     const res = await this.client.request<{ id: string; url: string; expires_at?: string }>({ method: 'POST', path, body: { filters: [] } });
     if (!res.ok || !res.result) return { error: res.errors[0]?.message ?? 'Cloudflare did not start a log session.', status: res.status };
     const { id: tailId, url, expires_at: expiresAt } = res.result;
+    const session = `${path}/${encodeURIComponent(tailId)}`;
+    if (this.over) {
+      await this.client.request({ method: 'DELETE', path: session });
+      return { error: 'This login is not in use any more.' };
+    }
     if (this.secure && !(URL.canParse(url) && new URL(url).protocol === 'wss:')) return { error: 'Cloudflare returned an address that is not encrypted.' };
 
     const id = randomUUID();
     const socket = new WebSocket(url, 'trace-v1');
     socket.binaryType = 'arraybuffer';
-    this.open.set(id, { socket, path: `${path}/${encodeURIComponent(tailId)}` });
+    this.open.set(id, { socket, path: session });
     let failure: string | undefined;
     socket.onopen = () => {
       socket.send(JSON.stringify({ debug: false }));
@@ -59,7 +65,9 @@ export class Tails {
     await this.client.request({ method: 'DELETE', path: tail.path });
   }
 
+  /** The end: a session that Cloudflare is still starting is closed as soon as it is there. */
   async stopAll(): Promise<void> {
+    this.over = true;
     await Promise.all([...this.open.keys()].map((id) => this.stop(id)));
   }
 }
