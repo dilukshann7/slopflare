@@ -1,0 +1,58 @@
+/* Many parts: on several lines, a fully round background would cut into the first and last one. */
+.rule-tabs > .segmented { border-radius: 19px; }
+
+.rule-table td:first-child { width: 1px; }
+.rule-table td:nth-child(4) { width: 64px; }
+.rule-table tr[data-off] .link { color: var(--ink-3); }
+.rule-table tr[data-off] .badge { filter: grayscale(1); }
+.rule-when { display: -webkit-box; max-width: 62ch; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
+.rule-when.mono { font-size: 12px; }
+.rule-note { align-items: center; margin: 0 14px 14px; }
+.rule-note svg { margin: 0; }
+
+.rule-part { display: flex; flex-direction: column; gap: 12px; padding-top: 14px; border-top: 1px solid var(--line); }
+.rule-part .link.small { align-self: flex-start; display: inline-flex; align-items: center; gap: 5px; }
+.rule-groups { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; }
+.rule-group { position: relative; display: flex; flex-direction: column; gap: 10px; width: 100%; padding: 14px 12px 14px 16px; border-radius: 14px; background: var(--raised); }
+.rule-group[data-or] { margin-top: 18px; }
+.rule-group[data-or]::before { content: 'or'; position: absolute; top: -25px; left: 16px; color: var(--ink-2); font-size: 12.5px; }
+.rule-condition { display: grid; grid-template-columns: 26px 172px 172px minmax(0, 1fr) 30px; align-items: center; gap: 8px; }
+.rule-condition select { width: 100%; }
+.rule-hint { grid-column: 4; color: var(--ink-2); font-size: 12.5px; }
+.rule-add { align-self: flex-start; }
+.rule-group .rule-add { margin-left: 34px; }
+.rule-values { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; min-height: 36px; padding: 4px; border: 1px solid var(--line-strong); border-radius: 11px; background: #fff; transition: border-color var(--ease); }
+.rule-values:focus-within { border-color: var(--accent); outline: 2px solid color-mix(in srgb, var(--accent) 35%, transparent); }
+.rule-values > :is(input, select) { flex: 1; width: auto; min-width: 150px; min-height: 26px; padding: 2px 8px; border: 0; background: none; outline: 0; }
+.rule-value { display: inline-flex; align-items: center; gap: 4px; min-height: 26px; padding: 2px 4px 2px 9px; border-radius: 8px; background: var(--accent-soft); font-size: 13px; }
+.rule-value button { display: grid; place-items: center; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 6px; background: none; color: #3f5c08; cursor: pointer; }
+.rule-value button:hover { background: #d9e6b8; }
+
+.rule-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); align-items: start; gap: 14px; }
+.rule-fields .wide { grid-column: 1 / -1; }
+.rule-item { display: grid; grid-template-columns: minmax(0, 1fr) 30px; align-items: start; gap: 8px; padding: 14px 12px 14px 16px; border-radius: 14px; background: var(--raised); }
+.rule-item .rule-fields { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+
+.page-rule-head { display: grid; grid-template-columns: 1fr 120px; gap: 14px; }
+.page-setting { display: grid; grid-template-columns: 230px minmax(0, 1fr) 30px; align-items: center; gap: 12px; min-height: 36px; }
+
+.event-summary { display: grid; grid-template-columns: minmax(200px, 0.8fr) 1fr 1fr; gap: 16px; }
+.event-summary .tile .value { font-size: 44px; font-weight: 350; }
+.event-details .row { margin: -5px 0; }
+.event-summary .bar { grid-template-columns: 132px 1fr 40px; }
+.event-filter { min-height: 34px; max-width: 170px; border-radius: 99px; font-size: 13px; }
+.event-table { table-layout: fixed; }
+.event-table th:nth-child(1) { width: 92px; }
+.event-table th:nth-child(2) { width: 178px; }
+.event-table th:nth-child(3) { width: 156px; }
+.event-table th:nth-child(4) { width: 14%; }
+.event-table th:nth-child(6) { width: 158px; }
+.event-table th:nth-child(7) { width: 54px; }
+
+@media (max-width: 1080px) {
+  .event-table th:nth-child(1) { width: 78px; }
+  .event-table th:nth-child(2) { width: 164px; }
+  .event-table th:nth-child(3) { width: 144px; }
+  .event-table th:nth-child(6) { width: 134px; }
+  .event-table th:nth-child(7) { width: 48px; }
+}
