@@ -9,7 +9,10 @@ import { go } from '../lib/route';
 import { asShown, changedParts, expiryQuery, JURISDICTIONS, keepLineEnds, keyExists, noteWrite, prettyJson, settled, withChanges, type ExpiryMode, type KvChange, type KvPart, type KvStored, type KvWrite } from '../lib/storage';
 import type { KvKey, KvNamespace } from '../lib/types';
 import { ask, Async, Button, Card, CopyButton, Dialog, Empty, Field, IconButton, Page, SearchBox } from '../ui/kit';
+import { PinButton } from '../ui/pin';
 import { toast } from '../ui/toast';
+import { useKvFiles } from './kv-files';
+import { MoveCard, useMoves } from './moves';
 import { Check } from './r2';
 import './storage.css';
 
@@ -21,11 +24,13 @@ export function KV({ namespaceId }: { namespaceId?: string }) {
 }
 
 function NameDialog({ title, action, initial = '', create, busy, onClose, onSubmit }: { title: string; action: string; initial?: string; create?: boolean; busy: boolean; onClose: () => void; onSubmit: (name: string, jurisdiction: string) => void }) {
-  const [name, setName] = useState(initial);
+  // A name that was changed elsewhere meanwhile is not one that was typed here.
+  const [start] = useState(initial);
+  const [name, setName] = useState(start);
   const [where, setWhere] = useState('');
-  const ready = !!name.trim() && name.trim() !== initial;
+  const ready = !!name.trim() && name.trim() !== start;
   return (
-    <Dialog title={title} onClose={onClose} onSubmit={() => ready && onSubmit(name.trim(), where)} footer={<><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={busy} disabled={!ready}>{action}</Button></>}>
+    <Dialog title={title} stay={busy} onClose={() => { if (!busy) onClose(); }} onSubmit={() => ready && onSubmit(name.trim(), where)} footer={<><Button disabled={busy} onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={busy} disabled={!ready}>{action}</Button></>}>
       <Field label="Name"><input value={name} spellCheck={false} onChange={(e) => setName(e.target.value)} /></Field>
       {create && (
         <Field label="Where data is stored" hint={where ? `Values are guaranteed to stay in this jurisdiction: ${JURISDICTIONS[where]}. It cannot be changed later.` : 'It cannot be changed later.'}>
@@ -96,6 +101,7 @@ function NamespaceView({ id }: { id: string }) {
   const [renaming, setRenaming] = useState(false);
   const [changes, setChanges] = useState<ReadonlyMap<string, KvChange>>(() => recent.get(path) ?? new Map());
   const unsaved = useRef(false);
+  const files = useKvFiles({ id, path, name: info.data?.title, prefix, onImported: () => { recent.delete(path); setChanges(new Map()); } });
   const query = useApi(['kv-keys', id, prefix, pages], async () => {
     const keys: KvKey[] = [];
     let cursor: string | undefined;
@@ -148,12 +154,16 @@ function NamespaceView({ id }: { id: string }) {
       sub={info.data && <span className="row" style={{ gap: 2 }}><span className="mono">{id}</span> <CopyButton text={id} label="Copy ID" /></span>}
       actions={
         <>
+          {info.data && <PinButton name={info.data.title} to={['kv', id]} />}
           <Button disabled={!info.data} busy={remove.isPending} onClick={async () => { if (await askDelete(info.data!.title)) remove.mutate(); }}><Trash2 size={14} /> Delete namespace</Button>
           <Button disabled={!info.data} onClick={() => setRenaming(true)}><Pencil size={14} /> Rename</Button>
+          {files.buttons}
           <Button kind="primary" onClick={() => open('new')}><Plus size={15} /> Add key</Button>
         </>
       }
     >
+      <MoveCard list={useMoves(id)} needs={NEEDS} />
+      {files.windows}
       <div className="s-panes">
         <Card title={<SearchBox value={prefix} onChange={(v) => { setPrefix(v); setPages(1); setPicked(new Set()); }} placeholder="Keys that start with" />}>
           <Async query={query} needs={NEEDS}>

@@ -1,0 +1,13 @@
+/* Data of D1 and KV on its way to a file and back. */
+.move-warn { display: flex; gap: 10px; padding: 12px 16px; border-radius: 14px; background: var(--warn-soft); font-size: 13px; }
+.move-warn svg { flex: none; margin-top: 2px; color: var(--warn-ink); }
+.move-row { align-items: flex-start; }
+.move-row > .btn { margin-top: -4px; }
+.move-row .grow { min-width: 0; }
+.move-row p { margin-top: 6px; }
+.move-back { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; margin-top: 10px; }
+.move-back p { flex: 1 0 100%; margin: 0; }
+.move-back .inset { flex: 1 1 320px; }
+.move-names { display: flex; flex-direction: column; gap: 4px; max-height: 150px; margin-top: 8px; overflow-y: auto; }
+.move-more summary { width: fit-content; color: var(--ink-2); cursor: pointer; }
+.move-body { display: flex; flex-direction: column; gap: 12px; }

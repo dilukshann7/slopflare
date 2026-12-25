@@ -14,8 +14,12 @@ import { go, useRoute } from '../lib/route';
 import { changesData, describeTable, LIST_TABLES, pageOf, quoteIdent, readShape } from '../lib/sql';
 import { JURISDICTIONS, locationName } from '../lib/storage';
 import type { D1Database, D1Raw } from '../lib/types';
+import { codeColours } from '../ui/code';
 import { ask, Async, Button, Card, CopyButton, Dialog, Empty, ErrorBox, Field, IconButton, Page, SearchBox, Segmented, Switch, Tabs } from '../ui/kit';
+import { PinButton } from '../ui/pin';
 import { toast } from '../ui/toast';
+import { ExportCard, ImportCard } from './d1-files';
+import { hideMoves, MoveCard, useMoves } from './moves';
 import { guaranteed, PlaceOptions } from './r2';
 import './storage.css';
 
@@ -78,7 +82,7 @@ function List() {
         </Async>
       </Card>
       {form && (
-        <Dialog title="Create database" onClose={() => setForm(null)} onSubmit={() => create.mutate()} footer={<><Button onClick={() => setForm(null)}>Cancel</Button><Button type="submit" kind="primary" busy={create.isPending} disabled={!/^[a-zA-Z0-9][\w-]*$/.test(form.name.trim())}>Create database</Button></>}>
+        <Dialog title="Create database" stay={create.isPending} onClose={() => { if (!create.isPending) setForm(null); }} onSubmit={() => create.mutate()} footer={<><Button disabled={create.isPending} onClick={() => setForm(null)}>Cancel</Button><Button type="submit" kind="primary" busy={create.isPending} disabled={!/^[a-zA-Z0-9][\w-]*$/.test(form.name.trim())}>Create database</Button></>}>
           <Field label="Name" hint="Letters, numbers, hyphens and underscores."><input className="mono" value={form.name} spellCheck={false} onChange={(e) => setForm({ ...form, name: e.target.value })} /></Field>
           <Field label="Location" hint={guaranteed(form.place) ? 'The database is guaranteed to run and store its data there. It cannot be changed later.' : 'Cloudflare picks a place near you unless you choose a region. It cannot be changed later.'}><select value={form.place} onChange={(e) => setForm({ ...form, place: e.target.value })}><PlaceOptions jurisdictions={['eu', 'us', 'fedramp']} /></select></Field>
         </Dialog>
@@ -118,6 +122,11 @@ function Database({ id }: { id: string }) {
     edit(text);
     show('console');
   };
+  const moves = useMoves(id);
+  const restoring = useRestore(id, path, () => hideMoves(moves.map((m) => m.id)));
+  const undoImport = async (to: string) => {
+    if (await ask({ title: 'Undo the import?', body: 'The database goes back to how it was right before the import. Everything written since then is removed, also by your Workers. Cloudflare returns a bookmark with which you can undo this.', action: 'Undo import', typeToConfirm: info.data?.name })) restoring.restore.mutate({ to, from: 'import' });
+  };
   const region = info.data && (JURISDICTIONS[info.data.jurisdiction ?? ''] ?? locationName(info.data.running_in_region));
   return (
     <Page
@@ -130,10 +139,12 @@ function Database({ id }: { id: string }) {
           {region && <span className="stat-pill"><MapPin size={13} /> <b>{region}</b></span>}
         </div>
       )}
+      actions={info.data && <PinButton name={info.data.name} to={['d1', id]} />}
     >
       <Tabs value={tab} onChange={show} tabs={TABS} />
+      <MoveCard list={moves} needs={NEEDS} onUndo={undoImport} undoing={restoring.restore.isPending} />
       {tab === 'console' ? <Console id={id} run={run} sql={sql} onSql={edit} tables={tables.data?.map((t) => t.name) ?? []} onChanged={changed} />
-        : tab === 'backups' ? <Backups id={id} path={path} info={info.data} tables={tables.data?.filter((t) => t.type === 'table').map((t) => t.name) ?? []} />
+        : tab === 'backups' ? <Backups id={id} path={path} info={info.data} tables={tables.data?.filter((t) => t.type === 'table').map((t) => t.name) ?? []} restoring={restoring} />
         : tab === 'settings' ? <Async query={info} bare needs={NEEDS}>{(d) => <Settings id={id} path={path} info={d} infoKey={infoKey} region={region || undefined} />}</Async>
         : <Tables id={id} run={run} query={tables} onQuery={query} />}
     </Page>
@@ -281,7 +292,7 @@ function SqlEditor({ value, onChange, onRun, tables }: { value: string; onChange
       doc: value,
       extensions: [
         Prec.highest(keymap.of([{ key: 'Mod-Enter', run: () => { live.current.onRun(); return true; } }])),
-        basicSetup, language.current.of(withTables()), EditorView.lineWrapping, placeholder('SELECT * FROM users LIMIT 100'),
+        basicSetup, codeColours, language.current.of(withTables()), EditorView.lineWrapping, placeholder('SELECT * FROM users LIMIT 100'),
         EditorView.contentAttributes.of({ 'aria-label': 'SQL' }),
         EditorView.updateListener.of((u) => { if (u.docChanged) live.current.onChange(u.state.doc.toString()); }),
       ],
@@ -375,95 +386,41 @@ function Results({ result }: { result: D1Raw }) {
 
 /* ---------- Backups ---------- */
 
-interface ExportStep {
-  status?: string;
-  success?: boolean;
-  error?: string;
-  at_bookmark?: string;
-  messages?: string[];
-  result?: { filename?: string; signed_url?: string };
+/** Takes a database back to a bookmark, and keeps the one from before for as long as the app is open. */
+function useRestore(id: string, path: string, onDone: () => void) {
+  const [undo, setUndo] = useState(() => session.undo.get(id));
+  const restore = useAction(async ({ to }: { to: string; from?: 'import' }) => {
+    const { result } = await call<{ previous_bookmark?: string }>({ method: 'POST', path: `${path}/time_travel/restore`, query: { bookmark: to } });
+    if (result?.previous_bookmark) session.undo.set(id, result.previous_bookmark);
+    setUndo(result?.previous_bookmark);
+  }, { success: ({ from }) => (from ? 'Import undone' : 'Database restored'), refresh: [['d1-bookmark', id], ['d1-tables', id], ['d1-rows', id], ['d1-shape', id], ['d1-virtual', id], ['d1-database', id]], needs: NEEDS, onDone: ({ from }) => { if (from) onDone(); } });
+  return { undo, restore };
 }
+type Restoring = ReturnType<typeof useRestore>;
 
-function Backups({ id, path, info, tables }: { id: string; path: string; info?: Detail; tables: string[] }) {
+const travels = (info?: Detail) => !info?.version || info.version === 'production';
+
+function Backups({ id, path, info, tables, restoring }: { id: string; path: string; info?: Detail; tables: string[]; restoring: Restoring }) {
+  const place = { id, path, name: info?.name ?? '', tables };
   return (
     <div className="s-two">
-      <ExportCard path={path} name={info?.name ?? ''} tables={tables} />
-      <TimeTravel id={id} path={path} info={info} />
+      <div className="stack">
+        <ExportCard {...place} />
+        <ImportCard {...place} travels={travels(info)} />
+      </div>
+      <TimeTravel id={id} path={path} info={info} restoring={restoring} />
     </div>
   );
 }
 
-function ExportCard({ path, name, tables }: { path: string; name: string; tables: string[] }) {
-  const [what, setWhat] = useState('all');
-  const [only, setOnly] = useState<string[]>([]);
-  const [progress, setProgress] = useState<string | null>(null);
-  const [file, setFile] = useState<{ name: string; url: string } | null>(null);
-  // Cloudflare cancels an export that nobody asks about any more, so leaving the page ends it.
-  const here = useRef(true);
-  useEffect(() => { here.current = true; return () => { here.current = false; }; }, []);
-
-  const start = async () => {
-    if (!(await ask({ title: `Export ${name}?`, body: 'The database does not answer queries while Cloudflare writes the export. This takes longer the larger it is.', action: 'Export', safe: true }))) return;
-    setFile(null);
-    setProgress('Starting');
-    const dump_options = { ...(what === 'schema' ? { no_data: true } : what === 'data' ? { no_schema: true } : {}), ...(only.length ? { tables: only } : {}) };
-    try {
-      let current_bookmark: string | undefined;
-      while (here.current) {
-        const step = (await call<ExportStep>({ method: 'POST', path: `${path}/export`, body: { output_format: 'polling', dump_options, ...(current_bookmark ? { current_bookmark } : {}) } })).result!;
-        if (step.status === 'error' || step.success === false) throw new Error(step.error ?? 'Cloudflare could not export this database.');
-        if (step.status === 'complete') {
-          const done = { name: step.result?.filename ?? `${name}.sql`, url: step.result!.signed_url! };
-          setFile(done);
-          await bridge.openExternal(done.url);
-          toast.ok(`Your browser downloads ${done.name}`);
-          break;
-        }
-        current_bookmark = step.at_bookmark;
-        if (step.messages?.length) setProgress(step.messages.at(-1)!);
-        await new Promise((r) => setTimeout(r, 1000));
-      }
-    } catch (e) {
-      toast.error(explain(e, NEEDS));
-    }
-    setProgress(null);
-  };
-  return (
-    <Card title="Export as SQL" pad>
-      <div className="stack">
-        <p className="muted">Cloudflare writes the database to a file, and your browser downloads it. The database is unavailable meanwhile.</p>
-        <Field label="Contents"><select value={what} disabled={progress !== null} onChange={(e) => setWhat(e.target.value)}><option value="all">Tables and their rows</option><option value="schema">Only the structure</option><option value="data">Only the rows</option></select></Field>
-        {tables.length > 1 && (
-          <div className="field" role="group" aria-label="Tables">
-            <span>Tables</span>
-            <div className="checks">{tables.map((t) => <label key={t}><input type="checkbox" checked={only.includes(t)} disabled={progress !== null} onChange={() => setOnly(only.includes(t) ? only.filter((x) => x !== t) : [...only, t])} /> <span className="mono truncate">{t}</span></label>)}</div>
-            <span className="hint">{only.length ? `Exports ${num(only.length)} of ${num(tables.length)} tables.` : 'Exports every table unless you select some.'}</span>
-          </div>
-        )}
-        <div className="row wrap">
-          <Button kind="primary" busy={progress !== null} onClick={start}>{progress === null && <Download size={14} />} Export</Button>
-          {progress !== null && <span className="muted small break" role="status">{progress}</span>}
-          {file && <><Button onClick={() => bridge.openExternal(file.url)}>Download again</Button><span className="muted small">The link works for one hour.</span></>}
-        </div>
-      </div>
-    </Card>
-  );
-}
-
-function TimeTravel({ id, path, info }: { id: string; path: string; info?: Detail }) {
+function TimeTravel({ id, path, info, restoring: { undo, restore } }: { id: string; path: string; info?: Detail; restoring: Restoring }) {
   const key = ['d1-bookmark', id];
   const now = useApi(key, async () => (await get<{ bookmark?: string }>(`${path}/time_travel/bookmark`)).bookmark ?? '');
   const [by, setBy] = useState<'time' | 'bookmark'>('time');
   const [time, setTime] = useState('');
   const [bookmark, setBookmark] = useState('');
-  const [undo, setUndo] = useState(() => session.undo.get(id));
   const [finding, setFinding] = useState(false);
   const name = info?.name ?? '';
-  const restore = useAction(async (to: string) => {
-    const { result } = await call<{ previous_bookmark?: string }>({ method: 'POST', path: `${path}/time_travel/restore`, query: { bookmark: to } });
-    if (result?.previous_bookmark) session.undo.set(id, result.previous_bookmark);
-    setUndo(result?.previous_bookmark);
-  }, { success: 'Database restored', refresh: [key, ['d1-tables', id], ['d1-rows', id], ['d1-shape', id], ['d1-database', id]], needs: NEEDS });
   const at = time ? new Date(time) : null;
   const past = !!at && at.getTime() < Date.now();
   const submit = async () => {
@@ -485,15 +442,15 @@ function TimeTravel({ id, path, info }: { id: string; path: string; info?: Detai
       body: <>The database goes back to {by === 'time' ? <b>{dateTime(at!.getTime())}</b> : <>the bookmark <span className="mono">{target}</span></>}. Everything written after that is removed, and queries that are running now are cancelled. Cloudflare returns a bookmark with which you can undo this.</>,
       action: 'Restore database', typeToConfirm: name,
     });
-    if (yes) restore.mutate(target);
+    if (yes) restore.mutate({ to: target });
   };
-  if (info && info.version && info.version !== 'production') return <Card title="Time Travel"><p className="muted s-none">This database uses an older storage format that cannot go back in time.</p></Card>;
+  if (!travels(info)) return <Card title="Time Travel"><p className="muted s-none">This database uses an older storage format that cannot go back in time.</p></Card>;
   return (
     <Card title="Time Travel" pad>
       <form className="stack" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
         <p className="muted">Take the whole database back to any minute of the last 30 days, or the last 7 days on the Workers Free plan.</p>
         {undo && (
-          <div className="note-box s-note"><Undo2 size={15} /><div className="grow break">The database was restored. To undo that, go back to the bookmark <span className="mono">{undo}</span></div><Button busy={restore.isPending} onClick={async () => { if (await ask({ title: 'Undo the restore?', body: 'The database goes back to how it was right before you restored it. Everything written since then is removed.', action: 'Undo restore' })) restore.mutate(undo); }}>Undo restore</Button></div>
+          <div className="note-box s-note"><Undo2 size={15} /><div className="grow break">The database was restored. To undo that, go back to the bookmark <span className="mono">{undo}</span></div><Button busy={restore.isPending} onClick={async () => { if (await ask({ title: 'Undo the restore?', body: 'The database goes back to how it was right before you restored it. Everything written since then is removed.', action: 'Undo restore' })) restore.mutate({ to: undo }); }}>Undo restore</Button></div>
         )}
         <Segmented label="Restore to" value={by} onChange={setBy} options={[['time', 'A time'], ['bookmark', 'A bookmark']]} />
         {by === 'time' ? <Field label="Go back to" hint={at && !past ? 'Choose a time in the past.' : 'In the time zone of this computer.'}><input type="datetime-local" value={time} onChange={(e) => setTime(e.target.value)} /></Field>

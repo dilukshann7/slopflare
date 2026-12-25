@@ -1,4 +1,6 @@
 // R2, KV, D1 and Pages. Names and numbers are made up.
+import { etagOf, list, store, storedAs } from '../s3.mjs';
+
 const DAY = 86_400_000;
 
 function setup(db, daysAgo, hex) {
@@ -25,7 +27,7 @@ function setup(db, daysAgo, hex) {
       { id: 'x', name: 'docs.example.com', status: 'active', created_on: daysAgo(90), validation_data: { method: 'http', status: 'active' }, verification_data: { status: 'active' } },
       { id: 'y', name: 'help.example.org', status: 'pending', created_on: daysAgo(1), validation_data: { method: 'txt', status: 'pending', txt_name: '_acme-challenge.help.example.org', txt_value: 'mock-value' }, verification_data: { status: 'pending', error_message: 'CNAME record not set' } },
     ],
-    exports: 0, bookmark: '00000085-0000024c-00004c6d-8e61117bf38d7adb71b934ebbf891683',
+    bookmark: '00000085-0000024c-00004c6d-8e61117bf38d7adb71b934ebbf891683',
   });
 }
 
@@ -34,7 +36,7 @@ const COLUMNS = {
   orders: [['id', 'INTEGER', 0, null, 1], ['customer_id', 'INTEGER', 1, null, 0], ['total_cents', 'INTEGER', 1, '0', 0], ['paid_at', 'TEXT', 0, null, 0]],
 };
 
-export default async function ({ is, A, Z, path, q, body, headers, method, db, ok, fail, paged, res, hex, daysAgo }) {
+export default async function ({ is, A, Z, path, q, body, raw, headers, method, db, ok, fail, paged, res, hex, daysAgo }) {
   const s = setup(db, daysAgo, hex);
   const main = db.accounts[0].id;
   let m;
@@ -59,8 +61,26 @@ export default async function ({ is, A, Z, path, q, body, headers, method, db, o
     db.buckets = db.buckets.filter((b) => b.name !== m[2]);
     return ok({}), true;
   }
+  if (is(`GET ${B}/objects`)) {
+    const { keys, folders } = list(db.objects, q.get('prefix') ?? '', q.has('delimiter')), at = Number(q.get('cursor') ?? 0), end = at + Number(q.get('per_page') ?? 20);
+    const describe = (key) => {
+      const contentEncoding = db.s3.encodings.get(key);
+      return { key, size: Buffer.byteLength(db.objects.get(key)), last_modified: daysAgo(5), etag: etagOf(db.objects.get(key)), http_metadata: { contentType: key.endsWith('.svg') ? 'image/svg+xml' : 'application/octet-stream', ...(contentEncoding && { contentEncoding }) }, storage_class: 'Standard' };
+    };
+    return ok(keys.slice(at, end).map(describe), { delimited: at ? [] : folders, is_truncated: end < keys.length, cursor: end < keys.length ? String(end) : '', per_page: end - at }), true;
+  }
+  if ((m = is(`(GET|PUT|DELETE) ${B}/objects/([^/]+)`))) {
+    const key = decodeURIComponent(m[4]), name = storedAs(db.objects, key);
+    if (m[1] === 'PUT') { store(db.objects, key, raw); return ok({ key, size: String(raw.length), etag: etagOf(raw) }), true; }
+    if (!db.objects.has(name)) return fail(404, 10007, 'The specified key does not exist.'), true;
+    if (m[1] === 'DELETE') { db.objects.delete(name); return ok({ key }), true; }
+    const encoding = db.s3.encodings.get(name);
+    res.writeHead(200, { 'content-type': 'application/octet-stream', ...(encoding && { 'content-encoding': encoding }) });
+    res.end(db.objects.get(name));
+    return true;
+  }
   if (is(`DELETE ${B}/objects`)) {
-    const missing = body.filter((k) => !db.objects.delete(k));
+    const missing = body.filter((k) => !db.objects.delete(storedAs(db.objects, k)));
     if (!missing.length) return ok(body.map((key) => ({ key }))), true;
     res.writeHead(200, { 'content-type': 'application/json' });
     res.end(JSON.stringify({ success: false, errors: missing.map(() => ({ code: 10007, message: 'The specified key does not exist.' })), messages: [], result: null }));
@@ -69,7 +89,7 @@ export default async function ({ is, A, Z, path, q, body, headers, method, db, o
   if (is(`GET ${B}/jobs`)) {
     // A job ends after it has been looked at twice.
     for (const j of s.jobs) if (j.status === 'RUNNING' && ++j.seen > 2) {
-      for (const k of [...db.objects.keys()]) if (k.startsWith(j.prefixDelete.prefix)) { db.objects.delete(k); j.prefixDelete.deletedObjects++; }
+      for (const k of [...db.objects.keys()]) if (k.normalize().startsWith(j.prefixDelete.prefix.normalize())) { db.objects.delete(k); j.prefixDelete.deletedObjects++; }
       j.status = 'COMPLETED';
     }
     return ok({ jobs: s.jobs.map(({ seen: _s, ...j }) => j) }), true;
@@ -138,11 +158,6 @@ export default async function ({ is, A, Z, path, q, body, headers, method, db, o
     const previous = s.bookmark;
     s.bookmark = q.get('bookmark') ?? 'from-timestamp';
     return ok({ bookmark: s.bookmark, previous_bookmark: previous, message: 'Database restored successfully' }), true;
-  }
-  if (is(`POST ${D}/([\\w-]+)/export`)) {
-    if (!body.current_bookmark) { s.exports = 0; return ok({ success: true, type: 'export', at_bookmark: 'export-1', messages: ['Starting export'] }), true; }
-    if (++s.exports < 3) return ok({ success: true, type: 'export', at_bookmark: 'export-1', messages: [`Wrote ${s.exports * 1200} rows`] }), true;
-    return ok({ success: true, type: 'export', at_bookmark: 'export-1', status: 'complete', messages: [], result: { filename: 'shop.sql', signed_url: 'https://export.example.com/shop.sql?signature=mock' } }), true;
   }
   if (is(`POST ${D}/([\\w-]+)/raw`)) {
     const meta = { duration: 0.42, rows_read: 3, rows_written: 0, changes: 0 };

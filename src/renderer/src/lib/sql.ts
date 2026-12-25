@@ -29,6 +29,9 @@ export const quoteText = (text: string) => `'${text.replace(/'/g, "''")}'`;
 /** Tables and views, without the ones that SQLite and Cloudflare keep for themselves. */
 export const LIST_TABLES = "SELECT name, type FROM sqlite_master WHERE type IN ('table', 'view') AND substr(name, 1, 7) <> 'sqlite_' AND substr(name, 1, 4) <> '_cf_' ORDER BY name";
 
+/** Tables that a module such as FTS5 makes up. Cloudflare cannot export a database that has some. */
+export const VIRTUAL_TABLES = "SELECT name FROM sqlite_master WHERE type = 'table' AND sql LIKE 'CREATE VIRTUAL TABLE%' ORDER BY name";
+
 /** One page of a table. Asks for one row more than it shows, because counting rows is billed per row. */
 export const pageOf = (table: string, page: number, size: number) => `SELECT * FROM ${quoteIdent(table)} LIMIT ${size + 1}${page ? ` OFFSET ${page * size}` : ''}`;
 
