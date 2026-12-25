@@ -1,0 +1,214 @@
+import { useIsFetching, useQueryClient } from '@tanstack/react-query';
+import { Info, LogOut, RefreshCw, Search } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import type { AuthStatus } from '../../shared/types';
+import { SECTIONS } from './data/resources';
+import { AccountContext, AccountsContext, loadAccounts } from './lib/account';
+import { bridge, useApi } from './lib/api';
+import { go, useRoute } from './lib/route';
+import type { Account } from './lib/types';
+import { groupOf, NAV } from './nav';
+import { AiPlayground } from './pages/ai';
+import { AuditLog } from './pages/audit';
+import { Connect } from './pages/connect';
+import { D1 } from './pages/d1';
+import { Domains } from './pages/domains';
+import { Explorer } from './pages/explorer';
+import { Home } from './pages/home';
+import { KV } from './pages/kv';
+import { Palette } from './pages/palette';
+import { PagesProjects } from './pages/pages';
+import { R2 } from './pages/r2';
+import { Section } from './pages/section';
+import { Tunnels } from './pages/tunnels';
+import { Workers } from './pages/workers';
+import { ZonePage } from './pages/zone';
+import { Boundary } from './ui/boundary';
+import { HeroArt } from './ui/hero';
+import { ask, Button, Empty, ErrorBox, HeroSlot, IconButton } from './ui/kit';
+import { Logo } from './ui/logo';
+
+export function App() {
+  const [auth, setAuth] = useState<AuthStatus | null>(null);
+  const [failed, setFailed] = useState<Error>();
+  const start = () => {
+    setFailed(undefined);
+    bridge.auth.status().then(setAuth, setFailed);
+  };
+  useEffect(start, []);
+  if (failed) return <div className="page"><div className="card"><Empty title="Slopflare could not start" action={<Button onClick={start}>Try again</Button>}>{failed.message}</Empty></div></div>;
+  if (!auth) return null;
+  if (!auth.connected) return <Connect onConnected={setAuth} notice={auth.warning} />;
+  return <Shell auth={auth} onDisconnected={setAuth} />;
+}
+
+/** Turns while anything is loading, so that a refresh is visible also when it brings nothing new. */
+function Refresh() {
+  const client = useQueryClient();
+  const busy = useIsFetching() > 0;
+  return <IconButton label="Refresh (F5)" onClick={() => client.invalidateQueries()}><RefreshCw size={15} className={busy ? 'spin' : undefined} /></IconButton>;
+}
+
+function Shell({ auth, onDisconnected }: { auth: AuthStatus; onDisconnected: (status: AuthStatus) => void }) {
+  const client = useQueryClient();
+  const accounts = useApi(['accounts'], loadAccounts);
+  /** The account in use. It stays when a refresh does not list it any more, because the next one would open under the same page. */
+  const [used, setUsed] = useState<Account>();
+  const [palette, setPalette] = useState(false);
+  /** Where the focus was before the search opened. */
+  const opener = useRef<{ element: Element | null; hash: string }>(null);
+  const [slot, setSlot] = useState<HTMLElement | null>(null);
+  const [page, ...rest] = useRoute();
+  const listed = (id: string | null) => accounts.data?.find((a) => a.id === id);
+  const account = used ? (listed(used.id) ?? used) : (listed(localStorage.getItem('account')) ?? accounts.data?.[0]);
+  const choices = accounts.data && account && !listed(account.id) ? [account, ...accounts.data] : (accounts.data ?? []);
+  useEffect(() => {
+    if (!used && account) setUsed(account);
+  }, [used, account]);
+  const choose = (id: string) => {
+    localStorage.setItem('account', id);
+    setUsed(listed(id));
+  };
+
+  const openPalette = () => {
+    opener.current = { element: document.activeElement, hash: location.hash };
+    setPalette(true);
+  };
+  useEffect(() => {
+    if (palette || !opener.current) return;
+    const { element, hash } = opener.current;
+    opener.current = null;
+    if (hash === location.hash && element instanceof HTMLElement && element.isConnected) element.focus();
+  }, [palette]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        // Another dialog may hold unsaved input.
+        if (!document.querySelector('dialog[open]')) openPalette();
+      }
+      if (e.key === 'F5' || (e.ctrlKey && e.key.toLowerCase() === 'r')) {
+        e.preventDefault();
+        void client.invalidateQueries();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [client]);
+
+  const disconnect = async () => {
+    const yes = await ask({
+      title: 'Disconnect from Cloudflare?',
+      body: 'This removes the saved API token from this computer. The token itself stays valid until you delete it in Cloudflare.',
+      action: 'Disconnect',
+    });
+    if (!yes) return;
+    const status = await bridge.auth.disconnect();
+    client.clear();
+    for (const key of Object.keys(localStorage)) if (key === 'account' || key.startsWith('recent:')) localStorage.removeItem(key);
+    go('home');
+    onDisconnected(status);
+  };
+
+  const group = groupOf(page);
+  const today = new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
+  return (
+    <div className="shell">
+      <header className="hero" data-tone={group.tone}>
+        <HeroArt tone={group.tone} />
+        <div className="hero-bar">
+          <div className="brand"><Logo size={18} /> <b>Slopflare</b> <span>{today}</span></div>
+          <span className="grow" />
+          {choices.length > 1 && (
+            <select
+              aria-label="Account"
+              value={account?.id}
+              onChange={(e) => {
+                choose(e.target.value);
+                go('home');
+              }}
+            >
+              {choices.map((a) => (
+                <option key={a.id} value={a.id}>{a.name}</option>
+              ))}
+            </select>
+          )}
+          <Refresh />
+          <IconButton
+            label={`Disconnect. ${auth.persisted ? `The token ending ${auth.hint} is stored encrypted for your Windows user.` : `The token ending ${auth.hint} could not be saved on this computer, so it is forgotten when you close the app.`}`}
+            onClick={disconnect}
+          >
+            <LogOut size={15} />
+          </IconButton>
+        </div>
+        <div className="hero-slot" ref={setSlot} />
+        <div className="hero-foot">
+          <nav className="hero-tabs" aria-label="Areas">
+            {NAV.map((g) => (
+              <button key={g.id} className="hero-tab" aria-current={g === group ? 'page' : undefined} onClick={() => go(g.items[0].id)}>{g.label}</button>
+            ))}
+          </nav>
+          <button className="search-btn" title="Go to a domain, product or setting (Ctrl K)" onClick={openPalette}>
+            Search <Search size={15} /> <kbd>Ctrl K</kbd>
+          </button>
+        </div>
+      </header>
+
+      <HeroSlot.Provider value={slot}>
+        <main className="main" key={`${account?.id}/${page}/${rest[0] ?? ''}`}>
+          {accounts.error && !accounts.data ? (
+            <div className="page"><ErrorBox error={accounts.error} retry={() => accounts.refetch()} bare /></div>
+          ) : accounts.data && !account ? (
+            <div className="page">
+              <div className="card">
+                <Empty title="This token cannot see any account or domain" action={<Button onClick={disconnect}>Use another token</Button>}>
+                  Give it at least the Account Settings read or Zone read permission in Cloudflare.
+                </Empty>
+              </div>
+            </div>
+          ) : account ? (
+            <AccountsContext.Provider value={{ accounts: accounts.data ?? [], choose }}>
+              <AccountContext.Provider value={account}>
+                {accounts.data && !listed(account.id) && <div className="page account-gone"><div className="note-box" role="status"><Info size={16} /><div>Your API token no longer lists the account {account.name}. It may have lost access to it. {accounts.data.length > 0 && 'You can choose another account at the top.'}</div></div></div>}
+                <Boundary route={[account.id, page, ...rest].join('/')} onCrash={() => setPalette(false)} onReset={() => client.removeQueries({ type: 'inactive' })}>
+                  <Content page={page} rest={rest} />
+                  {palette && <Palette onClose={() => setPalette(false)} />}
+                </Boundary>
+              </AccountContext.Provider>
+            </AccountsContext.Provider>
+          ) : null}
+        </main>
+      </HeroSlot.Provider>
+    </div>
+  );
+}
+
+function Content({ page, rest }: { page: string; rest: string[] }) {
+  const [id, tab, sub] = rest;
+  if (SECTIONS[page]) return <Section page={page} tab={id} child={tab} />;
+  switch (page) {
+    case 'zones':
+      return id ? <ZonePage zoneId={id} tab={tab} sub={sub} /> : <Domains />;
+    case 'workers':
+      return <Workers name={id} tab={tab} />;
+    case 'pages':
+      return <PagesProjects name={id} tab={tab} />;
+    case 'r2':
+      return <R2 bucket={id} jurisdiction={tab} />;
+    case 'kv':
+      return <KV namespaceId={id} />;
+    case 'd1':
+      return <D1 databaseId={id} />;
+    case 'ai':
+      return <AiPlayground />;
+    case 'tunnels':
+      return <Tunnels id={id} />;
+    case 'audit':
+      return <AuditLog />;
+    case 'api':
+      return <Explorer />;
+    default:
+      return <Home />;
+  }
+}

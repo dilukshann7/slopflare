@@ -1,0 +1,38 @@
+import '@fontsource-variable/jetbrains-mono';
+import '@fontsource-variable/host-grotesk/index.css';
+import '@fontsource-variable/host-grotesk/wght-italic.css';
+import './styles.css';
+import { focusManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { createRoot } from 'react-dom/client';
+import { App } from './App';
+import { CfError } from './lib/api';
+import { ConfirmHost } from './ui/kit';
+import { Toaster } from './ui/toast';
+
+const client = new QueryClient({
+  defaultOptions: {
+    queries: {
+      staleTime: 30_000,
+      // Only connection problems are worth retrying: a refusal will not change by itself.
+      retry: (count, error) => count < 2 && error instanceof CfError && (error.status === 0 || error.status >= 500),
+      networkMode: 'always',
+    },
+    mutations: { networkMode: 'always' },
+  },
+});
+
+// A window that is only behind another one still counts as visible, so coming back from the dashboard shows up as focus alone.
+focusManager.setEventListener((check) => {
+  const listener = () => check();
+  const events = ['focus', 'visibilitychange'];
+  for (const name of events) window.addEventListener(name, listener);
+  return () => { for (const name of events) window.removeEventListener(name, listener); };
+});
+
+createRoot(document.getElementById('root')!).render(
+  <QueryClientProvider client={client}>
+    <App />
+    <ConfirmHost />
+    <Toaster />
+  </QueryClientProvider>,
+);

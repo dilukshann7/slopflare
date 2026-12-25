@@ -1,0 +1,122 @@
+/** Something that the search palette can open. Only names and addresses: chosen entries are remembered on disk. */
+export interface Entry {
+  label: string;
+  /** Quieter text beside the label: the domain or product that the entry belongs to. */
+  detail?: string;
+  group: string;
+  to: string[];
+  /** Other words that find it. */
+  words?: string;
+}
+
+/** Part of every domain: a tab, a part of one, or something to do there. */
+export interface Place {
+  /** `{zone}` stands for the domain's name. */
+  label: string;
+  group: string;
+  to: string[];
+  words?: string;
+}
+
+export interface Domain {
+  id: string;
+  name: string;
+}
+
+const PER_GROUP = 7;
+
+/** How well a word fits: 0 is the whole label, null is no match. */
+function fit(word: string, label: string, more = ''): number | null {
+  const at = label.indexOf(word);
+  if (at === 0) return label.length === word.length ? 0 : 1;
+  if (at > 0) return /[a-z0-9]/.test(label[at - 1]) ? 4 : 2;
+  return more.includes(word) ? 5 : null;
+}
+
+function rate(words: string[], label: string, more?: string): number | null {
+  let sum = 0;
+  for (const word of words) {
+    const n = fit(word, label, more);
+    if (n === null) return null;
+    sum += n;
+  }
+  return sum;
+}
+
+/**
+ * Every word has to match. Domains and their places are matched separately, so that 500 domains
+ * with 40 places each stay cheap: only the best few pairs are ever put together.
+ */
+export function search(text: string, entries: Entry[], domains: Domain[], places: Place[]): Entry[] {
+  const words = text.toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return [];
+  const found: { entry: Entry; score: number }[] = [];
+  for (const entry of entries) {
+    const score = rate(words, entry.label.toLowerCase(), `${entry.detail ?? ''} ${entry.words ?? ''}`.toLowerCase());
+    if (score !== null) found.push({ entry, score });
+  }
+
+  // For every word: how well it fits each place. A place that no word fits only shows up for a domain that is named.
+  const spots = places.map((place, order) => {
+    const label = place.label.replace('{zone}', '').toLowerCase(), more = (place.words ?? '').toLowerCase();
+    return { place, order, fits: words.map((w) => fit(w, label, more)) };
+  });
+  const named: { zone: Domain; fits: (number | null)[]; score: number }[] = [];
+  const pairs: { zone: Domain; place: Place; score: number }[] = [];
+  for (const zone of domains) {
+    const name = zone.name.toLowerCase();
+    const fits = words.map((w) => fit(w, name));
+    if (fits.every((n) => n !== null)) named.push({ zone, fits, score: fits.reduce<number>((a, n) => a + n!, 0) });
+    for (const spot of spots) {
+      let score = 0, byPlace = false;
+      for (let i = 0; i < words.length; i++) {
+        const here = fits[i], there = spot.fits[i];
+        if (here === null && there === null) { score = -1; break; }
+        if (here === null || (there !== null && there < here)) byPlace = true;
+        score += Math.min(here ?? 9, there ?? 9);
+      }
+      if (score >= 0 && byPlace) pairs.push({ zone, place: spot.place, score: score + spot.order / 100 });
+    }
+  }
+  const pair = (zone: Domain, place: Place): Entry => ({
+    label: place.label.replace('{zone}', zone.name), detail: place.label.includes('{zone}') ? undefined : zone.name, group: place.group, to: ['zones', zone.id, ...place.to],
+  });
+  named.sort((a, b) => a.score - b.score || a.zone.name.length - b.zone.name.length);
+  for (const { zone, score } of named) found.push({ entry: { label: zone.name, group: 'Domains', to: ['zones', zone.id] }, score });
+  for (const { zone, place, score } of pairs) found.push({ entry: pair(zone, place), score });
+  // A search for one domain also offers what is in it.
+  if (named.length && (named.length === 1 || named[0].score === 0)) places.forEach((place, i) => found.push({ entry: pair(named[0].zone, place), score: 6 + i / 100 }));
+
+  return grouped(found.sort((a, b) => a.score - b.score).map((f) => f.entry));
+}
+
+/** Puts the entries of a group together. The group with the best entry comes first. */
+function grouped(entries: Entry[]): Entry[] {
+  const groups = new Map<string, Entry[]>();
+  const seen = new Set<string>();
+  for (const entry of entries) {
+    const id = `${entry.group} ${entry.to.join('/')} ${entry.label}`;
+    const list = groups.get(entry.group) ?? [];
+    if (list.length >= PER_GROUP || seen.has(id)) continue;
+    seen.add(id);
+    groups.set(entry.group, [...list, entry]);
+  }
+  return [...groups.values()].flat();
+}
+
+const MAX_RECENT = 6;
+const key = (account: string) => `recent:${account}`;
+
+export function recent(account: string): Entry[] {
+  try {
+    const list: unknown = JSON.parse(localStorage.getItem(key(account)) ?? '[]');
+    return Array.isArray(list) ? list.filter((e) => typeof e?.label === 'string' && Array.isArray(e.to) && e.to.every((p: unknown) => typeof p === 'string')) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function remember(account: string, { label, detail, to }: Entry) {
+  const list = [{ label, detail, to }, ...recent(account).filter((e) => e.to.join('/') !== to.join('/'))];
+  localStorage.setItem(key(account), JSON.stringify(list.slice(0, MAX_RECENT)));
+}

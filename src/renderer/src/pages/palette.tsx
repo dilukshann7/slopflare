@@ -1,0 +1,195 @@
+import { CornerDownLeft, Search } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { PHASES } from '../data/phases';
+import { SECTIONS, ZONE } from '../data/resources';
+import { useAccount, useZones } from '../lib/account';
+import { call, get, getAll, useApi } from '../lib/api';
+import { go } from '../lib/route';
+import { recent, remember, search, type Entry, type Place } from '../lib/search';
+import type { Bucket, D1Database, KvNamespace, PagesProject, Tunnel, WorkerScript } from '../lib/types';
+import { itemOf, NAV } from '../nav';
+import './entry.css';
+
+/** What people call these products besides their name. */
+const WORDS: Record<string, string> = {
+  home: 'dashboard start', zones: 'websites sites add a domain', workers: 'scripts functions serverless code live logs tail', pages: 'static sites deployments', queues: 'messages', 'worker-domains': 'worker hostname',
+  r2: 'object storage files s3', kv: 'key value namespaces', d1: 'sql sqlite', hyperdrive: 'postgres mysql database pool', secrets: 'keys passwords', ai: 'models playground llm', vectorize: 'vector embeddings index', 'ai-search': 'autorag rag',
+  images: 'pictures photos', stream: 'video live', realtime: 'calls webrtc turn', tunnels: 'cloudflared', access: 'zero trust sso sign in login application policy', gateway: 'dns filter', networks: 'routes ip', devices: 'warp',
+  turnstile: 'captcha', firewall: 'block ip address waf', members: 'users people team invite', audit: 'history logs changes', notifications: 'alerts', tokens: 'keys permissions', billing: 'invoices plan subscription usage cost', registrar: 'domain registration renewal', 'web-analytics': 'rum visitors', logpush: 'logs export', api: 'endpoints requests',
+};
+
+/** Adds the plural or singular that is not a part of the other: people search for "access policy", and the page says "Policies". */
+const forms = (...texts: (string | undefined)[]) => {
+  const words = texts.join(' ').toLowerCase().split(/\s+/).filter((w) => /^[a-z]{3,}$/.test(w));
+  return [...texts, ...new Set(words.flatMap((w) => (/ies$/.test(w) ? `${w.slice(0, -3)}y` : /[^aeiou]y$/.test(w) ? `${w.slice(0, -1)}ies` : /s$/.test(w) ? [] : `${w}s`)))].filter(Boolean).join(' ');
+};
+
+const SECTION_ENTRIES: Entry[] = NAV.flatMap((g) => g.items.map((n): Entry => ({ label: n.label, detail: g.label === n.label ? undefined : g.label, group: 'Products', to: [n.id], words: forms(WORDS[n.id], n.label, g.label) })));
+const PART_ENTRIES: Entry[] = Object.entries(SECTIONS).flatMap(([page, defs]) => (defs.length < 2 ? [] : defs.filter((d) => d.title !== itemOf(page)?.label).map((d): Entry => ({ label: d.title, detail: itemOf(page)?.label, group: 'Products', to: [page, d.id], words: forms(d.title, itemOf(page)?.label, d.noun) }))));
+
+const TABS: [id: string, label: string, words: string][] = [
+  ['analytics', 'Traffic', 'analytics requests visitors bandwidth'],
+  ['dns', 'DNS', 'records nameservers dnssec'],
+  ['ssl', 'SSL/TLS', 'https certificates encryption'],
+  ['security', 'Security', 'waf firewall bots page shield'],
+  ['rules', 'Rules', 'redirects page rules routes'],
+  ['caching', 'Caching', 'cache purge development mode'],
+  ['speed', 'Speed and network', 'performance http/3 compression image resizing transformations challenge passage'],
+  ['email', 'Email routing', 'mail addresses forward'],
+  ['balancing', 'Load balancing', ''],
+  ['hostnames', 'Custom hostnames', 'saas'],
+];
+const tabName = (tab: string) => TABS.find(([id]) => id === tab)![1];
+/** Other words for a part of a tab. */
+const PART_WORDS: Record<string, string> = { 'managed-headers': 'security headers x-powered-by transforms visitor location', scripts: 'page shield script monitoring', 'page-rules': 'forwarding url' };
+const PLACES: Place[] = [
+  ...TABS.map(([id, label, words]) => ({ label, group: 'In your domains', to: [id], words: forms(words, label) })),
+  { label: 'Purge the cache of {zone}', group: 'Actions', to: ['caching'], words: 'clear empty delete' },
+  { label: 'Add a DNS record to {zone}', group: 'Actions', to: ['dns'], words: 'create new' },
+  { label: 'Show the traffic of {zone}', group: 'Actions', to: ['analytics'], words: 'analytics requests' },
+  ...([
+    ['ssl', 'encryption', 'Encryption'], ['security', 'events', 'Events'], ['security', 'bots', 'Bots'], ['security', 'managed', 'Managed rules'], ['rules', 'routes', 'Worker routes'], ['rules', 'page-rules', 'Page rules'], ['rules', 'managed-headers', 'Managed headers'],
+    ...PHASES.map((p) => [p.where, p.id, p.title]),
+    ...([['ssl', ZONE.ssl], ['security', ZONE.security], ['rules', ZONE.snippets], ['balancing', ZONE.balancing], ['hostnames', ZONE.hostnames]] as const).flatMap(([tab, defs]) => defs.map((d) => [tab, d.id, d.title])),
+  ]).filter(([tab, , title]) => title !== tabName(tab)).map(([tab, id, label]) => ({ label, group: 'In your domains', to: [tab, id], words: forms(tabName(tab), label, PART_WORDS[id]) })),
+];
+
+const START: Entry[] = SECTION_ENTRIES.map((e) => ({ ...e, group: 'Everything in Slopflare' }));
+
+/** The names of one product's items. Its key extends the key of that product's page, so a change there refreshes it too. */
+function useNames(page: string, group: string, load: () => Promise<{ name: string; to: string[] }[]>) {
+  const account = useAccount();
+  const query = useApi([page, account.id, 'names only'], load);
+  return { page, group, failed: !!query.error && !query.data, loading: query.isLoading, items: query.data };
+}
+
+export function Palette({ onClose }: { onClose: () => void }) {
+  const account = useAccount();
+  const base = `/accounts/${account.id}`;
+  const zones = useZones();
+  const lists = [
+    useNames('workers', 'Workers', async () => (await get<WorkerScript[]>(`${base}/workers/scripts`)).map((w) => ({ name: w.id, to: [w.id] }))),
+    useNames('pages', 'Pages projects', async () => (await getAll<PagesProject>(`${base}/pages/projects`, {}, 10)).map((p) => ({ name: p.name, to: [p.name] }))),
+    useNames('r2', 'R2 buckets', async () => {
+      const buckets = async (jurisdiction: string) => ((await call<{ buckets: Bucket[] }>({ path: `${base}/r2/buckets`, query: { per_page: 1000 }, jurisdiction })).result?.buckets ?? []).map((b) => ({ name: b.name, to: [b.name, jurisdiction] }));
+      // Most accounts cannot use all of these.
+      return (await Promise.all([buckets('default'), ...['eu', 'us', 'fedramp', 'fedramp-high'].map((j) => buckets(j).catch(() => []))])).flat();
+    }),
+    useNames('kv', 'KV namespaces', async () => (await getAll<KvNamespace>(`${base}/storage/kv/namespaces`, {}, 1000)).map((n) => ({ name: n.title, to: [n.id] }))),
+    useNames('d1', 'D1 databases', async () => (await getAll<D1Database>(`${base}/d1/database`, {}, 1000)).map((d) => ({ name: d.name, to: [d.uuid] }))),
+    useNames('tunnels', 'Tunnels', async () => (await getAll<Tunnel>(`${base}/cfd_tunnel`, { is_deleted: false }, 100)).map((t) => ({ name: t.name, to: [t.id] }))),
+    useNames('queues', 'Queues', async () => (await getAll<{ queue_id: string; queue_name: string }>(`${base}/queues`, {}, 100)).map((q) => ({ name: q.queue_name, to: [] }))),
+  ];
+  const loaded = lists.map((l) => l.items);
+
+  const [text, setText] = useState('');
+  const [index, setIndex] = useState(0);
+  const ref = useRef<HTMLDialogElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  useEffect(() => { ref.current?.showModal(); }, []);
+
+  const named = useMemo<Entry[]>(() => lists.flatMap((l) => (l.items ?? []).map((i): Entry => ({ label: i.name, group: l.group, to: [l.page, ...i.to] }))), loaded);
+  const start = useMemo<Entry[]>(() => {
+    // Leaves out what no longer exists, as far as the lists are loaded.
+    const known: Record<string, string[] | undefined> = { zones: zones.data?.map((z) => z.id), ...Object.fromEntries(lists.map((l) => [l.page, l.page === 'queues' ? undefined : l.items?.map((i) => i.to[0])])) };
+    const last = recent(account.id).filter(({ to: [page, id] }) => !id || !known[page] || known[page].includes(id));
+    return [...last.map((e) => ({ ...e, group: 'Recent' })), ...START];
+  }, [account.id, zones.data, ...loaded]);
+  const entries = useMemo(() => (text.trim() ? search(text, [...SECTION_ENTRIES, ...PART_ENTRIES, ...named], zones.data ?? [], PLACES) : start), [text, named, start, zones.data]);
+
+  const loading = zones.isLoading || lists.some((l) => l.loading);
+  const failed = [...(zones.error && !zones.data ? ['Domains'] : []), ...lists.filter((l) => l.failed).map((l) => l.group)];
+  const active = Math.min(index, entries.length - 1);
+  useEffect(() => {
+    // The first entry brings its heading into view.
+    if (active <= 0) list.current?.scrollTo(0, 0);
+    else list.current?.querySelector(`#palette-${active}`)?.scrollIntoView({ block: 'nearest' });
+  }, [active, entries]);
+
+  const open = (entry?: Entry) => {
+    if (!entry) return;
+    remember(account.id, entry);
+    onClose();
+    go(...entry.to);
+  };
+
+  const groups = entries.reduce<{ name: string; from: number; entries: Entry[] }[]>((all, entry, i) => {
+    if (all.at(-1)?.name === entry.group) all.at(-1)!.entries.push(entry);
+    else all.push({ name: entry.group, from: i, entries: [entry] });
+    return all;
+  }, []);
+
+  return (
+    <dialog
+      ref={ref}
+      className="palette"
+      aria-label="Go to"
+      onCancel={(e) => {
+        e.preventDefault();
+        onClose();
+      }}
+      onClick={(e) => e.target === ref.current && onClose()}
+    >
+      <div className="palette-field">
+        <Search size={18} />
+        <input
+          autoFocus
+          role="combobox"
+          aria-expanded="true"
+          aria-controls="palette-list"
+          aria-activedescendant={entries[active] ? `palette-${active}` : undefined}
+          placeholder="Go to a domain, product or setting"
+          spellCheck={false}
+          value={text}
+          onChange={(e) => {
+            setText(e.target.value);
+            setIndex(0);
+          }}
+          onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing) return;
+            if (e.key === 'ArrowDown') setIndex(Math.min(active + 1, entries.length - 1));
+            else if (e.key === 'ArrowUp') setIndex(Math.max(active - 1, 0));
+            else if (e.key === 'Enter') open(entries[active]);
+            else return;
+            e.preventDefault();
+          }}
+        />
+      </div>
+      <div id="palette-list" role="listbox" aria-label="Results" className="palette-list" ref={list}>
+        {groups.map((group) => (
+          <div key={group.name} role="group" aria-label={group.name}>
+            <h3 aria-hidden="true">{group.name}</h3>
+            {group.entries.map((entry, n) => {
+              const i = group.from + n;
+              const Icon = itemOf(entry.to[0])?.icon ?? Search;
+              return (
+                <div
+                  key={`${entry.to.join('/')} ${entry.label}`}
+                  id={`palette-${i}`}
+                  role="option"
+                  aria-selected={i === active}
+                  className="palette-item"
+                  // Scrolling moves the list below a resting mouse, which must not change the choice.
+                  onPointerMove={(e) => (e.movementX || e.movementY) && setIndex(i)}
+                  onClick={() => open(entry)}
+                >
+                  <Icon size={16} />
+                  <span className="truncate">{entry.label}</span>
+                  {entry.detail && <span className="truncate palette-detail">{entry.detail}</span>}
+                  <CornerDownLeft size={14} className="palette-enter" />
+                </div>
+              );
+            })}
+          </div>
+        ))}
+        {entries.length === 0 && <p className="palette-none" role="status">{loading ? 'Still loading your domains and products.' : <>Nothing matches “{text.trim()}”.</>}</p>}
+      </div>
+      <div className="palette-foot">
+        <span><kbd>↑</kbd> <kbd>↓</kbd> Choose</span>
+        <span><kbd>Enter</kbd> Open</span>
+        <span><kbd>Esc</kbd> Close</span>
+        {failed.length > 0 && <span className="palette-failed truncate" title={failed.join(', ')}>Could not load: {failed.join(', ')}</span>}
+      </div>
+    </dialog>
+  );
+}
