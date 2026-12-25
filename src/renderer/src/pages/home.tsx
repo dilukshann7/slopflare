@@ -38,7 +38,7 @@ async function load(ids: string[], dates: Period, from: string, to: string): Pro
   const answers = await Promise.allSettled(
     chunk(ids, PER_QUERY).map((zones) =>
       graphql<Answer>(
-        `query HomeTraffic($zones: [String!], $from: Date, $to: Date) {
+        `query HomeTraffic($zones: [string!], $from: Date, $to: Date) {
           viewer {
             zones(filter: { zoneTag_in: $zones }) {
               zoneTag

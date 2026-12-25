@@ -25,7 +25,7 @@ const planOf = (z: Zone) => z.plan.name.replace(/ (Website|Plan)$/, '');
 async function loadTraffic(ids: string[]): Promise<Record<string, number[]>> {
   const days = Array.from({ length: DAYS }, (_, i) => new Date(Date.now() - (DAYS - 1 - i) * 86_400_000).toISOString().slice(0, 10));
   const data = await graphql<{ viewer: { zones: { zoneTag: string; days: { dimensions: { date: string }; sum: { requests: number } }[] }[] } }>(
-    `query DomainsTraffic($zones: [String!], $since: Date) {
+    `query DomainsTraffic($zones: [string!], $since: Date) {
       viewer { zones(filter: { zoneTag_in: $zones }) {
         zoneTag
         days: httpRequests1dGroups(limit: ${DAYS}, orderBy: [date_ASC], filter: { date_geq: $since }) { dimensions { date } sum { requests } }
