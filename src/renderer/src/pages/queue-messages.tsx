@@ -1,11 +1,9 @@
 import { Eye, RefreshCw, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { useAccount } from '../lib/account';
-import { call, enc, get, useAction, useApi } from '../lib/api';
+import { call, enc, useAction, useApi } from '../lib/api';
 import { readMessage, type Waiting } from '../lib/compute';
-import { ago, bytes, dateTime, num } from '../lib/format';
-import type { Row } from '../lib/resource';
-import { Figures, Tile } from '../ui/figures';
+import { ago, dateTime, num } from '../lib/format';
 import { ask, Async, Button, Card, Dialog, Empty, IconButton } from '../ui/kit';
 import { LongText } from './compute-parts';
 
@@ -13,12 +11,11 @@ const NEEDS = 'Queues';
 /** As many as one request gives. */
 const BATCH = 100;
 
-/** How full a queue is, and what waits in it. Looking does not take a message out, so no consumer misses one. */
-export function QueueOverview({ parent }: { parent: Row }) {
+/** What waits in a queue. Looking does not take a message out, so no consumer misses one. */
+export function QueueMessages({ id }: { id: string }) {
   const account = useAccount();
-  const path = `/accounts/${account.id}/queues/${enc(parent.queue_id)}`;
-  const keys = { metrics: ['queue-metrics', account.id, parent.queue_id], messages: ['queue-messages', account.id, parent.queue_id] };
-  const metrics = useApi(keys.metrics, () => get<{ backlog_count: number; backlog_bytes: number; oldest_message_timestamp_ms: number }>(`${path}/metrics`));
+  const path = `/accounts/${account.id}/queues/${enc(id)}`;
+  const keys = { metrics: ['queue-metrics', account.id, id], messages: ['queue-messages', account.id, id] };
   const [asked, setAsked] = useState(false);
   const [open, setOpen] = useState<Waiting | null>(null);
   const messages = useApi(keys.messages, async () => (await call<{ messages?: Waiting[] }>({ method: 'POST', path: `${path}/messages/peek`, body: { batch_size: BATCH } })).result?.messages ?? [], { enabled: asked });
@@ -34,15 +31,6 @@ export function QueueOverview({ parent }: { parent: Row }) {
 
   return (
     <>
-      <Figures query={metrics} what="how full this queue is" needs={NEEDS}>
-        {(m) => (
-          <div className="tiles">
-            <Tile label="Waiting messages" value={num(m.backlog_count)} note="Counted by Cloudflare from time to time" />
-            <Tile label="Their size" value={bytes(m.backlog_bytes)} />
-            <Tile label="Oldest message" value={m.oldest_message_timestamp_ms ? ago(m.oldest_message_timestamp_ms) : '–'} note={m.oldest_message_timestamp_ms ? dateTime(m.oldest_message_timestamp_ms) : m.backlog_count ? 'Cloudflare does not know it' : 'Nothing is waiting'} />
-          </div>
-        )}
-      </Figures>
       <Card title={<><h2>Waiting messages</h2>{asked && !!messages.data?.length && <span className="count">{num(messages.data.length)}{messages.data.length >= BATCH && '+'}</span>}</>} actions={asked && <Button busy={messages.isFetching} onClick={() => messages.refetch()}>{!messages.isFetching && <RefreshCw size={14} />} Look again</Button>}>
         {!asked ? <Empty title="See what is waiting" action={<Button onClick={() => setAsked(true)}><Eye size={14} /> Look at messages</Button>}>This shows up to {BATCH} messages. They stay in the queue, and your consumers still receive them.</Empty> : (
           <Async query={messages} needs={NEEDS}>

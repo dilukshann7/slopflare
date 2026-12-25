@@ -212,11 +212,23 @@ export function sizeText(c?: { instance_type?: string; vcpu?: number; memory_mib
   return [c?.vcpu && `${c.vcpu} vCPU`, c?.memory_mib && `${mebibytes(c.memory_mib)} memory`, c?.disk?.size_mb && `${megabytes(c.disk.size_mb)} disk`].filter(Boolean).join(', ');
 }
 
+/** Memory and disk of one instance in bytes, as far as they are known. */
+export function roomOf(c?: { instance_type?: string; memory_mib?: number; disk?: { size_mb?: number } } | null): { memory?: number; disk?: number } {
+  const size = c?.instance_type ? SIZES[ALIAS[c.instance_type] ?? c.instance_type] : undefined, memory = size?.[1] ?? c?.memory_mib, disk = size?.[2] ?? c?.disk?.size_mb;
+  return { memory: memory && memory * 2 ** 20, disk: disk && disk * 1e6 };
+}
+
 export const CONTAINER_HEALTH: Record<string, string> = { healthy: 'Healthy', degraded: 'Degraded', unhealthy: 'Unhealthy', pending: 'Starting' };
 /** An instance that already serves a Durable Object can be counted as "assigned" before it is "active". */
 export const runningIn = (container: { health?: { instances?: { active?: number; assigned?: number; starting?: number } } }) => { const n = container.health?.instances; return (n?.active ?? 0) + (n?.assigned ?? n?.starting ?? 0); };
 
 export const INSTANCE_STATE: Record<string, string> = { provisioning: 'Starting', running: 'Running', stopping: 'Stopping', stopped: 'Stopped', failed: 'Failed', unhealthy: 'Unhealthy', inactive: 'Not started', unknown: 'Unknown' };
+
+/** Why an instance stopped, as far as Cloudflare knows it. */
+export function stopText({ exit_code: code, shutdown_signal: signal }: { exit_code?: number; shutdown_signal?: number }): string {
+  if (code === undefined) return signal ? `Signal ${signal}` : 'Without an exit code';
+  return code === 0 ? 'Ended without an error' : code === 137 ? 'Exit code 137, stopped by force' : `Exit code ${code}`;
+}
 
 /** Only what differs from now, because everything else stays when it is left out. */
 export function containerPatch(row: Row, form: { max: string; grace: string }): Row {

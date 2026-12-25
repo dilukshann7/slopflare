@@ -37,3 +37,44 @@ button.cx-step-head:hover { background: var(--raised); }
 .cx-problems li { padding: 11px 0; border-bottom: 1px solid var(--line); }
 .cx-problems li:last-child { border-bottom: 0; }
 .cx-problems b { font-weight: 500; }
+
+/* ---------- Queues ---------- */
+.cx-events { max-width: 340px; }
+.cx-time { display: grid; grid-template-columns: minmax(0, 1fr) 130px; gap: 10px; align-items: start; }
+.cx-time > select { margin-top: 26px; width: 100%; }
+
+/* ---------- Durable Objects ---------- */
+.cx-find { display: grid; grid-template-columns: minmax(0, 1fr) 190px auto; gap: 14px; align-items: start; }
+.cx-find > .btn { margin-top: 24px; }
+
+/* ---------- Containers ---------- */
+.cx-log { padding: 4px 14px 14px; }
+.cx-log > div > button { display: grid; grid-template-columns: 18px 66px 44px minmax(0, 1fr); align-items: baseline; gap: 10px; width: 100%; padding: 5px 12px; border: 0; border-radius: 8px; background: none; color: var(--ink); text-align: left; font: 12.5px/1.6 var(--mono); cursor: pointer; transition: background var(--ease); }
+.cx-log.long > div > button { grid-template-columns: 18px 116px 44px minmax(0, 1fr); }
+.cx-log > div > button:hover { background: var(--row-hover); }
+.cx-log > div > button > svg { align-self: center; color: var(--ink-3); transition: rotate var(--ease); }
+.cx-log > div > button[aria-expanded='true'] > svg { rotate: 90deg; }
+.cx-log time, .cx-log .level { color: var(--ink-3); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.cx-log .level.warn { color: var(--warn-ink); }
+.cx-log .level.error { color: var(--bad-ink); }
+.cx-log .text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cx-log .wk-log-open pre { max-height: 300px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+
+/* ---------- Diagram of a workflow ---------- */
+.cx-flow { padding: 6px 20px 16px; overflow-x: auto; }
+.cx-flow ol { display: flex; flex-direction: column; align-items: center; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.cx-flow li { display: flex; flex-direction: column; align-items: center; gap: 6px; max-width: 100%; }
+.cx-next { color: var(--ink-3); }
+.cx-node { max-width: 100%; border-radius: 14px; background: var(--raised); }
+.cx-group { padding-bottom: 14px; border: 1px solid var(--line); background: none; }
+.cx-node-head { display: flex; align-items: flex-start; gap: 10px; min-width: 210px; padding: 10px 16px 10px 14px; }
+.cx-node-head > svg { flex: none; margin-top: 3px; color: var(--ink-2); }
+.cx-node:is([data-kind='step'], [data-kind='command']) > .cx-node-head > svg { color: var(--accent); }
+.cx-node-head b { display: block; font-weight: 500; overflow-wrap: anywhere; }
+.cx-node-head small { display: block; color: var(--ink-2); font-size: 12.5px; overflow-wrap: anywhere; }
+.cx-group > div:last-child { padding: 0 14px; }
+.cx-wrong { padding: 10px 20px 0; }
+.cx-wide .bar { grid-template-columns: minmax(90px, 32%) 1fr 80px; }
+.cx-ways { display: flex; align-items: flex-start; gap: 12px; }
+.cx-ways > div { flex: 1 1 0; min-width: 226px; padding: 10px; border-radius: 12px; background: color-mix(in srgb, var(--raised) 45%, transparent); }
+.cx-way { margin: 0 0 10px; text-align: center; font-size: 12.5px; color: var(--ink-2); overflow-wrap: anywhere; }

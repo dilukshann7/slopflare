@@ -51,7 +51,7 @@ function workflows({ is, A, q, body, method, db, ok, fail }) {
   if (!db.products.has(list)) db.products.set(list, structuredClone(SEEDS['workflows/workflows/child']));
   const rows = db.products.get(list);
   if (!id && method === 'GET') {
-    const shown = rows.filter((r) => !q.get('status') || r.status === q.get('status'));
+    const fits = rows.filter((r) => (!q.get('status') || r.status === q.get('status')) && (!q.get('date_start') || r.created_on >= q.get('date_start'))), shown = q.get('direction') === 'asc' ? fits.toReversed() : fits;
     const per = Number(q.get('per_page') ?? 50), from = Number(q.get('cursor') || 0);
     return ok(shown.slice(from, from + per), { per_page: per, count: Math.min(per, shown.length), total_count: shown.length, ...(from + per < shown.length ? { cursor: String(from + per) } : {}) }), true;
   }

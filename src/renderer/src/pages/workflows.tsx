@@ -3,55 +3,60 @@ import { Check, ChevronRight, CircleStop, Hourglass, Info, LoaderCircle, Moon, P
 import { useMemo, useRef, useState } from 'react';
 import { SECTIONS } from '../data/resources';
 import { useAccount } from '../lib/account';
-import { call, copy, enc, get, saveAs, useAction, useApi, type CfError } from '../lib/api';
+import { call, enc, get, saveAs, useAction, useApi, type CfError } from '../lib/api';
 import { canPause, canStop, eventProblem, isActive, isOver, pretty, RUN_STATUS, spent, startBody, STARTED_BY, STEP_STATE, stepState, type Run, type RunStep, type StepState } from '../lib/compute';
 import { ago, bytes, dateTime, num } from '../lib/format';
 import { leave } from '../lib/leave';
 import { createBody, type Row } from '../lib/resource';
 import { go } from '../lib/route';
-import { Tile } from '../ui/figures';
-import { ask, Async, Badge, Button, Card, Dialog, Empty, Field, FormError, Page } from '../ui/kit';
-import { FormDialog, ResourceCard, useResource } from '../ui/resource';
-import { LongText, usePolling } from './compute-parts';
+import { RangePicker, Tile, useRange } from '../ui/figures';
+import { ask, Async, Badge, Button, Card, Dialog, Empty, Field, FormError, Page, Tabs } from '../ui/kit';
+import { FormDialog, useResource } from '../ui/resource';
+import { DetailsDialog } from './compute-forms';
+import { LongText } from './compute-parts';
+import type { ItemProps } from './registry';
+import { WorkflowMetrics } from './workflow-metrics';
+import { runsKey, WorkflowRuns } from './workflow-runs';
+import { WorkflowDiagram, WorkflowSettings } from './workflow-settings';
 
 const NEEDS = 'Workers Scripts';
 const workflows = SECTIONS.workflows[0];
 const toList = () => go('workflows', workflows.id);
 
-export function WorkflowPage({ name, run }: { name: string; run?: string }) {
-  return run ? <RunPage key={run} name={name} id={run} /> : <Runs key={name} name={name} />;
+/** No run can have an ID with a colon, so these are never taken for one. */
+type Tab = 'runs' | ':metrics' | ':diagram' | ':settings';
+const TABS: [Tab, string][] = [['runs', 'Runs'], [':metrics', 'Metrics'], [':diagram', 'Diagram'], [':settings', 'Settings']];
+
+/** In the address, the name of the workflow is followed by a tab or by the ID of a run. */
+export function WorkflowPage({ id: name, tab }: ItemProps) {
+  return tab && !tab.startsWith(':') ? <RunPage key={tab} name={name} id={tab} /> : <Workflow name={name} tab={TABS.find(([t]) => t === tab)?.[0] ?? 'runs'} />;
 }
 
-/* ---------- The runs of a workflow ---------- */
+/* ---------- One workflow ---------- */
 
-const FILTERS = ['running', 'queued', 'waiting', 'paused', 'complete', 'errored', 'terminated'];
-
-function Runs({ name }: { name: string }) {
+function Workflow({ name, tab }: { name: string; tab: Tab }) {
   const account = useAccount();
   const { query } = useResource(workflows);
-  const [status, setStatus] = useState('');
-  const [dialog, setDialog] = useState<'start' | 'details' | null>(null);
+  const [dialog, setDialog] = useState<'start' | 'details' | null>(null), [range, setRange] = useRange('workflows');
   const row = query.data?.rows.find((r) => r.name === name);
-  const def = useMemo(() => ({ ...workflows.child!({ name }), ...(status ? { query: { status }, about: 'No run has this status right now.' } : {}) }), [name, status]);
-  const runs = useResource(def, undefined, !!row);
-  usePolling(`${account.id}/${name}`, !!runs.query.data?.rows.some((r) => isActive(r.status)), 10_000, () => Promise.all([runs.query.refetch(), query.refetch()]));
 
   const { fields } = workflows.actions![0];
   const start = useAction(async (body: Row) => {
     const res = await call<{ id: string }>({ method: 'POST', path: `/accounts/${account.id}/workflows/${enc(name)}/instances`, body });
     go('workflows', workflows.id, name, res.result!.id);
-  }, { success: 'Run started', refresh: [runs.key.slice(0, 2)], needs: NEEDS, inline: true });
+  }, { success: 'Run started', refresh: [runsKey(account.id, name)], needs: NEEDS, inline: true });
 
   const count = (...names: string[]) => names.reduce((sum, n) => sum + (row?.instances?.[n] ?? 0), 0);
   const next = row?.schedules?.map((s: Row) => s.next_instance).filter(Boolean).sort()[0];
   return (
     <Page
-      title={row ? name : '\u00a0'} back={{ label: workflows.title, onClick: toList }}
+      title={row ? name : '\u00a0'} back={{ label: workflows.title, onClick: toList }} part={tab === 'runs' ? undefined : TABS.find(([t]) => t === tab)![1]}
       sub={row && <>{row.class_name} in the Worker {row.script_deleted ? <>{row.script_name}, which was deleted</> : <button className="link cx-on-dark" onClick={() => go('workers', row.script_name)}>{row.script_name}</button>}{next && `. The schedule starts it again ${ago(next)}`}</>}
-      actions={row && <><Button onClick={() => setDialog('details')}><Info size={14} /> Details</Button>{!row.script_deleted && <Button kind="primary" onClick={() => setDialog('start')}><Play size={14} /> Start a run</Button>}</>}
+      actions={row && <>{tab === ':metrics' && <RangePicker value={range} onChange={setRange} />}{tab === ':settings' && <Button onClick={() => setDialog('details')}><Info size={14} /> Details</Button>}{!row.script_deleted && <Button kind="primary" onClick={() => setDialog('start')}><Play size={14} /> Start a run</Button>}</>}
     >
+      <Tabs value={tab} onChange={(t) => (t === 'runs' ? go('workflows', workflows.id, name) : go('workflows', workflows.id, name, t))} tabs={TABS} />
       <Async query={query} bare needs={NEEDS}>
-        {() => !row ? <Card><Empty title="This workflow no longer exists">It may have been deleted since the list was loaded.</Empty></Card> : (
+        {() => !row ? <Card><Empty title="This workflow no longer exists">It may have been deleted since the list was loaded.</Empty></Card> : tab === ':metrics' ? <WorkflowMetrics name={name} range={range} /> : tab === ':diagram' ? <WorkflowDiagram name={name} /> : tab === ':settings' ? <WorkflowSettings row={row} /> : (
           <div className="stack">
             {row.instances && (
               <div className="tiles">
@@ -61,21 +66,12 @@ function Runs({ name }: { name: string }) {
                 <Tile label="Failed" value={num(count('errored'))} />
               </div>
             )}
-            <ResourceCard def={def} parent={row} place={['workflows', workflows.id, name]} toolbar={
-              <select aria-label="Show runs with this status" value={status} onChange={(e) => setStatus(e.target.value)}>
-                <option value="">All runs</option>
-                {FILTERS.map((id) => <option key={id} value={id}>{RUN_STATUS[id]}</option>)}
-              </select>
-            } />
+            <WorkflowRuns name={name} onChanged={query.refetch} />
           </div>
         )}
       </Async>
       {dialog === 'start' && <FormDialog title="Start a run" action="Start" mode="create" fields={fields!} body={(form) => startBody(createBody(fields!, form))} send={(body) => start.mutateAsync(body as Row)} onClose={() => setDialog(null)} />}
-      {dialog === 'details' && row && (
-        <Dialog wide title={name} onClose={() => setDialog(null)} footer={<><Button className="left" onClick={() => copy(JSON.stringify(row, null, 2), 'JSON copied')}>Copy as JSON</Button><Button kind="primary" onClick={() => setDialog(null)}>Close</Button></>}>
-          <div className="inset"><pre style={{ padding: 0 }}>{JSON.stringify(row, null, 2)}</pre></div>
-        </Dialog>
-      )}
+      {dialog === 'details' && row && <DetailsDialog title={name} value={row} onClose={() => setDialog(null)} />}
     </Page>
   );
 }
@@ -87,7 +83,7 @@ function RunPage({ name, id }: { name: string; id: string }) {
   const client = useQueryClient();
   const path = `/accounts/${account.id}/workflows/${enc(name)}/instances/${enc(id)}`;
   const key = ['workflow-run', account.id, name, id];
-  const list = ['resource', `/accounts/${account.id}/workflows/${enc(name)}/instances`];
+  const list = runsKey(account.id, name);
   const last = client.getQueryData<Run>(key);
   const quiet = !!last && (last.steps.length > 500 || ['waiting', 'queued'].includes(last.status) || last.steps.at(-1)?.type === 'sleep');
   const query = useApi(key, () => get<Run>(path), { poll: last && isActive(last.status) ? (quiet ? 10_000 : 3000) : undefined });

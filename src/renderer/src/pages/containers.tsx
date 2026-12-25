@@ -2,16 +2,20 @@ import { ArrowUpRight, Info, Pencil, Plus, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { SECTIONS } from '../data/resources';
 import { useAccount } from '../lib/account';
-import { bridge, call, copy, enc, explain, get, getAll, useAction, useApi } from '../lib/api';
-import { CONTAINER_HEALTH, containerPatch, hasLogShare, INSTANCE_STATE, logsPatch, mebibytes, REGISTRIES, registryProblem, registrySecret, runningIn, SECRET_NAME, sizeText, type RegistryKind } from '../lib/compute';
+import { bridge, call, enc, explain, get, getAll, useAction, useApi } from '../lib/api';
+import { CONTAINER_HEALTH, containerPatch, hasLogShare, INSTANCE_STATE, logsPatch, mebibytes, REGISTRIES, registryProblem, registrySecret, roomOf, runningIn, SECRET_NAME, sizeText, stopText, type RegistryKind } from '../lib/compute';
 import { ago, bytes, dateTime, num } from '../lib/format';
 import { leave } from '../lib/leave';
 import type { Row } from '../lib/resource';
 import { go } from '../lib/route';
-import { Figures, Tile } from '../ui/figures';
-import { ask, Async, Badge, Button, Card, Dialog, Empty, Field, FormError, Page, Segmented, Switch } from '../ui/kit';
+import { Figures, RangePicker, Tile, useRange } from '../ui/figures';
+import { ask, Async, Badge, Button, Card, CopyButton, Dialog, Empty, Field, FormError, Page, Segmented, Switch, Tabs } from '../ui/kit';
 import { useResource } from '../ui/resource';
+import { DetailsDialog } from './compute-forms';
 import { OpenInCloudflare, usePolling } from './compute-parts';
+import { ContainerLogs } from './container-logs';
+import { ContainerMetrics } from './container-metrics';
+import type { ItemProps } from './registry';
 
 const NEEDS = 'Workers Containers';
 const containers = SECTIONS.containers[0];
@@ -53,10 +57,15 @@ export function ContainerUsage() {
 
 const EVENTS: Record<string, string> = { ImagePullError: 'The image could not be loaded', VMFailedToStart: 'The instance could not start', VMFailed: 'The instance failed', RuntimeStartFailed: 'The program could not start', NetworkingIPAssignmentFailed: 'The network could not be set up' };
 
-export function ContainerPage({ id }: { id: string }) {
+type Tab = 'metrics' | 'instances' | 'logs' | 'versions' | 'settings';
+const TABS: [Tab, string][] = [['metrics', 'Metrics'], ['instances', 'Instances'], ['logs', 'Logs'], ['versions', 'Versions'], ['settings', 'Settings']];
+
+export function ContainerPage({ id, tab: at, sub }: ItemProps) {
   const account = useAccount();
+  const [range, setRange] = useRange('containers');
   const { query, key, reload } = useResource(containers);
   const [dialog, setDialog] = useState<'limits' | 'details' | null>(null);
+  const open = (...to: string[]) => go('containers', containers.id, id, ...to);
   const row = query.data?.rows.find((r) => r.id === id);
   const path = `/accounts/${account.id}/containers/applications/${enc(id)}`;
   const own = row?.scheduling_policy === 'durable_object';
@@ -79,11 +88,18 @@ export function ContainerPage({ id }: { id: string }) {
   const running = runningIn(row ?? {});
   const logsOn = row?.observability?.logs?.enabled ?? row?.configuration?.observability?.logs?.enabled ?? false;
   const errors: Row[] = row?.health?.errors ?? [];
+  // The Worker decides which version its own containers run.
+  const tabs = own ? TABS.filter(([t]) => t !== 'versions') : TABS, tab = tabs.find(([t]) => t === at)?.[0] ?? 'metrics', space = object(row);
 
+  if (sub && row) return <InstancePage key={sub} id={sub} row={row} path={path} />;
   return (
-    <Page title={row?.name ?? '\u00a0'} back={{ label: containers.title, onClick: () => go('containers') }} sub={row?.configuration?.image && <span className="break">{row.configuration.image}</span>} actions={<>{row && <Button onClick={() => setDialog('details')}><Info size={14} /> Details</Button>}<OpenInCloudflare path="workers/containers" /></>}>
+    <Page title={row?.name ?? '\u00a0'} back={{ label: containers.title, onClick: () => go('containers') }} part={TABS.find(([t]) => t === at)?.[1]} sub={row?.configuration?.image && <span className="break">{row.configuration.image}</span>} actions={<>{tab === 'metrics' && <RangePicker value={range} onChange={setRange} />}{tab === 'settings' && row && <Button onClick={() => setDialog('details')}><Info size={14} /> Details</Button>}<OpenInCloudflare path="workers/containers" /></>}>
+      <Tabs value={tab} onChange={(t) => open(t)} tabs={tabs} />
       <Async query={query} bare needs={NEEDS}>
-        {() => !row ? <Card><Empty title="This container no longer exists">It may have been deleted since the list was loaded.</Empty></Card> : (
+        {() => !row ? <Card><Empty title="This container no longer exists">It may have been deleted since the list was loaded.</Empty></Card> : tab === 'instances' ? <Instances path={path} onOpen={(instance) => open('instances', instance)} />
+          : tab === 'logs' ? <ContainerLogs id={id} name={row.name} on={logsOn} keep={<Button kind="primary" busy={logs.isPending} onClick={() => keepLogs(true)}>Keep logs</Button>} />
+          : tab === 'versions' ? <Versions path={path} rollout={row.active_rollout_id} />
+          : tab === 'metrics' ? (
           <div className="stack">
             <div className="tiles">
               <Tile label="Health" value={CONTAINER_HEALTH[row.health?.summary] ?? 'Not known'} note={HEALTH_NOTE[row.health?.summary]} />
@@ -100,13 +116,16 @@ export function ContainerPage({ id }: { id: string }) {
                 </ul>
               </Card>
             )}
-            <Instances path={path} />
-            {!own && <Versions path={path} rollout={row.active_rollout_id} />}
+            <ContainerMetrics id={id} range={range} room={roomOf(row.configuration)} size={sizeText(row.configuration)} onInstance={(instance) => open('instances', instance)} />
+          </div>
+        ) : (
+          <div className="stack">
             <Card title="Settings" actions={!own && <Button onClick={() => setDialog('limits')}><Pencil size={14} /> Edit limits</Button>}>
               {!own && <div className="setting"><div className="grow"><h3>Instances at most</h3><p>Cloudflare starts no more than this at the same time</p></div><b>{num(row.max_instances)}</b></div>}
               {!own && <div className="setting"><div className="grow"><h3>Time for a clean end</h3><p>How long a busy instance may go on when a new version is rolled out</p></div><b>{row.rollout_active_grace_period ? plural(row.rollout_active_grace_period, 'second') : 'None'}</b></div>}
               <div className="setting"><div className="grow"><h3>Keep logs</h3><p>Cloudflare stores what the container writes to its output</p></div><Switch label="Keep logs" checked={logsOn} disabled={logs.isPending} onChange={keepLogs} /></div>
               <div className="setting"><div className="grow"><h3>Image, size and variables</h3><p>These are part of a version. Change them in your project and deploy it with Wrangler</p></div></div>
+              {space && <div className="setting"><div className="grow"><h3>Durable Object</h3><p>Each instance belongs to one object of a class, which starts it and talks to it</p></div><Button onClick={() => go('durable-objects', 'durable-objects', space)}>Show the class</Button></div>}
               <div className="setting"><div className="grow"><h3>Delete this container</h3><p>All of its instances stop. The image and the Worker stay</p></div><Button kind="danger" busy={remove.isPending} onClick={async () => {
                 if (await ask({ title: `Delete ${row.name}?`, body: `${running ? `${plural(running, 'running instance')} stop${running === 1 ? 's' : ''}, and ` : ''}Workers that call this container fail. The image and the Worker stay. This cannot be undone.`.replace(/^./, (c) => c.toUpperCase()), action: 'Delete container', typeToConfirm: row.name.length <= 40 ? row.name : 'delete' })) remove.mutate();
               }}><Trash2 size={14} /> Delete container</Button></div>
@@ -115,17 +134,40 @@ export function ContainerPage({ id }: { id: string }) {
         )}
       </Async>
       {dialog === 'limits' && row && <LimitsDialog row={row} running={running} path={path} load={load} refresh={key} onClose={() => setDialog(null)} />}
-      {dialog === 'details' && row && (
-        <Dialog wide title={row.name} onClose={() => setDialog(null)} footer={<><Button className="left" onClick={() => copy(JSON.stringify(row, null, 2), 'JSON copied')}>Copy as JSON</Button><Button kind="primary" onClick={() => setDialog(null)}>Close</Button></>}>
-          <p className="muted small">The values of environment variables are left out, because they are often passwords.</p>
-          <div className="inset"><pre style={{ padding: 0 }}>{JSON.stringify(row, null, 2)}</pre></div>
-        </Dialog>
-      )}
+      {dialog === 'details' && row && <DetailsDialog title={row.name} value={row} note="The values of environment variables are left out, because they are often passwords." onClose={() => setDialog(null)} />}
     </Page>
   );
 }
 
 const HEALTH_NOTE: Record<string, string> = { healthy: 'The instances that were checked run well', degraded: 'Some of the checked instances have problems', unhealthy: 'The checked instances have problems', pending: 'No instance of this version has run yet' };
+
+/** The class whose objects start the instances. */
+const object = (row?: Row) => row?.durable_objects?.namespace_id as string | undefined;
+
+/** One instance: what it does now, and what it used. */
+function InstancePage({ id, row, path }: { id: string; row: Row; path: string }) {
+  const [range, setRange] = useRange('containers'), space = object(row);
+  const query = useApi(['container-instance', path, id], () => get<Row>(`${path}/instances/${enc(id)}`)), now = query.data, size = now?.configuration;
+  return (
+    <Page
+      above="Instance" title={now?.name || <span className="cx-id">{id}</span>} name={now?.name || id} back={{ label: row.name, onClick: () => go('containers', containers.id, row.id, 'instances') }}
+      sub={<span className="row" style={{ gap: 2 }}><span className="mono cell" title={id}>{id}</span> <CopyButton text={id} label="Copy ID" /></span>}
+      actions={<><RangePicker value={range} onChange={setRange} />{space && <Button onClick={() => go('durable-objects', 'durable-objects', space, 'metrics', id)}>Show its object</Button>}</>}
+    >
+      <Figures query={query} what="what this instance does now" needs={NEEDS}>
+        {(now) => (
+          <div className="tiles">
+            <Tile label="State" value={INSTANCE_STATE[now.status?.state] ?? now.status?.state ?? '–'} note={now.status?.updated_at && `Since ${ago(now.status.updated_at)}`} />
+            <Tile label="Place" value={now.location?.name ?? '–'} note={now.location?.region} />
+            <Tile label="Started" value={ago(now.started_at)} note={now.started_at ? dateTime(now.started_at) : 'It does not run now'} />
+            <Tile label="Last stop" value={ago(now.last_termination?.stopped_at)} note={now.last_termination ? stopText(now.last_termination) : 'It never stopped, or that was long ago'} />
+          </div>
+        )}
+      </Figures>
+      <ContainerMetrics id={row.id} instance={id} range={range} room={size ? { memory: size.memory * 2 ** 20, disk: size.disk * 1e6 } : roomOf(row.configuration)} size={sizeText(row.configuration)} />
+    </Page>
+  );
+}
 
 function LimitsDialog({ row: given, running, path, load, refresh, onClose }: { row: Row; running: number; path: string; load: () => Promise<Row>; refresh: unknown[]; onClose: () => void }) {
   // As it was when this opened. The page loads it again meanwhile, and the entered values belong to the old limits.
@@ -163,7 +205,7 @@ function LimitsDialog({ row: given, running, path, load, refresh, onClose }: { r
 
 const PER_PAGE = 100;
 
-function Instances({ path }: { path: string }) {
+function Instances({ path, onOpen }: { path: string; onOpen: (id: string) => void }) {
   const [state, setState] = useState<'active' | 'not-active'>('active');
   const [pages, setPages] = useState(1);
   const query = useApi(['container-instances', path, state, pages], async () => {
@@ -188,12 +230,12 @@ function Instances({ path }: { path: string }) {
                 <tbody>
                   {rows.map((r) => (
                     <tr key={r.id}>
-                      <td className="mono"><div className="cell" title={r.name ? `${r.name}\n${r.id}` : r.id}>{r.name || r.id}</div><div className="small faint cell" title={r.image}>{short(r.image)}</div></td>
+                      <td className="mono"><div className="cell" title={r.name ? `${r.name}\n${r.id}` : r.id}><button type="button" className="link" onClick={() => onOpen(r.id)}>{r.name || r.id}</button></div><div className="small faint cell" title={r.image}>{short(r.image)}</div></td>
                       <td title={dateTime(r.status?.updated_at)}><Badge status={r.status?.state === 'provisioning' ? 'pending' : r.status?.state === 'stopped' ? 'inactive' : r.status?.state ?? 'unknown'} label={INSTANCE_STATE[r.status?.state] ?? r.status?.state} /></td>
                       <td>{r.location ? <>{r.location.name} <span className="faint">{r.location.region}</span></> : <span className="faint">–</span>}</td>
                       <td title={dateTime(r.started_at)}>{ago(r.started_at)}</td>
                       <td>{r.configuration ? <><div>{r.configuration.vcpu} vCPU</div><div className="small faint">{mebibytes(r.configuration.memory)}, {bytes(r.configuration.disk * 1e6)}</div></> : <span className="faint">–</span>}</td>
-                      <td>{r.last_termination ? <div title={dateTime(r.last_termination.stopped_at)}>{ago(r.last_termination.stopped_at)}{r.last_termination.exit_code !== undefined && <div className="small faint">Exit code {r.last_termination.exit_code}</div>}</div> : <span className="faint">–</span>}</td>
+                      <td>{r.last_termination ? <div title={dateTime(r.last_termination.stopped_at)}>{ago(r.last_termination.stopped_at)}<div className="small faint">{stopText(r.last_termination)}</div></div> : <span className="faint">–</span>}</td>
                     </tr>
                   ))}
                 </tbody>
