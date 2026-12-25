@@ -1,4 +1,5 @@
 import type { ApiError } from '../../../shared/types';
+import { SEARCH_WORDS } from './search-words';
 import { permissionName } from './token';
 
 /** Refusals with HTTP 403 that no permission changes: a product that is not turned on, another plan, or terms that were not accepted. */
@@ -9,7 +10,7 @@ export class CfError extends Error {
     readonly errors: ApiError[],
     readonly status: number,
   ) {
-    super(errors.map((e) => e.message).join('\n') || `HTTP ${status}`);
+    super(errors.map((e) => SEARCH_WORDS[e.message] ?? e.message).join('\n') || `HTTP ${status}`);
   }
 
   /** The token lacks a permission. Cloudflare answers 403 then, or 401/400 with these codes. */

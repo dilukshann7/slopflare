@@ -119,9 +119,8 @@ export default async function ({ is, A, q, body, raw, headers, db, ok, fail, pag
   }
 
   if (state.deny && [`GET ${A}/images/v1/stats`, `GET ${A}/stream/storage-usage`, `GET ${A}/vectorize/v2/indexes/[\\w-]+/info`, `GET ${A}/security-center/insights/severity`].some(is)) { fail(403, 10000, 'Authentication error'); return true; }
-  if (state.deny && is('POST /graphql') && body.query.includes('AiGatewayRequests')) { send(200, { data: null, errors: [{ message: 'not authorized for that account' }] }); return true; }
   if (is(`GET ${A}/images/v1/stats`)) { ok({ count: { current: 41_280, allowed: 100_000 } }); return true; }
-  if (is(`GET ${A}/stream/storage-usage`)) { ok({ totalStorageMinutes: 612.4, totalStorageMinutesLimit: 1000, videoCount: 7 }); return true; }
+  if (is(`GET ${A}/stream/storage-usage`)) { ok({ totalStorageMinutes: 612.4, totalStorageMinutesLimit: 1000, videoCount: db.media?.videos.length ?? 81 }); return true; }
   if ((m = is(`GET ${A}/vectorize/v2/indexes/([\\w-]+)/info`))) { const n = [...m[2]].reduce((a, c) => a + c.charCodeAt(0), 0); ok({ dimensions: 768, vectorCount: n * 137, processedUpToDatetime: daysAgo(0.1), processedUpToMutation: hex(9) }); return true; }
   if ((m = is(`GET ${A}/challenges/widgets/([\\w-]+)`))) { // Only this answer has the secret, the list does not.
     const widget = (db.products.get('challenges/widgets') ?? SEEDS['turnstile/turnstile']).find((w) => w.sitekey === m[2]);
@@ -145,10 +144,4 @@ export default async function ({ is, A, q, body, raw, headers, db, ok, fail, pag
   if (is(`GET ${A}/security-center/insights/scans`)) { ok({ scans, quota: { used: scans.length, available: 5 - scans.length } }); return true; }
   if (is(`POST ${A}/security-center/insights/scans`)) { scans.unshift({ scan_id: hex(51), started_at: daysAgo(0), status: 'in_progress' }); ok({ scan_id: hex(51) }); return true; }
   return false;
-}
-
-export function graphql(query) {
-  if (!query.includes('AiGatewayRequests')) return undefined;
-  const of = (gateway, model, count, cost) => ({ count, sum: { cost }, dimensions: { gateway, model } });
-  return { viewer: { accounts: [{ aiGatewayRequestsAdaptiveGroups: [of('support-bot', 'gpt-5.5-mini', 18_240, 21.7), of('support-bot', 'claude-haiku-5', 6_410, 9.12), of('docs-search', '@cf/meta/llama-3.3-70b-instruct-fp8-fast', 3_975, 1.04), of('docs-search', '', 12, 0)] }] } };
 }
