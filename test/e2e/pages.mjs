@@ -1,0 +1,150 @@
+// Opens every page, product, tab and part of the app in two window sizes and fails on anything that
+// looks broken. Usage: npm run build && npm run test:pages [-- --build <main.js>] [text in the route ...]
+// Pictures: test/e2e/shots/page-<route>-<width>.jpg
+import { join } from 'node:path';
+import { SECTIONS } from '../../src/renderer/src/data/resources.ts';
+import { getPath } from '../../src/renderer/src/lib/resource.ts';
+import { NAV } from '../../src/renderer/src/nav.ts';
+import { SEEDS } from '../mock/seeds.mjs';
+import { TOKEN } from '../mock/server.mjs';
+import { open, shots } from './app.mjs';
+
+const SIZES = [[1320, 860], [940, 600]];
+const APPS = 3;
+/** The mock refuses these on purpose, to show how the app explains a missing permission. */
+const REFUSED = /^\/accounts\/\w+\/logpush\//;
+
+const args = process.argv.slice(2);
+const at = args.indexOf('--build');
+const build = at < 0 ? undefined : args.splice(at, 2)[1];
+
+const products = NAV.flatMap((g) => g.items).flatMap(({ id }) => (SECTIONS[id] ?? []).flatMap((def) => {
+  const first = SEEDS[`${id}/${def.id}`]?.[0];
+  return [`${id}/${def.id}`, ...(def.child && first ? [`${id}/${def.id}/${encodeURIComponent(getPath(first, def.key))}`] : [])];
+}));
+const custom = NAV.flatMap((g) => g.items).map((i) => i.id).filter((id) => !SECTIONS[id]);
+/** Pages of single items. {names} are filled from the mock's data. */
+const items = ['workers/api-gateway', 'pages/acme-docs', 'r2/media', 'kv/{namespace}', 'd1/{database}', 'tunnels/{tunnel}', 'zones/{pending}'];
+/** The code in made-up logs may contain such words. */
+const LOGS = / > Logs/;
+const zone = ['analytics', 'dns', 'ssl', 'security', 'rules', 'caching', 'speed', 'email', 'balancing', 'hostnames'].map((tab) => `zones/{zone}/${tab}`);
+const all = [...zone, ...items, ...custom, ...products];
+const queue = args.length ? all.filter((r) => args.some((a) => r.includes(a))) : all;
+
+const found = new Map();
+const report = (where, problems) => { if (problems.length) found.set(where, [...new Set([...(found.get(where) ?? []), ...problems])]); };
+let seen = 0;
+
+/** Runs in the page. */
+function inspect() {
+  const out = [], main = document.querySelector('.main'), edge = main.getBoundingClientRect().left + main.clientWidth;
+  const text = (e) => (e.textContent ?? '').replace(/\s+/g, ' ').trim().slice(0, 60);
+  const shown = (e) => e.checkVisibility() && e.getClientRects().length > 0;
+  if (main.scrollWidth > main.clientWidth + 1) out.push(`the page scrolls sideways by ${main.scrollWidth - main.clientWidth}px`);
+  for (const e of document.querySelectorAll('.table-wrap, .hero-tabs, .hero-foot, .hero-bar, .subnav, .tabs, .segmented, .card, .card-head, .card-body, .btn, .tab')) {
+    if (shown(e) && e.scrollWidth > e.clientWidth + 2 && !['hidden', 'clip'].includes(getComputedStyle(e).overflowX)) out.push(`${e.className} is ${e.scrollWidth - e.clientWidth}px wider than its box: "${text(e)}"`);
+  }
+  for (const e of main.querySelectorAll('button, input, select, h2, .card')) if (shown(e) && e.getBoundingClientRect().right > edge + 1 && !e.closest('.table-wrap')) out.push(`cut off at the right: ${e.tagName.toLowerCase()} "${text(e)}"`);
+  for (const e of document.querySelectorAll('button, a[href], [role="button"], [role="switch"], [role="tab"]')) {
+    if (shown(e) && !(e.getAttribute('aria-label') || e.title || text(e) || e.querySelector('img[alt]:not([alt=""]), svg[aria-label]'))) out.push(`button without a name: ${e.outerHTML.slice(0, 120)}`);
+  }
+  for (const e of document.querySelectorAll('input:not([type="hidden"]), select, textarea')) if (shown(e) && !(e.getAttribute('aria-label') || e.getAttribute('aria-labelledby') || e.title || [...e.labels].some((l) => text(l)))) out.push(`field without a name: ${e.outerHTML.slice(0, 120)}`);
+  for (const e of document.querySelectorAll('[role="alert"]')) if (shown(e)) out.push(`error shown: ${(e.textContent ?? '').slice(0, 200)}`);
+  const odd = document.body.innerText.match(/.{0,30}(\bundefined\b|\bNaN\b|\[object Object\]|Invalid Date|Cannot read properties|No mock route).{0,60}/);
+  if (odd) out.push(`odd text: "${odd[0]}"`);
+  return out;
+}
+
+async function settle(ui) {
+  const { page, mock } = ui;
+  let calls = -1;
+  for (const end = Date.now() + 5000; Date.now() < end; await page.waitForTimeout(70)) {
+    const busy = await page.locator('.loading').count();
+    if (!busy && calls === mock.log.length) return [];
+    calls = mock.log.length;
+  }
+  return ['still loading after 5 seconds'];
+}
+
+async function look(ui, where) {
+  await ui.page.mouse.move(0, 0); // Nothing shall look hovered after a click.
+  const problems = await settle(ui);
+  for (const [width, height] of SIZES) {
+    await ui.app.evaluate(({ BrowserWindow }, size) => BrowserWindow.getAllWindows()[0].setContentSize(...size), [width, height]);
+    await ui.page.waitForFunction((w) => innerWidth === w, width);
+    await ui.page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+    const seenHere = (await ui.page.evaluate(inspect)).filter((p) => !(where.startsWith('logpush') && p.startsWith('error shown')) && !(LOGS.test(where) && p.startsWith('odd text')));
+    problems.push(...seenHere.map((p) => `${p} (${width} wide)`));
+    await ui.page.screenshot({ path: join(shots, `page-${where.replace(/[^\w-]+/g, '-')}-${width}.jpg`), type: 'jpeg', quality: 80 });
+  }
+  problems.push(...ui.problems.splice(0));
+  report(where, problems);
+  seen++;
+}
+
+/** Looks at a page, then at each of its tabs and parts. */
+async function visit(ui, route) {
+  // Some of the made-up data only exists once its list was read.
+  if (route.includes('{tunnel}')) { await ui.go('/tunnels'); await settle(ui); }
+  const { zones, namespaces, databases, tunnels } = ui.mock.db;
+  const ids = { zone: zones[0].id, pending: zones[3].id, namespace: namespaces[0].id, database: databases[0].uuid, tunnel: tunnels[0].id };
+  await ui.go('/' + route.replace(/\{(\w+)\}/, (_, name) => ids[name]));
+  await ui.page.waitForTimeout(60);
+  await look(ui, route);
+  const parts = async (where) => {
+    const group = ui.page.locator('.main').getByRole('group', { name: 'Show', exact: true }).first();
+    // The products of a section and the tabs of a domain have their own routes in the list above.
+    if (SECTIONS[route.split('/')[0]] || !(await group.count())) return;
+    const names = await group.getByRole('button').allTextContents();
+    for (const name of names) {
+      const button = group.getByRole('button', { name, exact: true });
+      if ((await button.getAttribute('aria-pressed')) === 'true') continue;
+      await button.click();
+      await look(ui, `${where} > ${name}`);
+    }
+  };
+  await parts(route);
+  if (route.startsWith('zones/')) return;
+  const tabs = ui.page.locator('.main').getByRole('tablist').first();
+  for (const name of (await tabs.count()) ? await tabs.getByRole('tab').allTextContents() : []) {
+    const tab = tabs.getByRole('tab', { name, exact: true });
+    if ((await tab.getAttribute('aria-selected')) === 'true') continue;
+    await tab.click();
+    await look(ui, `${route} > ${name}`);
+    await parts(`${route} > ${name}`);
+  }
+}
+
+/** Asks the mock again for everything the app read, to find calls that failed without the page saying so. */
+async function failures({ mock }) {
+  const urls = new Map(mock.log.filter((r) => r.method === 'GET').map((r) => [`${r.path}?${new URLSearchParams(r.query)}`, r.headers['cf-r2-jurisdiction']]));
+  await Promise.all([...urls].map(async ([url, jurisdiction]) => {
+    const res = await fetch(mock.base + url, { headers: { authorization: `Bearer ${TOKEN}`, ...(jurisdiction ? { 'cf-r2-jurisdiction': jurisdiction } : {}) } });
+    const text = await res.text();
+    // Cloudflare answers 404 for things that were never set up, which the pages expect.
+    if (!res.ok && !REFUSED.test(url) && !(res.status === 404 && !text.includes('No mock route'))) report('requests', [`HTTP ${res.status} for GET ${url.replace(/[0-9a-f]{32}/g, '{id}').replace(/\?$/, '')}: ${text.slice(0, 160)}`]);
+  }));
+}
+
+const started = Date.now();
+await Promise.all(Array.from({ length: Math.min(APPS, queue.length) }, async () => {
+  const opened = [];
+  let route = 'start';
+  try {
+    const ui = await open(opened, build ? { build } : {});
+    // The real mouse pointer may be over the window. Clicks of the test do not go through the system.
+    await ui.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setIgnoreMouseEvents(true));
+    await ui.page.emulateMedia({ reducedMotion: 'reduce' });
+    while ((route = queue.shift())) {
+      await visit(ui, route).catch((error) => report(route, [`stopped: ${error.message.split('\n').slice(0, 3).join(' ')}`]));
+    }
+    await failures(ui);
+  } catch (error) {
+    report(route ?? 'end', [error.stack]);
+  } finally {
+    for (const each of opened) await each.close().catch(() => {});
+  }
+}));
+for (const [where, problems] of [...found].sort(([a], [b]) => a.localeCompare(b))) console.log(`FAIL ${where}\n${problems.map((p) => `  - ${p}`).join('\n')}`);
+console.log(`${seen} views in ${SIZES.length} sizes, ${found.size} with problems, ${((Date.now() - started) / 1000).toFixed(1)}s`);
+process.exit(found.size ? 1 : 0);
