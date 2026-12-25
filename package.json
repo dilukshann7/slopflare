@@ -1,0 +1,96 @@
+{
+  "name": "slopflare",
+  "productName": "Slopflare",
+  "version": "0.2.0",
+  "description": "Unofficial Windows desktop client for Cloudflare",
+  "private": true,
+  "license": "MIT",
+  "homepage": "https://github.com/dilukshann7/slopflare",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/dilukshann7/slopflare.git"
+  },
+  "type": "module",
+  "main": "./out/main/index.js",
+  "scripts": {
+    "dev": "electron-vite dev",
+    "dev:mock": "node test/mock/run-dev.mjs",
+    "build": "electron-vite build",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run --dir test/unit",
+    "test:e2e": "node test/e2e/run.mjs",
+    "test:pages": "node test/e2e/pages.mjs",
+    "dist": "electron-vite build && electron-builder --win",
+    "icon": "node scripts/build-icon.mjs",
+    "notices": "node scripts/build-notices.mjs"
+  },
+  "devDependencies": {
+    "@codemirror/lang-javascript": "^6.2.5",
+    "@codemirror/lang-sql": "^6.10.0",
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/view": "^6.44.5",
+    "@fontsource-variable/host-grotesk": "^5.3.1",
+    "@fontsource-variable/jetbrains-mono": "^5.3.1",
+    "@tanstack/react-query": "^5.108.9",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.4.0",
+    "codemirror": "^6.0.2",
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
+    "electron-vite": "^6.0.0",
+    "lucide-react": "^1.96.0",
+    "playwright-core": "^1.66.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2"
+  },
+  "author": "Slopflare",
+  "build": {
+    "appId": "dev.slopflare.app",
+    "productName": "Slopflare",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "out/**",
+      "package.json"
+    ],
+    "extraFiles": [
+      "LICENSE",
+      "THIRD-PARTY-NOTICES.md"
+    ],
+    "electronLanguages": [
+      "en-US"
+    ],
+    "win": {
+      "icon": "build/icon.png",
+      "target": [
+        {
+          "arch": [
+            "x64"
+          ],
+          "target": "nsis"
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "deleteAppDataOnUninstall": true,
+      "artifactName": "Slopflare-Setup-${version}.${ext}"
+    },
+    "electronFuses": {
+      "runAsNode": false,
+      "enableNodeOptionsEnvironmentVariable": false,
+      "enableNodeCliInspectArguments": false,
+      "onlyLoadAppFromAsar": true,
+      "enableEmbeddedAsarIntegrityValidation": true
+    }
+  }
+}
