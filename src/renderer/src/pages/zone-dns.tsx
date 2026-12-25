@@ -1,27 +1,17 @@
-import { Cloud, CloudOff, Copy, Download, FileText, LoaderCircle, Pencil, Plus, Radar, Sheet, Trash2, Upload } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
-import { bridge, call, copy, enc, explain, get, getAll, saveAs, useAction, useApi } from '../lib/api';
+import { Clock, Cloud, CloudOff, Copy, Download, FileText, LoaderCircle, Pencil, Plus, Radar, Replace, Sheet, Trash2, Upload } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { bridge, call, copy, enc, explain, get, saveAs, useAction, useApi } from '../lib/api';
 import { batches, changeOf, CSV_COLUMNS, csvRow, type CsvImport, emptyForm, formError, fromCsv, fromRecord, hasPriority, PROXIABLE, shortName, SIMPLE, STRUCTURED, toBody, TYPES, type RecordForm } from '../lib/dns';
+import { TTLS } from '../lib/dns-many';
 import { num, ttl } from '../lib/format';
 import { changedSince, toCsv } from '../lib/resource';
 import type { DnsRecord, Zone } from '../lib/types';
 import { ask, Async, Badge, Button, Card, Dialog, Empty, ErrorBox, Field, FormError, IconButton, SearchBox, Segmented, Switch } from '../ui/kit';
 import { toast } from '../ui/toast';
+import { askDnsOnly, count, listOf, ManyDialog, STOPPED, type ManyKind } from './dns-many';
 import './zone.css';
 
-const TTLS = [1, 60, 120, 300, 600, 900, 1800, 3600, 7200, 18_000, 43_200, 86_400];
 const PAGE = 200;
-const listOf = (zone: Zone) => getAll<DnsRecord>(`/zones/${zone.id}/dns_records`, {}, 1000, 50_000);
-const count = (n: number, one = 'record') => `${num(n)} ${one}${n === 1 ? '' : 's'}`;
-
-const askDnsOnly = (list: { name: string }[]) => {
-  const one = list.length === 1;
-  return ask({
-    title: `Switch ${one ? list[0].name : `${list.length} records`} to DNS only?`,
-    body: `Everyone can then see the address behind ${one ? 'this name' : 'these names'}. Caching, security rules and Cloudflare's certificate no longer apply to ${one ? 'it' : 'them'}.`,
-    action: 'Switch to DNS only',
-  });
-};
 
 export function Dns({ zone }: { zone: Zone }) {
   const path = `/zones/${zone.id}/dns_records`;
@@ -33,25 +23,16 @@ export function Dns({ zone }: { zone: Zone }) {
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [editing, setEditing] = useState<DnsRecord | 'new' | null>(null);
   const [dialog, setDialog] = useState<'import' | 'export' | 'scan' | null>(null);
+  /** The same change for all of the selected records. */
+  const [many, setMany] = useState<{ kind: ManyKind; ids: Set<string> } | null>(null);
   const usage = useApi(['dns-usage', zone.id], () => get<{ record_quota: number; record_usage: number }>(`${path}/usage`));
 
   const proxy = useAction((r: DnsRecord) => call({ method: 'PATCH', path: `${path}/${enc(r.id)}`, body: { proxied: !r.proxied } }), {
     success: (r) => `${shortName(r.name, zone.name)} is ${r.proxied ? 'now DNS only' : 'now proxied'}`,
     refresh: [key], needs: 'DNS Write',
   });
-  const remove = useAction(async (ids: string[]) => {
-    for (const some of batches(ids)) await call({ method: 'POST', path: `${path}/batch`, body: { deletes: some.map((id) => ({ id })) } });
-  }, {
-    success: (ids) => (ids.length === 1 ? 'Record deleted' : `${ids.length} records deleted`),
-    refresh: [key, ['dns-usage', zone.id]], needs: 'DNS Write',
-    onDone: () => setSelected(new Set()),
-  });
-  const proxyAll = useAction(async ({ list, on }: { list: DnsRecord[]; on: boolean }) => {
-    for (const some of batches(list)) await call({ method: 'POST', path: `${path}/batch`, body: { patches: some.map((r) => ({ id: r.id, proxied: on })) } });
-  }, {
-    success: ({ list, on }) => `${list.length} ${list.length === 1 ? 'record is' : 'records are'} ${on ? 'now proxied' : 'now DNS only'}`,
-    refresh: [key], needs: 'DNS Write',
-    onDone: () => setSelected(new Set()),
+  const remove = useAction((r: DnsRecord) => call({ method: 'POST', path: `${path}/batch`, body: { deletes: [{ id: r.id }] } }), {
+    success: 'Record deleted', refresh: [key, ['dns-usage', zone.id]], needs: 'DNS Write',
   });
   const counts = useMemo(() => {
     const map = new Map<string, number>();
@@ -59,19 +40,13 @@ export function Dns({ zone }: { zone: Zone }) {
     return [...map].sort(([a], [b]) => a.localeCompare(b));
   }, [records.data]);
 
-  const askRemove = async (list: DnsRecord[]) => {
+  const askRemove = async (r: DnsRecord) => {
     const yes = await ask({
-      title: list.length === 1 ? 'Delete this record?' : `Delete ${list.length} records?`,
-      body: (
-        <>
-          {list.slice(0, 6).map((r) => <div key={r.id} className="mono">{r.type} {r.name}</div>)}
-          {list.length > 6 && <div>and {list.length - 6} more</div>}
-          <p style={{ marginTop: 10 }}>Visitors and services that rely on {list.length === 1 ? 'it' : 'them'} stop resolving once caches expire.</p>
-        </>
-      ),
-      action: list.length === 1 ? 'Delete record' : 'Delete records',
+      title: 'Delete this record?',
+      body: <><div className="mono">{r.type} {r.name}</div><p style={{ marginTop: 10 }}>Visitors and services that rely on it stop resolving once caches expire.</p></>,
+      action: 'Delete record',
     });
-    if (yes) remove.mutate(list.map((r) => r.id));
+    if (yes) remove.mutate(r);
   };
 
   return (
@@ -98,6 +73,8 @@ export function Dns({ zone }: { zone: Zone }) {
             const list = all.filter((r) => (!type || r.type === type) && (!words || `${r.name} ${r.content ?? ''} ${r.comment ?? ''}`.toLowerCase().includes(words)));
             const picked = list.filter((r) => selected.has(r.id));
             const proxiable = picked.filter((r) => r.proxiable && PROXIABLE.has(r.type));
+            const open = (kind: ManyKind) => setMany({ kind, ids: new Set(picked.map((r) => r.id)) });
+            const more = list.length > limit && <Button onClick={() => setLimit(limit + PAGE)}>Show more</Button>;
             if (!all.length) return <Empty title="No DNS records yet" action={<Button onClick={() => setDialog('scan')}><Radar size={14} /> Find my records</Button>}>Add a record to point this domain somewhere, or let Cloudflare look for the records that your current DNS provider answers with.</Empty>;
             if (!list.length) return <Empty title="No record matches">Change the filter to see other records.</Empty>;
             return (
@@ -107,7 +84,7 @@ export function Dns({ zone }: { zone: Zone }) {
                     <thead>
                       <tr>
                         <th style={{ width: 44 }}>
-                          <input type="checkbox" aria-label="Select all shown" checked={picked.length === list.length} ref={(el) => { if (el) el.indeterminate = picked.length > 0 && picked.length < list.length; }} onChange={(e) => setSelected(new Set(e.target.checked ? list.map((r) => r.id) : []))} />
+                          <input type="checkbox" aria-label={list.length === all.length ? 'Select all records' : 'Select all records that match'} checked={picked.length === list.length} ref={(el) => { if (el) el.indeterminate = picked.length > 0 && picked.length < list.length; }} onChange={(e) => setSelected(new Set(e.target.checked ? list.map((r) => r.id) : []))} />
                         </th>
                         <th>Type</th><th>Name</th><th>Value</th><th>Proxy</th><th>TTL</th><th><span className="sr">Actions</span></th>
                       </tr>
@@ -139,24 +116,27 @@ export function Dns({ zone }: { zone: Zone }) {
                           <td className="muted">{ttl(r.ttl)}</td>
                           <td className="end">
                             <IconButton label={`Edit record ${shortName(r.name, zone.name)}, ${r.type}`} title="Edit record" onClick={() => setEditing(r)}><Pencil size={14} /></IconButton>
-                            <IconButton label={`Delete record ${shortName(r.name, zone.name)}, ${r.type}`} title="Delete record" danger onClick={() => askRemove([r])}><Trash2 size={14} /></IconButton>
+                            <IconButton label={`Delete record ${shortName(r.name, zone.name)}, ${r.type}`} title="Delete record" danger onClick={() => askRemove(r)}><Trash2 size={14} /></IconButton>
                           </td>
                         </tr>
                       ))}
                     </tbody>
                   </table>
                 </div>
-                <div className="table-foot">
+                <div className={`table-foot ${picked.length ? 'many-foot' : ''}`}>
                   {picked.length ? (
                     <>
-                      <span>{picked.length} selected</span>
+                      <div className="row wrap"><span>{num(picked.length)} selected{picked.length > limit && ', also those further down'}</span>{more}</div>
                       <div className="row wrap">
-                        {[true, false].map((on) => { const change = proxiable.filter((r) => !!r.proxied !== on); return change.length > 0 && <Button key={String(on)} busy={proxyAll.isPending && proxyAll.variables?.on === on} disabled={proxyAll.isPending} onClick={async () => { if (on || await askDnsOnly(change)) proxyAll.mutate({ list: change, on }); }}>{on ? <Cloud size={14} /> : <CloudOff size={14} />} {on ? 'Proxy' : 'DNS only'} ({change.length})</Button>; })}
-                        <Button kind="danger" busy={remove.isPending} onClick={() => askRemove(picked)}><Trash2 size={14} /> Delete selected</Button>
+                        {proxiable.some((r) => !r.proxied) && <Button onClick={() => open('proxied')}><Cloud size={14} /> Proxy</Button>}
+                        {proxiable.some((r) => r.proxied) && <Button onClick={() => open('dns-only')}><CloudOff size={14} /> DNS only</Button>}
+                        <Button onClick={() => open('ttl')}><Clock size={14} /> Change TTL</Button>
+                        <Button onClick={() => open('replace')}><Replace size={14} /> Replace text</Button>
+                        <Button kind="danger" onClick={() => open('delete')}><Trash2 size={14} /> Delete selected</Button>
                       </div>
                     </>
                   ) : (
-                    <><span>{list.length === all.length ? `${num(all.length)} records` : `${num(list.length)} of ${num(all.length)} records`}{!!usage.data?.record_quota && `. Your plan allows ${num(usage.data.record_quota)}.`}</span>{list.length > limit && <Button onClick={() => setLimit(limit + PAGE)}>Show more</Button>}</>
+                    <><span>{list.length === all.length ? `${num(all.length)} records` : `${num(list.length)} of ${num(all.length)} records`}{!!usage.data?.record_quota && `. Your plan allows ${num(usage.data.record_quota)}.`}</span>{more}</>
                   )}
                 </div>
               </>
@@ -165,6 +145,7 @@ export function Dns({ zone }: { zone: Zone }) {
         </Async>
       </Card>
       <Dnssec zone={zone} />
+      {many && <ManyDialog zone={zone} kind={many.kind} ids={many.ids} all={records.data ?? []} onClose={() => setMany(null)} onDone={() => { setMany(null); setSelected(new Set()); }} />}
       {editing && <RecordDialog zone={zone} record={editing === 'new' ? null : editing} onClose={() => setEditing(null)} />}
       {dialog === 'import' && <ImportDialog zone={zone} existing={records.data ?? []} onScan={() => setDialog('scan')} onClose={() => setDialog(null)} />}
       {dialog === 'export' && <ExportDialog zone={zone} records={records.data ?? []} onClose={() => setDialog(null)} />}
@@ -201,6 +182,7 @@ function RecordDialog({ zone, record, onClose }: { zone: Zone; record: DnsRecord
     if (!body) return onClose();
     if (!record?.proxied || body.proxied !== false || await askDnsOnly([record])) save.mutate(body);
   };
+  const busy = save.isPending;
   const fields = STRUCTURED[form.type];
   const simple = SIMPLE[form.type];
   const proxiable = PROXIABLE.has(form.type);
@@ -209,9 +191,10 @@ function RecordDialog({ zone, record, onClose }: { zone: Zone; record: DnsRecord
   return (
     <Dialog
       title={record ? `Edit ${record.type} record` : 'Add DNS record'}
-      onClose={onClose}
+      stay={busy}
+      onClose={() => { if (!busy) onClose(); }}
       onSubmit={submit}
-      footer={<><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={save.isPending}>{record ? 'Save record' : 'Add record'}</Button></>}
+      footer={<><Button disabled={busy} onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={busy}>{record ? 'Save record' : 'Add record'}</Button></>}
     >
       <div className="cols" style={{ gridTemplateColumns: '130px 1fr' }}>
         <Field label="Type">
@@ -305,20 +288,33 @@ function ImportDialog({ zone, existing, onScan, onClose }: { zone: Zone; existin
   const [proxied, setProxied] = useState(false);
   const csv = useMemo(() => (kind === 'csv' && text.trim() ? fromCsv(text, zone.name, existing) : null), [kind, text, zone.name, existing]);
   const path = `/zones/${zone.id}/dns_records`;
+  const stop = useRef(false);
+  useEffect(() => () => { stop.current = true; }, []);
   const run = useAction(async (plan: CsvImport | null) => {
-    if (!plan) return call({ method: 'POST', path: `${path}/import`, form: { file: text, proxied: String(proxied) } });
+    stop.current = false;
+    const done = (what: string) => { toast.ok(`${what} imported`); onClose(); };
+    if (!plan) {
+      await call({ method: 'POST', path: `${path}/import`, form: { file: text, proxied: String(proxied) } });
+      return done('Records');
+    }
     const now = await listOf(zone);
+    if (stop.current) return toast.ok(STOPPED);
     if (outcome(plan, existing) !== outcome(fromCsv(text, zone.name, now), now)) throw new Error('The records of this domain were changed meanwhile, so nothing was imported. Check the new summary, then import again.');
     const steps = [...plan.changes.map((patch) => ({ patch })), ...plan.records.map((post) => ({ post }))] as { patch?: Record<string, unknown>; post?: Record<string, unknown> }[];
     let sent = 0;
     for (const some of batches(steps)) {
+      if (stop.current) break;
       const patches = some.flatMap((s) => s.patch ?? []), posts = some.flatMap((s) => s.post ?? []);
       await call({ method: 'POST', path: `${path}/batch`, body: { ...(patches.length && { patches }), ...(posts.length && { posts }) } }).catch((error) => {
         throw new Error(`${sent ? `Only the first ${sent} of ${steps.length} changes were imported.` : 'Nothing was imported.'} ${explain(error, 'DNS Write')}`);
       });
       sent += some.length;
     }
-  }, { success: (plan) => (plan ? `${planned(plan)} imported` : 'Records imported'), refresh: [['dns', zone.id], ['dns-usage', zone.id]], onDone: onClose, needs: 'DNS Write' });
+    if (sent === steps.length) done(planned(plan));
+    else toast.ok(`Stopped. The first ${num(sent)} of ${num(steps.length)} changes were imported`);
+  }, { refresh: [['dns', zone.id], ['dns-usage', zone.id]], needs: 'DNS Write' });
+  // A zone file is one request, so there is nothing to stop.
+  const busy = run.isPending, parts = busy && !!run.variables;
   const submit = async () => {
     const off = new Set(csv?.changes.filter((c) => c.proxied === false).map((c) => c.id));
     const bare = existing.filter((r) => r.proxied && off.has(r.id));
@@ -331,8 +327,8 @@ function ImportDialog({ zone, existing, onScan, onClose }: { zone: Zone; existin
   };
   return (
     <Dialog
-      wide title="Import DNS records" onClose={onClose} onSubmit={submit}
-      footer={<><Button className="left" onClick={onScan}><Radar size={14} /> Find my records</Button><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={run.isPending} disabled={csv ? !planned(csv) : kind === 'csv' || !text.trim()}>Import records</Button></>}
+      wide title="Import DNS records" stay={busy} onClose={() => { if (!busy) onClose(); }} onSubmit={submit}
+      footer={<><Button className="left" disabled={busy} onClick={onScan}><Radar size={14} /> Find my records</Button><Button disabled={busy && !parts} onClick={() => { if (parts) stop.current = true; else onClose(); }}>{parts ? 'Stop' : 'Cancel'}</Button><Button type="submit" kind="primary" busy={busy} disabled={csv ? !planned(csv) : kind === 'csv' || !text.trim()}>Import records</Button></>}
     >
       {/* A segmented button is a submit button, so it would start the import. */}
       <div onClick={(e) => e.preventDefault()}><Segmented label="Format" value={kind} onChange={setKind} options={[['zone', 'Zone file'], ['csv', 'CSV']]} /></div>
@@ -379,7 +375,7 @@ function ScanDialog({ zone, onClose }: { zone: Zone; onClose: () => void }) {
     refresh: [['dns', zone.id], ['dns-usage', zone.id]],
     onDone: onClose, needs: 'DNS' });
   return (
-    <Dialog wide title="Find my records" onClose={onClose} onSubmit={() => add.mutate()} footer={<><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={add.isPending} disabled={!accepts.length}>{accepts.length ? `Add ${accepts.length} ${accepts.length === 1 ? 'record' : 'records'}` : 'Add records'}</Button></>}>
+    <Dialog wide title="Find my records" stay={add.isPending} onClose={() => { if (!add.isPending) onClose(); }} onSubmit={() => add.mutate()} footer={<><Button disabled={add.isPending} onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={add.isPending} disabled={!accepts.length}>{accepts.length ? `Add ${accepts.length} ${accepts.length === 1 ? 'record' : 'records'}` : 'Add records'}</Button></>}>
       <p className="muted">Cloudflare asks your current DNS provider for common names. It cannot know all of them, so compare the result with the list at your provider before you change the nameservers.</p>
       {scan instanceof Error || found.error ? <ErrorBox bare error={scan instanceof Error ? scan : found.error!} retry={start} needs="DNS Write" /> : (
         <div className="row small muted" role="status"><LoaderCircle size={14} className="spin" /> {list.length ? 'Still looking. More records may appear.' : waited ? 'Nothing found so far. You can close this and look again later.' : 'Looking for records.'}</div>

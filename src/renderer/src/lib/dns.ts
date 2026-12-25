@@ -174,7 +174,7 @@ export function parseCsv(text: string): string[][] {
 
 const unquote = (value: string) => value.replace(/^"([^"]*)"$/, '$1');
 const bare = (value: string) => value.replace(/"/g, '').trim();
-const identity = (type: string, name: string, value: string) => `${type} ${name} ${bare(value)}`.toLowerCase();
+export const identity = (type: string, name: string, value: string) => `${type} ${name} ${bare(value)}`.toLowerCase();
 
 export interface CsvImport {
   /** New records. */

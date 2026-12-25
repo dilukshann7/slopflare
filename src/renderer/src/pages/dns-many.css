@@ -1,0 +1,13 @@
+/* The same change for many DNS records. */
+/* What can be done with the selected records stays in sight, however long the list is. */
+.many-foot { position: sticky; bottom: 0; z-index: 1; flex-wrap: wrap; padding-top: 12px; border-top: 1px solid var(--line); border-radius: 0 0 var(--radius) var(--radius); background: var(--panel); }
+.table-wrap:has(+ .many-foot) :is(input, button) { scroll-margin-bottom: 110px; }
+.many-list { flex: none; max-height: min(320px, 38vh); }
+.many-list > .btn { margin: 8px; }
+.many-list td { vertical-align: top; }
+.many-old { color: var(--ink-2); }
+.many-left { flex: none; }
+.many-left summary { width: fit-content; color: var(--ink-2); cursor: pointer; }
+.many-left .kv-list { max-height: 160px; margin-top: 8px; overflow-y: auto; grid-template-columns: minmax(90px, max-content) 1fr; }
+.many-left .kv-list > div { display: contents; }
+.many-left .kv-list dt { min-width: 0; max-width: 40ch; }
