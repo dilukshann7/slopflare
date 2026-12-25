@@ -40,7 +40,7 @@ async function load(def: Resource, path: string, query: ApiRequest['query']): Pr
     rows.push(...batch);
     const info = res.resultInfo ?? {};
     if (def.paging === 'cursor') {
-      cursor = info.cursor || info.cursors?.after || undefined;
+      cursor = info.cursor || info.cursors?.after || info.next_cursor || undefined;
       if (!cursor) return { rows, more: false };
     } else {
       const done = info.total_pages !== undefined ? page >= info.total_pages : info.total_count !== undefined ? rows.length >= info.total_count : batch.length < per;
@@ -133,7 +133,7 @@ function useSource(source?: Source) {
   return useApi(
     ['source', account.id, path, source?.query ?? null, source?.grouped ?? false],
     async () => {
-      const def = { paging: source!.perPage ? 'page' : 'none', perPage: source!.perPage, at: source!.at } as Resource;
+      const def = { paging: source!.perPage ? 'page' : 'none', perPage: source!.perPage, at: source!.at, hide: source!.hide } as Resource;
       const query = path === '/zones' ? { 'account.id': account.id, ...source!.query } : source!.query;
       const { rows } = await load(def, path!, query);
       return source!.grouped ? rows.flatMap((r) => r as unknown as Row[]) : rows;
@@ -231,7 +231,7 @@ export function FormDialog({ title, note, action, fields, row, mode, body, confi
   /** Turns the form into the request body. May throw an explanation. */
   body: (form: Form, picked: Record<string, Row | undefined>) => unknown;
   /** A question to ask before this body is sent. */
-  confirm?: (body: Row) => string | undefined;
+  confirm?: (body: Row, row?: Row) => string | undefined;
   send: (body: unknown) => Promise<unknown>;
   onClose: () => void;
   json?: boolean;
@@ -267,7 +267,7 @@ export function FormDialog({ title, note, action, fields, row, mode, body, confi
         return setError((e as Error).message);
       }
     }
-    const question = confirm?.(payload as Row);
+    const question = confirm?.(payload as Row, row);
     if (question && !(await ask({ title: mode === 'edit' ? 'Save these changes?' : `${title}?`, body: question, action: mode === 'edit' ? 'Save' : title, safe: true }))) return;
     setBusy(true);
     try {
@@ -492,7 +492,7 @@ export function ResourceCard({ def, zone, parent, onOpen, toolbar }: { def: Reso
                           return (
                             <td key={c.label} className={NUMERIC.has(c.as ?? '') ? 'num' : c.as === 'mono' ? 'mono' : ''}>
                               <div className={c.as === 'badge' ? '' : 'cell'} title={!c.as || c.as === 'mono' ? wordOf(def, c, read(row, c)) ?? plain(read(row, c)) : undefined}>
-                                {n === 0 ? <button className="link" onClick={() => (def.child && onOpen ? onOpen(id) : setDialog({ kind: 'details', row }))}><Value def={def} column={c} row={row} /></button> : <Value def={def} column={c} row={row} />}
+                                {n === 0 ? <button className="link" onClick={() => ((def.child || def.opens) && onOpen ? onOpen(id) : setDialog({ kind: 'details', row }))}><Value def={def} column={c} row={row} /></button> : <Value def={def} column={c} row={row} />}
                               </div>
                               {sub && sub !== plain(read(row, c)) && <div className="small faint cell" title={sub}>{sub}</div>}
                             </td>
@@ -504,7 +504,7 @@ export function ResourceCard({ def, zone, parent, onOpen, toolbar }: { def: Reso
                             {def.actions?.filter((a) => !a.when || a.when(row)).map((a) => { const Icon = ICONS[a.icon]; return <IconButton key={a.label} label={`${a.label}: ${name}`} title={a.label} onClick={() => act(row, a)}><Icon size={15} /></IconButton>; })}
                             {typeof link === 'string' && link && <IconButton label={`Open in browser: ${name}`} title="Open in browser" onClick={() => bridge.openExternal(/^https?:/.test(link) ? link.replace(/^http:/, 'https:') : `https://${link}`)}><ExternalLink size={15} /></IconButton>}
                             {editable(def, row) && <IconButton label={`Edit ${name}`} onClick={() => setDialog({ kind: 'edit', row })}><Pencil size={15} /></IconButton>}
-                            {def.remove && <IconButton label={`${def.remove.verb ?? 'Delete'} ${name}`} danger onClick={() => remove(row)}><Trash2 size={15} /></IconButton>}
+                            {def.remove && (!def.remove.when || def.remove.when(row)) && <IconButton label={`${def.remove.verb ?? 'Delete'} ${name}`} danger onClick={() => remove(row)}><Trash2 size={15} /></IconButton>}
                           </td>
                         )}
                       </tr>

@@ -16,16 +16,18 @@ const emptied = (...names: string[]) => (body: Row, { row }: { row?: Row }): Row
 
 /* ---------- Compute ---------- */
 
+
 const instances = (workflow: Row): Resource => ({
   id: 'instances', title: 'Runs', noun: 'run', about: 'Every start of this workflow is listed here.',
   path: `workflows/${encodeURIComponent(workflow.name)}/instances`, perPage: 100, max: 300, key: 'id', name: 'id', needs: 'Workers Scripts',
   columns: [{ label: 'Run', path: 'id', as: 'mono' }, { label: 'Status', path: 'status', as: 'badge' }, { label: 'Started by', path: 'trigger_source', labels: { api: 'API', binding: 'A Worker', event: 'An event', cron: 'Schedule', unknown: '–' } }, { label: 'Started', path: 'started_on', as: 'date' }, { label: 'Ended', path: 'ended_on', as: 'date' }],
   actions: [
-    { label: 'Pause', icon: 'pause', method: 'PATCH', path: '{id}/status', fixed: { status: 'pause' }, done: 'Pausing the run', when: (r) => ['running', 'queued', 'waiting'].includes(r.status) },
+    { label: 'Pause', icon: 'pause', method: 'PATCH', path: '{id}/status', fixed: { status: 'pause' }, done: 'Pausing the run', when: (r) => canPause(r.status) },
     { label: 'Resume', icon: 'play', method: 'PATCH', path: '{id}/status', fixed: { status: 'resume' }, done: 'Resuming the run', when: (r) => r.status === 'paused' },
-    { label: 'Restart', icon: 'restart', method: 'PATCH', path: '{id}/status', fixed: { status: 'restart' }, confirm: 'The run starts again from its first step.', done: 'Restarting the run' },
-    { label: 'Stop', icon: 'stop', method: 'PATCH', path: '{id}/status', fixed: { status: 'terminate' }, confirm: 'The run ends now and cannot be resumed.', done: 'Run stopped', when: (r) => ['running', 'queued', 'waiting', 'paused'].includes(r.status) },
+    { label: 'Restart', icon: 'restart', method: 'PATCH', path: '{id}/status', fixed: { status: 'restart' }, confirm: 'The results of all steps so far are deleted, and the run starts again from its first step.', done: 'Restarting the run' },
+    { label: 'Stop', icon: 'stop', method: 'PATCH', path: '{id}/status', fixed: { status: 'terminate' }, confirm: 'The run ends now and cannot be resumed.', done: 'Run stopped', when: (r) => canStop(r.status) },
   ],
+  remove: { warning: 'The run disappears with the results of all of its steps.', when: (r) => isOver(r.status) },
 });
 
 const queues: Resource = {
@@ -48,10 +50,12 @@ const queues: Resource = {
     path: `queues/${encodeURIComponent(queue.queue_id)}/consumers`, paging: 'none', key: 'consumer_id', name: 'script_name', needs: 'Queues',
     columns: [{ label: 'Worker', path: 'script_name', or: 'type', labels: { http_pull: 'Your own service' } }, { label: 'Type', path: 'type' }, { label: 'Messages per batch', path: 'settings.batch_size', as: 'num' }, { label: 'Retries', path: 'settings.max_retries', as: 'num' }, { label: 'Failed messages go to', path: 'dead_letter_queue' }, { label: 'Created', path: 'created_on', as: 'date' }],
     fields: [
-      { path: 'type', label: 'Type', type: 'select', options: [['worker', 'Worker'], ['http_pull', 'HTTP pull']], value: 'worker', hint: 'With HTTP pull, your own service asks for the messages.' },
+      { path: 'type', label: 'Type', type: 'select', on: 'create', options: [['worker', 'Worker'], ['http_pull', 'HTTP pull']], value: 'worker', hint: 'With HTTP pull, your own service asks for the messages.' },
       { path: 'script_name', label: 'Worker', type: 'select', from: { path: 'workers/scripts', value: 'id', label: 'id' }, when: (f) => f.type === 'worker', hint: 'Its code needs a queue handler.' },
       { path: 'settings.batch_size', label: 'Messages per batch', type: 'number', value: '10' }, { path: 'settings.max_retries', label: 'Retries', type: 'number', value: '3' },
       { path: 'dead_letter_queue', label: 'Failed messages go to', type: 'select', optional: true, from: { path: 'queues', value: 'queue_name', label: 'queue_name', perPage: 100 }, hint: 'Without a queue for them, messages are deleted after the last retry.' },
+      { path: 'settings.max_concurrency', label: 'Batches at the same time, at most', type: 'number', optional: true, when: (f) => f.type === 'worker', hint: 'Leave this empty to let Cloudflare choose, which it recommends.' },
+      { path: 'settings.visibility_timeout_ms', label: 'Time to handle a batch, in milliseconds', type: 'number', optional: true, when: (f) => f.type === 'http_pull', hint: 'After this time, messages that your service did not confirm are handed out again.' },
     ],
     create: {}, remove: { warning: 'Messages stay in the queue until another consumer takes them or they expire.' },
   }),

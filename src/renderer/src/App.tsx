@@ -1,6 +1,6 @@
 import { useIsFetching, useQueryClient } from '@tanstack/react-query';
 import { Info, LogOut, RefreshCw, Search } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { AuthStatus } from '../../shared/types';
 import { SECTIONS } from './data/resources';
 import { AccountContext, AccountsContext, loadAccounts } from './lib/account';
@@ -59,6 +59,9 @@ function Shell({ auth, onDisconnected }: { auth: AuthStatus; onDisconnected: (st
   const opener = useRef<{ element: Element | null; hash: string }>(null);
   const [slot, setSlot] = useState<HTMLElement | null>(null);
   const [page, ...rest] = useRoute();
+  const where = [page, ...rest].join('/');
+  // An item opened from far down a list would otherwise start there, because both share one scrolling area.
+  useLayoutEffect(() => { document.querySelector('.main')?.scrollTo(0, 0); }, [where]);
   const listed = (id: string | null) => accounts.data?.find((a) => a.id === id);
   const account = used ? (listed(used.id) ?? used) : (listed(localStorage.getItem('account')) ?? accounts.data?.[0]);
   const choices = accounts.data && account && !listed(account.id) ? [account, ...accounts.data] : (accounts.data ?? []);

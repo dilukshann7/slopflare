@@ -35,6 +35,8 @@ export interface Source {
   query?: Record<string, string | number | boolean>;
   /** The answer is an object of lists. */
   grouped?: boolean;
+  /** Paths that are removed as soon as the list is loaded, such as secrets. */
+  hide?: string[];
 }
 
 export interface Field {
@@ -76,7 +78,7 @@ export interface Write {
 
 interface Asks {
   /** A question asked before the form is sent, if this body needs one. */
-  confirm?: (body: Row) => string | undefined;
+  confirm?: (body: Row, row?: Row) => string | undefined;
 }
 
 export interface Edit extends Write, Asks {
@@ -128,11 +130,13 @@ export interface Resource {
   fields?: Field[];
   create?: Write & Asks & { label?: string; note?: string };
   edit?: Edit;
-  remove?: Write & { warning: string | ((row: Row) => string); typed?: boolean; verb?: string };
+  remove?: Write & { warning: string | ((row: Row) => string); typed?: boolean; verb?: string; /** False for items that have to stay. */ when?: (row: Row) => boolean };
   /** `warnOff` is asked before switching off, or what it returns before switching either way. */
   toggle?: { path: string; label: string; on: unknown; off: unknown; warnOff?: string | ((row: Row, turningOn: boolean) => string | undefined) };
   actions?: Action[];
   child?: (row: Row) => Resource;
+  /** Its items have a page of their own, although there is no list inside them. */
+  opens?: true;
   /** Address to open in the browser. */
   link?: string;
 }

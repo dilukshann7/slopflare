@@ -1,4 +1,4 @@
-import { Activity, BellRing, Boxes, BrainCircuit, Cable, CircuitBoard, Clapperboard, Container, CreditCard, Database, FileClock, Gauge, Globe, HardDrive, House, Image, KeyRound, Laptop, Layers, Link2, ListChecks, LockKeyhole, Network, PanelsTopLeft, Phone, RadioTower, ReceiptText, Route, ScrollText, SearchCheck, ShieldAlert, ShieldCheck, Sparkles, Split, Terminal, UserCheck, Users, Vault, Waypoints, Workflow, type LucideIcon } from 'lucide-react';
+import { Activity, BellRing, Boxes, BrainCircuit, Building2, Cable, CircuitBoard, Clapperboard, Container, CreditCard, Database, FileClock, Gauge, Globe, HardDrive, House, Image, Import, KeyRound, Laptop, Layers, Link2, ListChecks, ListTree, LockKeyhole, Mail, MonitorCheck, Network, PanelsTopLeft, Phone, Radar, RadioTower, ReceiptText, Route, ScanSearch, ScrollText, SearchCheck, ShieldAlert, ShieldCheck, Sparkles, Split, Terminal, UserCheck, Users, Vault, Waypoints, Workflow, type LucideIcon } from 'lucide-react';
 
 /** Colour of the header artwork. Each area of Cloudflare has its own. */
 export type Tone = 'moss' | 'violet' | 'amber' | 'teal' | 'rose' | 'blue' | 'ember' | 'slate';

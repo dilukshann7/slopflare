@@ -17,7 +17,8 @@ const client = new QueryClient({
       retry: (count, error) => count < 2 && error instanceof CfError && (error.status === 0 || error.status >= 500),
       networkMode: 'always',
     },
-    mutations: { networkMode: 'always' },
+    // Answers can hold one-time secrets, so they leave memory together with the form.
+    mutations: { networkMode: 'always', gcTime: 0 },
   },
 });
 

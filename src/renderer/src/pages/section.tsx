@@ -51,7 +51,7 @@ function Child({ page, def, id }: { page: string; def: Resource; id: string }) {
     <Page title={row ? nameOf(def, row) : '\u00a0'} back={{ label: def.title, onClick: () => go(page, def.id) }} actions={row && <Button onClick={() => setDetails(true)}><Info size={14} /> Details</Button>}>
       {row && details && <Details title={nameOf(def, row)} row={row} onClose={() => setDetails(false)} />}
       <Async query={query} bare needs={def.needs}>
-        {() => child ? <>{Above && <Above parent={row} />}<ResourceCard def={{ needs: def.needs, ...child }} parent={row} /></> : <Card><Empty title={`This ${def.noun} no longer exists`}>It may have been deleted since the list was loaded.</Empty></Card>}
+        {() => child ? <div className="stack">{Above && <Above parent={row} />}<ResourceCard def={{ needs: def.needs, ...child }} parent={row} /></div> : <Card><Empty title={`This ${def.noun} no longer exists`}>It may have been deleted since the list was loaded.</Empty></Card>}
       </Async>
     </Page>
   );
