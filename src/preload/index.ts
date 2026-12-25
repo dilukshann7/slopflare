@@ -1,0 +1,39 @@
+import { contextBridge, ipcRenderer } from 'electron';
+import type { Bridge, TailMessage, UploadProgress } from '../shared/types';
+
+/** Electron puts the name of the channel in front of every error, which means nothing to people. */
+const invoke = (channel: string, ...args: unknown[]) =>
+  ipcRenderer.invoke(channel, ...args).catch((e: Error) => {
+    throw new Error(e.message.replace(/^Error invoking remote method '[^']*': (\w*Error: )?/, ''));
+  });
+
+const bridge: Bridge = {
+  auth: {
+    status: () => invoke('auth:status'),
+    connect: (token) => invoke('auth:connect', token),
+    disconnect: () => invoke('auth:disconnect'),
+  },
+  request: (req) => invoke('api:request', req),
+  download: (req, name) => invoke('api:download', req, name),
+  uploadToR2: (target) => invoke('r2:upload', target),
+  onUploadProgress: (cb) => {
+    const listener = (_: unknown, p: UploadProgress) => cb(p);
+    ipcRenderer.on('r2:progress', listener);
+    return () => ipcRenderer.off('r2:progress', listener);
+  },
+  uploadImages: (accountId) => invoke('images:upload', accountId),
+  saveText: (text, name) => invoke('app:save-text', text, name),
+  tail: {
+    start: (accountId, script) => invoke('tail:start', accountId, script),
+    stop: (id) => invoke('tail:stop', id),
+    onMessage: (cb) => {
+      const listener = (_: unknown, m: TailMessage) => cb(m);
+      ipcRenderer.on('tail:message', listener);
+      return () => ipcRenderer.off('tail:message', listener);
+    },
+  },
+  openExternal: (url) => invoke('app:open-external', url),
+  copy: (text, secret) => invoke('app:copy', text, secret),
+};
+
+contextBridge.exposeInMainWorld('slopflare', bridge);
