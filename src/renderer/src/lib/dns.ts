@@ -1,3 +1,4 @@
+import { ascii } from './tunnel';
 import type { DnsRecord } from './types';
 
 export interface DataField {
@@ -69,19 +70,22 @@ export function fromRecord(r: DnsRecord, zone: string): RecordForm {
 }
 
 export function shortName(name: string, zone: string): string {
-  if (name === zone) return '@';
-  if (!name.endsWith(`.${zone}`)) return name;
-  const short = name.slice(0, -zone.length - 1);
+  // Cloudflare names a domain in its own letters, but its records in ASCII: münchen.de has records at xn--mnchen-3ya.de.
+  const own = ascii(zone);
+  if (name === own) return '@';
+  if (!name.endsWith(`.${own}`)) return name;
+  const short = name.slice(0, -own.length - 1);
   // By mistake, a name can contain the domain twice. Shortened, it would read as another name.
-  return short === zone || short.endsWith(`.${zone}`) ? name : short;
+  return short === own || short.endsWith(`.${own}`) ? name : short;
 }
 
 /** The API stores full names. "@", "www" and "www.example.com" all have to end up right. */
 export function fullName(name: string, zone: string): string {
-  const clean = name.trim().replace(/\.$/, '');
-  const lower = clean.toLowerCase();
-  if (clean === '' || clean === '@' || lower === zone) return zone;
-  return lower.endsWith(`.${zone}`) ? clean : `${clean}.${zone}`;
+  const own = ascii(zone), clean = name.trim().replace(/\.$/, ''), lower = ascii(clean);
+  if (clean === '' || clean === '@' || lower === own) return own;
+  // Capital letters stay as they were typed.
+  const plain = lower === clean.toLowerCase() ? clean : lower;
+  return lower.endsWith(`.${own}`) ? plain : `${plain}.${own}`;
 }
 
 export function toBody(form: RecordForm, zone: string): Record<string, unknown> {

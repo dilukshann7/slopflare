@@ -5,6 +5,7 @@ import { call, enc, get, getAll, useAction, useApi } from '../lib/api';
 import { ago, dash, dateTime } from '../lib/format';
 import { changedSince } from '../lib/resource';
 import { go } from '../lib/route';
+import { ascii } from '../lib/tunnel';
 import type { DnsRecord, WorkerScript, Zone } from '../lib/types';
 import { ask, Async, Badge, Button, Card, Dialog, Empty, Field, IconButton, Segmented, Switch } from '../ui/kit';
 import './zone.css';
@@ -123,9 +124,9 @@ interface Needed {
 function RecordsDialog({ zone, enable, onClose }: { zone: Zone; enable: boolean; onClose: () => void }) {
   const path = `/zones/${zone.id}/email/routing/dns`;
   const needed = useApi(['email', zone.id, 'dns'], () => get<Needed[]>(path));
-  const mail = useApi(['dns', zone.id, 'mx'], () => getAll<DnsRecord>(`/zones/${zone.id}/dns_records`, { type: 'MX', 'name.exact': zone.name }, 100), { enabled: enable });
+  const mail = useApi(['dns', zone.id, 'mx'], () => getAll<DnsRecord>(`/zones/${zone.id}/dns_records`, { type: 'MX', 'name.exact': ascii(zone.name) }, 100), { enabled: enable });
   const turnOn = useAction(() => call({ method: 'POST', path }), { success: 'Email routing turned on', refresh: [['email', zone.id], ['dns', zone.id]], onDone: onClose, needs: 'Zone Settings' });
-  const others = mail.data?.filter((r) => r.type === 'MX' && r.name === zone.name && !/\.mx\.cloudflare\.net\.?$/.test(r.content ?? '')) ?? [];
+  const others = mail.data?.filter((r) => r.type === 'MX' && r.name === ascii(zone.name) && !/\.mx\.cloudflare\.net\.?$/.test(r.content ?? '')) ?? [];
   return (
     <Dialog
       wide

@@ -18,10 +18,7 @@ export function span(seconds: number): string {
 }
 
 /** The domain that an address belongs to, out of those on Cloudflare. */
-export function zoneOf<T extends { name: string }>(host: string, zones: T[]): T | undefined {
-  const name = host.trim().toLowerCase().replace(/\.$/, '');
-  return zones.filter((z) => name === z.name || name.endsWith(`.${z.name}`)).sort((a, b) => b.name.length - a.name.length)[0];
-}
+export { zoneFor as zoneOf } from './tunnel';
 
 /* ---------- R2: public addresses ---------- */
 

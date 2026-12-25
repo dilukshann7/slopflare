@@ -1,4 +1,5 @@
 // A small stateful stand-in for the Cloudflare API. All names and numbers are made up.
+import { domainToASCII } from 'node:url';
 import { createHash } from 'node:crypto';
 import { readdirSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -136,7 +137,7 @@ export async function startMock({ port = 0 } = {}) {
     if (is(`POST ${Z}/dns_records/batch`)) { const ids = body.deletes.map((d) => d.id); db.records = db.records.filter((r) => !ids.includes(r.id)); return ok({ deletes: body.deletes }); }
     if (is(`POST ${Z}/dns_records`)) {
       if (db.records.some((r) => r.name === body.name && r.type === body.type && r.content === body.content)) return fail(400, 81058, 'An identical record already exists.');
-      const r = { id: hex(`record ${log.length}`), proxiable: ['A', 'AAAA', 'CNAME'].includes(body.type), modified_on: daysAgo(0), ...body, content: body.content ?? Object.values(body.data).join(' ') };
+      const r = { id: hex(`record ${log.length}`), proxiable: ['A', 'AAAA', 'CNAME'].includes(body.type), modified_on: daysAgo(0), ...body, name: /[^\x00-\x7f]/.test(body.name) ? domainToASCII(body.name) || body.name : body.name, content: body.content ?? Object.values(body.data).join(' ') };
       db.records.unshift(r); return ok(r);
     }
     if (is(`PATCH ${Z}/dns_records/(\\w+)`)) { const r = db.records.find((x) => x.id === m[2]); Object.assign(r, body); return ok(r); }

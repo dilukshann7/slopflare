@@ -209,10 +209,10 @@ export function serviceProblem(type: ServiceType, address: string): string | nul
 
 /* ---------- Hostname ---------- */
 
-/** The domain that a hostname belongs to: the longest one that it ends with. */
+/** The domain that a hostname belongs to: the longest one that it ends with. Cloudflare names a domain in its own letters, but hostnames in ASCII. */
 export function zoneFor<T extends { name: string }>(hostname: string, zones: T[]): T | undefined {
-  const host = hostname.toLowerCase();
-  return zones.filter((z) => host === z.name || host.endsWith(`.${z.name}`)).sort((a, b) => b.name.length - a.name.length)[0];
+  const host = ascii(hostname);
+  return zones.filter((z) => host === ascii(z.name) || host.endsWith(`.${ascii(z.name)}`)).sort((a, b) => ascii(b.name).length - ascii(a.name).length)[0];
 }
 
 /** Lower case, without a final dot, and in the ASCII form that Cloudflare stores. */
@@ -220,6 +220,8 @@ export function ascii(name: string): string {
   const text = name.trim().toLowerCase().replace(/\.$/, '');
   // eslint-disable-next-line no-control-regex
   if (/^[\x00-\x7f]*$/.test(text)) return text;
+  // What is no hostname stays as it is. The URL would take only a part of it, which is another name.
+  if (/[\s/?#@:\\]/.test(text)) return text;
   try {
     return new URL(`http://${text}`).hostname;
   } catch {
@@ -228,8 +230,8 @@ export function ascii(name: string): string {
 }
 
 /** Without a domain, `sub` is the whole hostname. */
-export function hostnameOf(sub: string, zone?: string): string {
-  const name = ascii(sub);
+export function hostnameOf(sub: string, domain?: string): string {
+  const name = ascii(sub), zone = domain && ascii(domain);
   if (!zone) return name;
   if (!name || name === '@' || name === zone) return zone;
   return name.endsWith(`.${zone}`) ? name : `${name}.${zone}`;
@@ -244,7 +246,7 @@ export function hostnameProblem(hostname: string): string | null {
 }
 
 /** Cloudflare's free certificates cover the domain and one level below it. */
-export const isDeep = (hostname: string, zone: string) => hostname !== zone && hostname.slice(0, -zone.length - 1).includes('.');
+export const isDeep = (hostname: string, zone: string) => hostname !== ascii(zone) && hostname.slice(0, -ascii(zone).length - 1).includes('.');
 
 /* ---------- Form ---------- */
 
@@ -261,9 +263,9 @@ export interface HostForm {
 
 export function toForm(rule: Rule | undefined, config: TunnelConfig | null | undefined, zones: { id: string; name: string }[]): HostForm {
   const zone = rule ? zoneFor(rule.hostname ?? '', zones) : zones[0];
-  const inherited = config?.originRequest ?? {};
+  const inherited = config?.originRequest ?? {}, own = zone && ascii(zone.name), host = rule?.hostname ?? '';
   return {
-    sub: !rule?.hostname || rule.hostname === zone?.name ? '' : zone ? rule.hostname.slice(0, -zone.name.length - 1) : rule.hostname,
+    sub: !own ? host : ascii(host) === own ? '' : ascii(host).slice(0, -own.length - 1),
     zoneId: zone?.id ?? '',
     path: rule?.path ?? '',
     ...(rule ? readService(rule.service) : { type: 'http' as const, address: '' }),

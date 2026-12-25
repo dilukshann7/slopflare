@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { batches, CSV_COLUMNS, csvRow, fromCsv, parseCsv } from '../../src/renderer/src/lib/dns';
+import { batches, changeOf, CSV_COLUMNS, csvRow, fromCsv, fromRecord, fullName, parseCsv, shortName } from '../../src/renderer/src/lib/dns';
 import { toCsv } from '../../src/renderer/src/lib/resource';
 import type { DnsRecord } from '../../src/renderer/src/lib/types';
 
@@ -15,6 +15,21 @@ const all: DnsRecord[] = [
   rec('CAA', zone, { content: '0 issue "letsencrypt.org"', data: { flags: 0, tag: 'issue', value: 'letsencrypt.org; validationmethods=dns-01' } }),
 ];
 const csv = toCsv([CSV_COLUMNS, ...all.map(csvRow)]);
+
+describe('records of a domain with other letters', () => {
+  // Cloudflare names the domain in its own letters, but its records in ASCII.
+  const own = 'münchen.de', plain = 'xn--mnchen-3ya.de', list = [rec('A', plain, { content: '192.0.2.1' }), rec('A', `www.${plain}`, { content: '192.0.2.1' })];
+  it('are shown by their short name and get the full one back', () => {
+    expect(list.map((r) => shortName(r.name, own))).toEqual(['@', 'www']);
+    for (const [name, full] of [['@', plain], ['', plain], [own, plain], ['Www', `Www.${plain}`], [`www.${plain}`, `www.${plain}`], [`www.${own}`, `www.${plain}`], ['büro', `xn--bro-hoa.${plain}`]]) expect(fullName(name, own), name).toBe(full);
+    // What is no name must not become another one. Cloudflare refuses it.
+    for (const wrong of ['jörg@example.com', 'https://www.münchen.de', 'büro/1']) expect(fullName(wrong, own)).toBe(`${wrong}.${plain}`);
+    expect(changeOf(list[1], { ...fromRecord(list[1], own), name: `shop.${plain}` }, own)).toEqual({ name: `shop.${plain}` });
+  });
+  it('are known when a file with them is imported', () => {
+    expect(fromCsv(`type,name,content\nA,www,192.0.2.1\nA,www.${plain},192.0.2.1\nA,${own},192.0.2.1\nA,shop,192.0.2.2`, own, list)).toMatchObject({ known: 3, records: [{ name: `shop.${plain}` }], problems: [] });
+  });
+});
 
 describe('DNS records as CSV', () => {
   it('reads quotes, line breaks and other separators', () => {

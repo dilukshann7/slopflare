@@ -148,11 +148,21 @@ describe('hostname', () => {
     expect(zoneFor('a.b.EXAMPLE.com', zones)?.id).toBe('z1');
     expect(zoneFor('notexample.com', zones)).toBeUndefined();
   });
+  it('is matched to a domain with other letters, which Cloudflare names differently than its hostnames', () => {
+    const own = [{ id: 'z3', name: 'münchen.de' }], rule = { hostname: 'app.xn--mnchen-3ya.de', service: 'http://localhost:80' };
+    expect([zoneFor(rule.hostname, own)?.id, zoneFor('münchen.de', own)?.id]).toEqual(['z3', 'z3']);
+    expect(toForm(rule, null, own)).toMatchObject({ sub: 'app', zoneId: 'z3' });
+    expect(toForm({ ...rule, hostname: 'xn--mnchen-3ya.de' }, null, own)).toMatchObject({ sub: '', zoneId: 'z3' });
+    for (const [sub, full] of [['', 'xn--mnchen-3ya.de'], ['app', rule.hostname], ['app.münchen.de', rule.hostname]]) expect([hostnameOf(sub, 'münchen.de'), hostnameProblem(full)]).toEqual([full, null]);
+    expect([rule.hostname, 'a.app.xn--mnchen-3ya.de'].map((h) => isDeep(h, 'münchen.de'))).toEqual([false, true]);
+  });
   it.each([['app', 'app.example.com'], ['', 'example.com'], ['@', 'example.com'], ['App.example.com.', 'app.example.com'], ['a.b', 'a.b.example.com'], ['*', '*.example.com'], ['bücher', 'xn--bcher-kva.example.com']])('expands "%s"', (sub, name) => expect(hostnameOf(sub, 'example.com')).toBe(name));
   it('is checked', () => {
     for (const ok of ['app.example.com', '*.example.com', '_x.example.com', 'xn--bcher-kva.de']) expect(hostnameProblem(ok)).toBeNull();
     for (const bad of ['', 'localhost', 'a.*.example.com', 'a*.example.com', '-a.example.com', 'a b.example.com', 'a..example.com', `${'x'.repeat(64)}.example.com`]) expect(hostnameProblem(bad)).toBeTruthy();
     expect(ascii('Example.COM.')).toBe('example.com');
+    // A part of it would be another name.
+    for (const none of ['ü/a', 'jörg@example.com', 'https://münchen.de', 'ü#a', 'ü?a', 'ü a']) expect(ascii(none)).toBe(none);
   });
   it('knows names that the free certificate does not cover', () => {
     expect(['example.com', 'a.example.com', '*.example.com', 'a.b.example.com', '*.a.example.com'].map((h) => isDeep(h, 'example.com'))).toEqual([false, false, false, true, true]);

@@ -101,7 +101,7 @@ export default async function ({ is, A, Z, path, q, body, method, db, ok, fail, 
 
     // Only the DNS calls that tunnels need. The DNS page has its own answers.
     if ((m = is(`GET ${Z}/dns_records`)) && (q.has('name.exact') || q.get('content.exact')?.endsWith('.cfargotunnel.com'))) {
-      const zone = db.zones.find((z) => z.id === m[1]).name;
+      const zone = new URL(`http://${db.zones.find((z) => z.id === m[1]).name}`).hostname;
       paged(db.records.filter((r) => (r.name === zone || r.name.endsWith(`.${zone}`)) && (!q.has('type') || r.type === q.get('type')) && (!q.has('name.exact') || r.name === q.get('name.exact')) && (!q.has('content.exact') || r.content === q.get('content.exact'))));
       return true;
     }
