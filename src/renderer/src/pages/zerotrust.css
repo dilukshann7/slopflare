@@ -9,5 +9,7 @@
 .zt-entries label { display: flex; align-items: center; gap: 8px; }
 @media (min-width: 900px) { .grid.two.zt-charts { grid-template-columns: 1fr 1fr; } }
 .zt-place { max-width: 190px; }
+/* Words in a tile, such as the name of a network, can be longer than its figures. */
+.zt-word { font-size: 18px; letter-spacing: 0; overflow-wrap: anywhere; }
 .zt-bars .bar .num { min-width: 34px; }
 .zt-state { max-width: 150px; min-height: 34px; padding: 0 12px; border-radius: 99px; font-size: 13px; }

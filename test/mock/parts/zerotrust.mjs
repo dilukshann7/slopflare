@@ -190,6 +190,14 @@ export default async function ({ is, A, q, body, raw, db, ok, fail }) {
     return done({ overviewMetrics: { testsTotal: s.tests.length, avgHttpAvailabilityPct: 99.2, avgTracerouteAvailabilityPct: 100 }, tests: s.tests.map(row) });
   }
 
+  /* ---------- Connections to other services ---------- */
+  // New access data replaces the old, and Cloudflare tries it before it answers. The rest is the same as for other products.
+  if ((m = is(`PATCH ${A}/devices/posture/integration/([\\w-]+)`)) && body.config) {
+    if (body.config.access_client_id && !body.config.access_client_secret) { fail(400, 1201, 'could not sign in to the service'); return true; }
+    const row = db.products.get('devices/posture/integration')?.find((c) => c.id === m[2]);
+    if (row) row.config = {};
+  }
+
   /* ---------- Lists of one type, for posture checks ---------- */
   if (is(`GET ${A}/gateway/lists`) && q.get('type')) return done((db.products.get('gateway/lists') ?? SEEDS['gateway/lists']).filter((l) => l.type === q.get('type')));
   return false;

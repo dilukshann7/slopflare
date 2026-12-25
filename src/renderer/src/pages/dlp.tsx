@@ -1,6 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { ArrowUpRight, CircleAlert, Info, Pencil, Plus, Trash2, Upload } from 'lucide-react';
-import { useState, type ReactNode } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import type { ChosenFile } from '../../../shared/types';
 import { SECTIONS } from '../data/resources';
 import { CONFIDENCE, DATASET_STATUS, datasets, dlpProfiles, profileSettings } from '../data/zerotrust';
@@ -46,7 +46,8 @@ export function DataLossPrevention({ tab, id }: { tab?: string; id?: string }) {
 /* ---------- One profile ---------- */
 
 const CHANGED = 'This profile was changed elsewhere after you opened it. Close this window and open it again, so that the other change is not lost.';
-type Opened = { kind: 'settings' | 'existing' } | { kind: 'pattern'; old?: Entry };
+/** `old` is the item as it was when its form opened. The list is loaded again meanwhile, and the form does not follow. */
+type Opened = { kind: 'settings'; old: Row } | { kind: 'existing' } | { kind: 'pattern'; old?: Entry };
 type Change = { done: string; run: (now: Row) => Promise<unknown> };
 
 function Profile({ id }: { id: string }) {
@@ -58,6 +59,8 @@ function Profile({ id }: { id: string }) {
   const rules = useResource(gatewayRules).query.data?.rows;
   const policies = policiesOf(rules ?? [], id);
   const [dialog, setDialog] = useState<Opened | null>(null);
+  const showing = useRef(dialog);
+  showing.current = dialog;
   const close = () => setDialog(null);
   const refresh = [key, ['dlp-entries', account.id], ['dlp-limits', account.id]];
 
@@ -91,21 +94,21 @@ function Profile({ id }: { id: string }) {
     if (!(await ask({ title: `${entry.shared ? 'Take out' : 'Delete'} “${entry.name}”?`, body: text, action: entry.shared ? 'Take out' : 'Delete' }))) return;
     change.mutate({ done: `${entry.name} ${entry.shared ? 'taken out' : 'deleted'}`, run: async (now) => (find(now, entry).shared ? putShared(now, (now.shared_entries as Row[]).filter((e) => e.id !== entry.id)) : call({ method: 'DELETE', path: `${base}/entries/${enc(entry.id)}` })) });
   };
-  const saveSettings = useAction(async (body: Row) => {
+  const saveSettings = useAction(async ({ old, body }: { old: Row; body: Row }) => {
     const now = await fresh();
-    if (changedSince(row!, now, body, own ? dlpProfiles.edit! : {})) throw new Error(CHANGED);
+    if (changedSince(old, now, body, own ? dlpProfiles.edit! : {})) throw new Error(CHANGED);
     await call(own ? { method: 'PUT', path: `${base}/profiles/custom/${enc(id)}`, body } : { method: 'PUT', path: `${base}/profiles/predefined/${enc(id)}/config`, body: predefinedBody(now, body) });
-  }, { success: 'Changes saved', refresh, needs: NEEDS, inline: true, onDone: close });
+  }, { success: 'Changes saved', refresh, needs: NEEDS, inline: () => showing.current?.kind === 'settings', onDone: () => setDialog((now) => (now?.kind === 'settings' ? null : now)) });
   const fields = own ? dlpProfiles.fields! : profileSettings;
-  const settingsBody = (form: Form) => {
-    const body = editBody(fields, form, row!, own ? dlpProfiles.edit! : { keep: profileSettings.map((f) => f.path) });
-    if (own) return profileBody(body, { row });
-    predefinedBody(row!, body);
+  const settingsBody = (form: Form, old: Row) => {
+    const body = editBody(fields, form, old, own ? dlpProfiles.edit! : { keep: profileSettings.map((f) => f.path) });
+    if (own) return profileBody(body, { row: old });
+    predefinedBody(old, body);
     return body;
   };
 
   return (
-    <Page title={row?.name ?? '\u00a0'} back={{ label: dlpProfiles.title, onClick: () => go(PAGE) }} sub={row?.description && <span className="break">{row.description}</span>} actions={row && row.type !== 'integration' ? <Button onClick={() => setDialog({ kind: 'settings' })}><Pencil size={14} /> Edit</Button> : row && <OpenZeroTrust />}>
+    <Page title={row?.name ?? '\u00a0'} back={{ label: dlpProfiles.title, onClick: () => go(PAGE) }} sub={row?.description && <span className="break">{row.description}</span>} actions={row && row.type !== 'integration' ? <Button onClick={() => setDialog({ kind: 'settings', old: row })}><Pencil size={14} /> Edit</Button> : row && <OpenZeroTrust />}>
       <Async query={query} bare needs={NEEDS}>
         {() => !row ? <Card><Empty title="This profile no longer exists">It may have been deleted since the list was loaded.</Empty></Card> : (
           <div className="stack">
@@ -126,7 +129,7 @@ function Profile({ id }: { id: string }) {
         )}
       </Async>
       {row && dialog?.kind === 'settings' && (
-        <FormDialog title={`Edit ${row.name}`} action="Save" mode="edit" json={own} fields={fields} row={row} body={settingsBody} send={(body) => saveSettings.mutateAsync(body as Row)} onClose={close} confirm={matchesQuestion} />
+        <FormDialog title={`Edit ${dialog.old.name}`} action="Save" mode="edit" json={own} fields={fields} row={dialog.old} body={(form) => settingsBody(form, dialog.old)} send={(body) => saveSettings.mutateAsync({ old: dialog.old, body: body as Row })} onClose={close} confirm={matchesQuestion} />
       )}
       {row && dialog?.kind === 'pattern' && <PatternDialog base={base} profile={id} old={dialog.old} taken={entriesOf(row).map((e) => e.name)} load={async (old) => find(await fresh(), old)} refresh={refresh} onClose={close} />}
       {row && dialog?.kind === 'existing' && <ExistingDialog base={base} row={row} save={async (added) => { const now = await fresh(); const has = new Set(entriesOf(now).map((e) => e.id)); await putShared(now, [...(now.shared_entries ?? []), ...added.filter((e) => !has.has(e.id)).map((e) => ({ id: e.id, enabled: true }))]); }} refresh={refresh} onClose={close} />}
@@ -230,6 +233,8 @@ function PatternDialog({ base, profile, old, taken, load, refresh, onClose }: { 
     if ((['name', 'description', 'enabled'] as const).some((k) => (now[k] ?? '') !== (old[k] ?? '')) || now.pattern?.regex !== old.pattern?.regex) throw new Error('This pattern was changed elsewhere after you opened it. Close this window and open it again.');
     return call({ method: 'PUT', path: `${base}/entries/custom/${enc(old.id)}`, body: { ...body, pattern: { ...now.pattern, regex } } });
   }, { success: old ? 'Changes saved' : 'Pattern added', refresh, needs: NEEDS, inline: true, onDone: onClose });
+  /** Not while it is being saved: only this window shows a refusal. */
+  const close = () => { if (!save.isPending) onClose(); };
   const act = (whole: boolean) => {
     const text = problem(whole) ?? '';
     setTried((t) => ({ text, attempt: t.attempt + 1 }));
@@ -242,7 +247,7 @@ function PatternDialog({ base, profile, old, taken, load, refresh, onClose }: { 
     save.mutate();
   };
   return (
-    <Dialog title={old ? `Edit ${old.name}` : 'Add pattern'} onClose={onClose} onSubmit={() => act(true)} footer={<><Button className="left" busy={check.isPending} onClick={() => act(false)}>Check pattern</Button><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={save.isPending}>{old ? 'Save' : 'Add pattern'}</Button></>}>
+    <Dialog title={old ? `Edit ${old.name}` : 'Add pattern'} onClose={close} onSubmit={() => act(true)} footer={<><Button className="left" busy={check.isPending} onClick={() => act(false)}>Check pattern</Button><Button disabled={save.isPending} onClick={close}>Cancel</Button><Button type="submit" kind="primary" busy={save.isPending}>{old ? 'Save' : 'Add pattern'}</Button></>}>
       <Field label="Name"><input value={name} placeholder="Customer number" onChange={(e) => setName(e.target.value)} /></Field>
       <Field label="Pattern" hint="A regular expression as in Rust. Instead of * and +, say how often: [0-9]{8,10}. A match can have up to 1,024 bytes."><textarea className="mono" rows={3} spellCheck={false} value={regex} placeholder="KD-[0-9]{6}" onChange={(e) => { setRegex(e.target.value); setGood(undefined); }} /></Field>
       <Field label="Description (optional)"><input value={note} onChange={(e) => setNote(e.target.value)} /></Field>
@@ -265,8 +270,9 @@ function ExistingDialog({ base, row, save, refresh, onClose }: { base: string; r
   const words = text.trim().toLowerCase();
   const shown = all.filter((e) => (!kind || e.type === kind) && e.name.toLowerCase().includes(words));
   const add = useAction(() => save(all.filter((e) => chosen.includes(e.id))), { success: `${plural(chosen.length, 'entry', 'entries')} added`, refresh, needs: NEEDS, inline: true, onDone: onClose });
+  const close = () => { if (!add.isPending) onClose(); };
   return (
-    <Dialog title="Add existing entries" onClose={onClose} onSubmit={() => { setAttempt(attempt + 1); if (chosen.length) add.mutate(); }} footer={<><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={add.isPending}>{chosen.length ? `Add ${num(chosen.length)}` : 'Add'}</Button></>}>
+    <Dialog title="Add existing entries" onClose={close} onSubmit={() => { setAttempt(attempt + 1); if (chosen.length) add.mutate(); }} footer={<><Button disabled={add.isPending} onClick={close}>Cancel</Button><Button type="submit" kind="primary" busy={add.isPending}>{chosen.length ? `Add ${num(chosen.length)}` : 'Add'}</Button></>}>
       <p className="muted">Word lists, and entries that Cloudflare has made. Some of them need a larger Zero Trust plan.</p>
       <div className="zt-find">
         <SearchBox value={text} onChange={setText} placeholder="Find an entry" />

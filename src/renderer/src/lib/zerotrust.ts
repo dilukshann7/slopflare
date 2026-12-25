@@ -133,25 +133,33 @@ export function postureBody(body: Row, { row, picked }: Context): Row {
   return body;
 }
 
-/** Other services that rate devices, with what Cloudflare needs to ask them. */
-export const SERVICES: Record<string, { label: string; needs: [path: string, label: string, secret?: true][] }> = {
+const TOKEN_ID = 'access_client_id', TOKEN_SECRET = 'access_client_secret';
+/** Other services that rate devices, with what Cloudflare needs to ask them. `may` lists what only some of them need. */
+export const SERVICES: Record<string, { label: string; needs: [path: string, label: string, secret?: true][]; may?: [path: string, label: string, secret?: true][] }> = {
   workspace_one: { label: 'Workspace ONE', needs: [['api_url', 'API address'], ['auth_url', 'Region address for tokens'], ['client_id', 'Client ID'], ['client_secret', 'Client secret', true]] },
   crowdstrike_s2s: { label: 'CrowdStrike', needs: [['api_url', 'API address'], ['customer_id', 'Customer ID'], ['client_id', 'Client ID'], ['client_secret', 'Client secret', true]] },
   intune: { label: 'Microsoft Intune', needs: [['customer_id', 'Tenant ID'], ['client_id', 'Client ID'], ['client_secret', 'Client secret', true]] },
   sentinelone_s2s: { label: 'SentinelOne', needs: [['api_url', 'API address'], ['client_secret', 'API token', true]] },
-  tanium_s2s: { label: 'Tanium', needs: [['api_url', 'API address'], ['client_secret', 'API token', true]] },
+  tanium_s2s: { label: 'Tanium', needs: [['api_url', 'API address'], ['client_secret', 'API token', true]], may: [[TOKEN_ID, 'Client ID of the service token'], [TOKEN_SECRET, 'Client secret of the service token', true]] },
   uptycs: { label: 'Uptycs', needs: [['api_url', 'API address'], ['customer_id', 'Customer ID'], ['client_key', 'Client key', true], ['client_secret', 'Client secret', true]] },
-  custom_s2s: { label: 'Your own service', needs: [['api_url', 'API address'], ['access_client_id', 'Client ID of the service token'], ['access_client_secret', 'Client secret of the service token', true]] },
+  custom_s2s: { label: 'Your own service', needs: [['api_url', 'API address'], [TOKEN_ID, 'Client ID of the service token'], [TOKEN_SECRET, 'Client secret of the service token', true]] },
   kolide: { label: 'Kolide', needs: [] },
 };
 
+const NOT_KEPT = 'Cloudflare replaces all access data at once and does not return the old secret, so it cannot be kept.';
 /** A change of the access data replaces all of it, and the secrets in it are never shown again. */
 export function connectionBody(body: Row, { row }: Context): Row {
   const type = row?.type ?? body.type, config = body.config;
-  if (config?.api_url !== undefined && !/^https:\/\//.test(config.api_url)) throw new Error('The API address has to start with https://.');
+  // Cloudflare writes the address of Uptycs without https://. One that is stored already may stay as it is.
+  if (type !== 'uptycs' && config?.api_url !== undefined && config.api_url !== row?.config?.api_url && !/^https:\/\//.test(config.api_url)) throw new Error('The API address has to start with https://.');
+  if (config && SERVICES[type]?.may) {
+    if (config[TOKEN_ID] && !config[TOKEN_SECRET]) throw new Error(row ? `Enter the client secret of the service token again. ${NOT_KEPT}` : 'Enter the client secret of the service token too.');
+    if (config[TOKEN_SECRET] && !config[TOKEN_ID]) throw new Error('Enter the client ID of the service token too.');
+    for (const name of [TOKEN_ID, TOKEN_SECRET]) if (!config[name]) delete config[name];
+  }
   if (!row || !config) return body;
   for (const [path, label, secret] of SERVICES[type]?.needs ?? []) {
-    if (secret && !config[path]) throw new Error(`Enter the ${label.replace(/^C/, 'c')} again. Cloudflare replaces all access data at once and does not return the old secret, so it cannot be kept.`);
+    if (secret && !config[path]) throw new Error(`Enter the ${label.replace(/^C/, 'c')} again. ${NOT_KEPT}`);
   }
   return body;
 }
@@ -172,21 +180,37 @@ const ADDRESSES: Record<string, string> = { token_url: 'token address', okta_acc
  */
 export function loginBody(body: Row, { row }: { row?: Row }): Row {
   const config: Row = (body.config ??= {});
-  if (body.type === 'saml') {
-    if (config.metadata_url && config.idp_public_certs?.length) throw new Error('Use the metadata address or the certificates, not both. Empty one of them.');
-    if (config.metadata_url) for (const name of ['idp_public_certs', 'idp_public_cert']) delete config[name];
-    else if (!config.idp_public_certs?.length && !config.idp_public_cert && (!row || row.config?.metadata_url || row.config?.idp_public_certs?.length)) throw new Error('Cloudflare needs the metadata address or a certificate to check who answered.');
+  const old: Row = row?.config ?? {};
+  if (body.type === 'saml' && (!row || ['metadata_url', 'idp_public_certs', 'idp_public_cert'].some((name) => JSON.stringify(config[name]) !== JSON.stringify(old[name])))) {
+    // Beside a list, the form does not show the older single certificate. It goes into the list then, so that it does not get lost.
+    const list: string[] = config.idp_public_certs ?? [], single = config.idp_public_cert || [], seen: string[] = old.idp_public_certs ?? [];
+    const certs = new Set([...list, ...(seen.length && (!list.length || seen.includes(single)) ? [] : [single].flat())].filter(Boolean));
+    if (config.metadata_url && certs.size) throw new Error('Use the metadata address or the certificates, not both. Empty one of them.');
+    if (!config.metadata_url && !certs.size) throw new Error('Cloudflare needs the metadata address or a certificate to check who answered.');
+    for (const name of ['idp_public_certs', 'idp_public_cert']) delete config[name];
+    if (certs.size) config.idp_public_certs = [...certs];
   }
   if (!row || !hasClient(body.type) || config.client_secret || config.public_client) return body;
-  const old: Row = row.config ?? {};
   if (config.client_id !== old.client_id) throw new Error('A new client ID has its own client secret. Enter it too.');
   const moved = Object.keys(ADDRESSES).find((name) => originOf(config[name]) !== originOf(old[name]) && (config[name] || old[name]));
   if (moved) throw new Error(`Enter the client secret again. With another ${ADDRESSES[moved]}, Cloudflare sends it to another place, so it does not use the stored one.`);
   return body;
 }
 
-/** One entry per certificate in the pasted text. */
-export const certificates = (text: string) => text.match(/-----BEGIN CERTIFICATE-----[\s\S]+?-----END CERTIFICATE-----/g) ?? [text.trim()];
+const BASE64 = /^[a-z\d+/]+={0,2}$/i;
+/** The first letters of every certificate, which has a few hundred at least. A single word is none. */
+const isBare = (text: string) => /^MI[GHI]/.test(text) && text.length >= 200 && BASE64.test(text);
+const PEM = /(-----BEGIN CERTIFICATE-----[\s\S]+?-----END CERTIFICATE-----)/;
+/** One entry per certificate in the pasted text. Those without the lines around them end at an empty line or where the next one begins. Nothing is left out: a missing certificate locks people out. */
+export function certificates(text: string, stored?: unknown): string[] {
+  const found = text.split(PEM).flatMap((part, i) => (i % 2 ? [part] : part.split(/\r?\n\s*\n|\n(?=[^\S\n]*MII)/))).map((c) => c.trim()).filter(Boolean);
+  const known = Array.isArray(stored) ? stored : [stored];
+  const odd = found.find((c) => !PEM.test(c) && !isBare(c.replace(/\s*\n\s*/g, '')) && !known.includes(c));
+  // The line in question, which may stand below a good certificate.
+  const line = odd?.split(/\s*\n\s*/).find((l) => !BASE64.test(l)) ?? odd;
+  if (line) throw new Error(`This is no certificate: “${line.length > 60 ? `${line.slice(0, 60)}…` : line}”. Paste each certificate as a whole, with its first and last line, and nothing else.`);
+  return found;
+}
 
 /* ---------- Data loss prevention ---------- */
 

@@ -74,7 +74,8 @@ export const posture: Resource = {
   remove: { warning: 'Policies that need this check stop matching, so people can lose access.', typed: true },
 };
 
-const secretPaths = [...new Set(Object.values(SERVICES).flatMap((s) => s.needs.filter(([, , secret]) => secret).map(([path]) => `config.${path}`)))];
+const ADDRESS: Record<string, string> = { api_url: 'https://api.example.com', auth_url: 'https://na.uemauth.workspaceone.com' };
+const secretPaths = [...new Set(Object.values(SERVICES).flatMap((s) => [...s.needs, ...(s.may ?? [])].filter(([, , secret]) => secret).map(([path]) => `config.${path}`)))];
 export const connections: Resource = {
   id: 'connections', title: 'Posture connections', noun: 'connection', about: 'With a connection, Cloudflare asks another service, such as Intune or CrowdStrike, whether a device is safe. Posture checks then use the answer.',
   path: 'devices/posture/integration', paging: 'none', key: 'id', name: 'name', needs: NEEDS, hide: secretPaths,
@@ -82,7 +83,10 @@ export const connections: Resource = {
   fields: [
     { path: 'type', label: 'Service', type: 'select', on: 'create', options: Object.entries(SERVICES).filter(([, s]) => s.needs.length).map(([id, s]) => [id, s.label]), value: 'intune' },
     { ...NAME, placeholder: 'Company Intune' },
-    ...Object.entries(SERVICES).flatMap(([type, s]) => s.needs.map(([path, label, secret]): Field => ({ path: `config.${path}`, label, type: secret ? 'secret' : 'text', when: is(type), placeholder: path === 'api_url' ? 'https://api.example.com' : path === 'auth_url' ? 'https://na.uemauth.workspaceone.com' : undefined }))),
+    ...Object.entries(SERVICES).flatMap(([type, s]) => [...s.needs, ...(s.may ?? [])].map(([path, label, secret], i): Field => ({
+      path: `config.${path}`, label, type: secret ? 'secret' : 'text', when: is(type), placeholder: type === 'uptycs' && path === 'api_url' ? 'example.uptycs.io' : ADDRESS[path],
+      ...(i >= s.needs.length ? { optional: true, hint: secret ? undefined : `Only if your ${s.label} server is behind Cloudflare Access. Enter both again with every change.` } : {}),
+    }))),
     { path: 'interval', label: 'Ask every', type: 'select', options: TIMES, value: '1h' },
   ],
   create: { prepare: connectionBody, note: 'Cloudflare first signs in to the service with this data, and saves the connection only if that works. For your own service, the address has to be behind Access.' },
@@ -160,7 +164,7 @@ export const datasets: Resource = {
     { path: 'secret', label: 'Exact match list', on: 'create', when: () => false },
     { path: 'case_sensitive', label: 'Capital letters count', type: 'switch', when: (f) => f.secret !== 'true' },
   ],
-  create: { fixed: { secret: false }, prepare: (body) => ({ case_sensitive: false, ...body }), note: 'You choose the file on the next page. Cloudflare stores these words as readable text. For passwords or personal data, use an exact match list in the dashboard.' },
+  create: { fixed: { secret: false }, prepare: (body) => ({ case_sensitive: false, ...body }), note: 'Add the list first. Then open the list and choose the file. Cloudflare stores these words as readable text. For passwords or personal data, use an exact match list in the dashboard.' },
   edit: { method: 'PUT', keep: ['name', 'description', 'case_sensitive'], prepare: (body, { row }) => emptyNote(body, row) },
   remove: { warning: 'The list and all of its versions are deleted. Profiles that use it no longer find these words.', typed: true },
 };
@@ -168,12 +172,16 @@ export const datasets: Resource = {
 /* ---------- Login methods ---------- */
 
 const saml = (f: Form) => f.type === 'saml';
+const CERTIFICATES: Field = { path: 'config.idp_public_certs', label: 'Certificates', type: 'area', placeholder: '-----BEGIN CERTIFICATE-----', optional: true, hint: 'Only without a metadata address. There can be several, one below the other.', to: certificates as never };
 /** For login methods, beside the fields that every other service has. */
 export const samlFields: Field[] = [
   { path: 'config.sso_target_url', label: 'Single sign-on address', placeholder: 'https://sso.example.com/saml', when: saml },
   { path: 'config.issuer_url', label: 'Issuer', placeholder: 'https://sso.example.com', when: saml, hint: 'Also called entity ID.' },
   { path: 'config.metadata_url', label: 'Metadata address', placeholder: 'https://sso.example.com/metadata.xml', optional: true, when: saml, hint: 'Cloudflare reads the certificates there, so they renew themselves.' },
-  { path: 'config.idp_public_certs', label: 'Certificates', type: 'area', placeholder: '-----BEGIN CERTIFICATE-----', optional: true, when: saml, hint: 'Only without a metadata address.', to: certificates as never, back: ((list: string[]) => list.join('\n')) as never },
+  // Never shown. It says whether the only certificate is stored the older way, outside of the list. loginBody puts it into the list as soon as it is changed.
+  { path: 'config', label: 'Certificate', when: () => false, back: ((c: Row) => (c.idp_public_cert && !c.idp_public_certs?.length ? 'single' : '')) as never },
+  { ...CERTIFICATES, when: (f) => saml(f) && f.config !== 'single', back: ((list: string[]) => list.join('\n\n')) as never },
+  { ...CERTIFICATES, path: 'config.idp_public_cert', when: (f) => saml(f) && f.config === 'single' },
   { path: 'config.email_attribute_name', label: 'Attribute with the email address', placeholder: 'email', optional: true, when: saml },
   { path: 'config.sign_request', label: 'Sign the requests', type: 'switch', when: saml },
 ];

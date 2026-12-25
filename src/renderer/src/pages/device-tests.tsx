@@ -1,5 +1,5 @@
 import { Info, Pencil, Trash2 } from 'lucide-react';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { deviceTests, testRules } from '../data/zerotrust';
 import { useAccount } from '../lib/account';
 import { call, enc, get, useAction, useApi } from '../lib/api';
@@ -65,7 +65,10 @@ function Test({ id }: { id: string }) {
   const { query, key, reload } = useResource(deviceTests);
   const row = query.data?.rows.find((r) => r.test_id === id);
   const path = `/accounts/${account.id}/${deviceTests.path}/${enc(id)}`;
-  const [editing, setEditing] = useState(false);
+  /** The test as it was when its form opened. The list is loaded again meanwhile, and the form does not follow. */
+  const [editing, setEditing] = useState<Row | null>(null);
+  const showing = useRef(editing);
+  showing.current = editing;
   const [period, setPeriod] = useState<Period>('day');
   const refresh = [key, ['dex-results', account.id, id]];
   const fresh = async () => {
@@ -73,10 +76,10 @@ function Test({ id }: { id: string }) {
     if (!now) throw new Error('This test no longer exists. It may have been deleted elsewhere.');
     return now;
   };
-  const save = useAction(async (body: Row) => {
-    if (changedSince(row!, await fresh(), body, deviceTests.edit!)) throw new Error('This test was changed elsewhere after you opened it. Close this window and open it again, so that the other change is not lost.');
+  const save = useAction(async ({ old, body }: { old: Row; body: Row }) => {
+    if (changedSince(old, await fresh(), body, deviceTests.edit!)) throw new Error('This test was changed elsewhere after you opened it. Close this window and open it again, so that the other change is not lost.');
     await call({ method: 'PUT', path, body });
-  }, { success: 'Changes saved', refresh, needs: NEEDS, inline: true, onDone: () => setEditing(false) });
+  }, { success: 'Changes saved', refresh, needs: NEEDS, inline: ({ old }) => showing.current === old, onDone: ({ old }) => setEditing((now) => (now === old ? null : now)) });
   const turn = useAction(async (on: boolean) => {
     const now = await fresh();
     await call({ method: 'PUT', path, body: deviceTests.edit!.prepare!(toggleBody(now, deviceTests, on), { row: now, picked: {} }) });
@@ -85,7 +88,7 @@ function Test({ id }: { id: string }) {
   const kind = row?.data.kind === 'traceroute' ? 'traceroute' : 'http';
 
   return (
-    <Page title={row?.name ?? '\u00a0'} back={{ label: deviceTests.title, onClick: () => go(PAGE) }} sub={row && <span className="mono break">{row.data.host}</span>} actions={row && <Button onClick={() => setEditing(true)}><Pencil size={14} /> Edit</Button>}>
+    <Page title={row?.name ?? '\u00a0'} back={{ label: deviceTests.title, onClick: () => go(PAGE) }} sub={row && <span className="mono break">{row.data.host}</span>} actions={row && <Button onClick={() => setEditing(row)}><Pencil size={14} /> Edit</Button>}>
       <Async query={query} bare needs={NEEDS}>
         {() => !row ? <Card><Empty title="This test no longer exists">It may have been deleted since the list was loaded.</Empty></Card> : (
           <div className="stack">
@@ -104,7 +107,7 @@ function Test({ id }: { id: string }) {
           </div>
         )}
       </Async>
-      {editing && row && <FormDialog title={`Edit ${row.name}`} action="Save" mode="edit" fields={deviceTests.fields!} row={row} body={(form) => deviceTests.edit!.prepare!(editBody(deviceTests.fields!, form, row, deviceTests.edit!), { row, picked: {} })} send={(body) => save.mutateAsync(body as Row)} onClose={() => setEditing(false)} />}
+      {editing && row && <FormDialog title={`Edit ${editing.name}`} action="Save" mode="edit" fields={deviceTests.fields!} row={editing} body={(form) => deviceTests.edit!.prepare!(editBody(deviceTests.fields!, form, editing, deviceTests.edit!), { row: editing, picked: {} })} send={(body) => save.mutateAsync({ old: editing, body: body as Row })} onClose={() => setEditing(null)} />}
     </Page>
   );
 }
@@ -177,11 +180,11 @@ function NetworkPath({ id, period }: { id: string; period: Period }) {
       <div className="zt-pad zt-find">
         <select aria-label="Device" value={device} onChange={(e) => { setDevice(e.target.value); setChosen(''); }}>
           <option value="">{devices.isLoading ? 'Loading devices' : 'Choose a device'}</option>
-          {devices.data?.map((d) => <option key={d.deviceId} value={d.deviceId}>{d.deviceName ?? d.deviceId}</option>)}
+          {devices.data?.list.map((d) => <option key={d.deviceId} value={d.deviceId}>{d.deviceName ?? d.deviceId}</option>)}
         </select>
         {!!runs.data?.length && <select aria-label="Run" value={run!.id} onChange={(e) => setChosen(e.target.value)}>{runs.data.map((r) => <option key={r.id} value={r.id}>{dateTime(timeOf(r.timestamp))}</option>)}</select>}
       </div>
-      {!device ? (devices.error ? <Async query={devices} needs={NEEDS}>{() => null}</Async> : <p className="muted zt-pad">{devices.data && !devices.data.length ? 'No device was seen in the last hour.' : 'Shows every station between a device and the server, so that you can see where time or packets are lost.'}</p>) : (
+      {!device ? (devices.error ? <Async query={devices} needs={NEEDS}>{() => null}</Async> : <p className="muted zt-pad">{devices.data && !devices.data.list.length ? 'No device was seen in the last hour.' : 'Shows every station between a device and the server, so that you can see where time or packets are lost.'}</p>) : (
         <Async query={runs} rows={3} needs={NEEDS}>
           {(list) => !list.length ? <Empty title="No runs of this device">It did not run this test in the chosen time.</Empty> : (
             <Async query={path} rows={3} needs={NEEDS}>
@@ -219,7 +222,7 @@ function useDevices() {
       rows.push(...batch);
       if (batch.length < 50) break;
     }
-    return devicesOf(rows);
+    return { list: devicesOf(rows), more: rows.length >= MOST_DEVICES };
   });
 }
 
@@ -261,10 +264,10 @@ function DeviceList() {
   const place = usePlaces();
   const [text, setText] = useState(''), [only, setOnly] = useState('');
   const words = text.trim().toLowerCase();
-  const rows = query.data ?? [], states = [...new Set(rows.map((d) => String(d.status)))];
+  const rows = query.data?.list ?? [], states = [...new Set(rows.map((d) => String(d.status)))];
   const shown = rows.filter((d) => (!only || d.status === only) && [d.deviceName, d.personEmail, d.platform, d.version].some((v) => String(v ?? '').toLowerCase().includes(words)));
   return (
-    <Card title={<><h2>Devices in the last hour</h2>{rows.length > 0 && <span className="count">{num(rows.length)}{rows.length >= MOST_DEVICES && '+'}</span>}</>} actions={rows.length > 5 && <>{states.length > 1 && <select className="zt-state" aria-label="State" value={only} onChange={(e) => setOnly(e.target.value)}><option value="">All states</option>{states.map((s) => <option key={s} value={s}>{state(s)}</option>)}</select>}<SearchBox value={text} onChange={setText} placeholder="Find a device" /></>}>
+    <Card title={<><h2>Devices in the last hour</h2>{rows.length > 0 && <span className="count">{num(rows.length)}{query.data!.more && '+'}</span>}</>} actions={rows.length > 5 && <>{states.length > 1 && <select className="zt-state" aria-label="State" value={only} onChange={(e) => setOnly(e.target.value)}><option value="">All states</option>{states.map((s) => <option key={s} value={s}>{state(s)}</option>)}</select>}<SearchBox value={text} onChange={setText} placeholder="Find a device" /></>}>
       <Async query={query} needs={NEEDS}>
         {() => !rows.length ? <Empty title="No devices in the last hour">Devices appear here when they run the Cloudflare One client and are enrolled in your account.</Empty> : !shown.length ? <Empty title="No device matches" action={<Button onClick={() => { setText(''); setOnly(''); }}>Clear filter</Button>} /> : (
           <div className="table-wrap">
@@ -282,6 +285,7 @@ function DeviceList() {
           </div>
         )}
       </Async>
+      {query.data?.more && <p className="table-foot">Only {num(rows.length)} devices are listed here. More of them reported something in the last hour.</p>}
     </Card>
   );
 }
@@ -297,7 +301,7 @@ function Device({ id }: { id: string }) {
   const path = `/accounts/${account.id}/dex/devices/${enc(id)}/fleet-status`;
   const [period, setPeriod] = useState<Period>('day');
   const list = useDevices();
-  const known = list.data?.find((d) => d.deviceId === id);
+  const known = list.data?.list.find((d) => d.deviceId === id);
   const live = useApi(['dex-device', account.id, id], () => get<Live | null>(`${path}/live`, { since_minutes: 60 }), { poll: 60_000 });
   const past = useApi(['dex-device-past', account.id, id, period], () => get<OverTime | null>(`${path}/over-time`, rangeOf(period)), { keep: true });
   const now = live.data;
@@ -308,8 +312,8 @@ function Device({ id }: { id: string }) {
           {(d) => !d?.deviceId ? <Card><Empty title="Nothing in the last hour">The device is switched off, offline or does not run the client. Its earlier figures are below.</Empty></Card> : (
             <div className="stack">
               <div className="tiles">
-                <Tile label="Client" value={state(d.status)} note={d.colo ? `Through ${place(d.colo)}` : undefined} />
-                <Tile label="Network" value={d.networkSsid || (d.connectionType ? network(d.connectionType) : dash)} note={[d.networkSsid && d.connectionType && network(d.connectionType), d.wifiStrengthDbm && `${d.wifiStrengthDbm} dBm`, d.ispIpv4?.aso].filter(Boolean).join(', ') || undefined} />
+                <Tile label="Client" value={<span className="zt-word"><StateBadge value={d.status} /></span>} note={d.colo ? `Through ${place(d.colo)}` : undefined} />
+                <Tile label="Network" value={<span className="zt-word">{d.networkSsid || (d.connectionType ? network(d.connectionType) : dash)}</span>} note={[d.networkSsid && d.connectionType && network(d.connectionType), d.wifiStrengthDbm && `${d.wifiStrengthDbm} dBm`, d.ispIpv4?.aso].filter(Boolean).join(', ') || undefined} />
                 <Tile label="Processor" value={pct(d.cpuPct)} note={busiest(d.cpuPctByApp, 'cpu_pct')} />
                 <Tile label="Memory" value={pct(d.ramUsedPct)} note={busiest(d.ramUsedPctByApp, 'ram_used_pct')} />
                 <Tile label="Disk in use" value={pct(d.diskUsagePct)} />

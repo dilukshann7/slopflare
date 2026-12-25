@@ -138,10 +138,35 @@ describe('connections to other services', () => {
   });
   it('hides every secret', () => {
     const { hide } = product('devices', 'connections');
-    for (const s of Object.values(SERVICES)) for (const [path, , secret] of s.needs) if (secret) expect(hide).toContain(`config.${path}`);
+    for (const s of Object.values(SERVICES)) for (const [path, , secret] of [...s.needs, ...(s.may ?? [])]) if (secret) expect(hide).toContain(`config.${path}`);
   });
   it('wants a safe address', () => {
     expect(() => added('devices', 'connections', { type: 'sentinelone_s2s', name: 'a', 'config.api_url': 'http://a.example', 'config.client_secret': 's' })).toThrow('https://');
+  });
+  it('takes the address of Uptycs as Cloudflare writes it, and one that is stored already', () => {
+    const form = { 'config.client_key': 'k', 'config.client_secret': 's' };
+    expect(added('devices', 'connections', { type: 'uptycs', name: 'a', 'config.api_url': 'rnd.uptycs.io', 'config.customer_id': 'c', ...form }).config.api_url).toBe('rnd.uptycs.io');
+    expect(saved('devices', 'connections', seed('devices/connections', 'Uptycs'), form).config).toEqual({ api_url: 'acme.uptycs.example.net', customer_id: 'acme', client_key: 'k', client_secret: 's' });
+    const stored = { type: 'sentinelone_s2s', config: { api_url: 'a.example' } };
+    expect(saved('devices', 'connections', stored, { 'config.client_secret': 's' }).config).toEqual({ api_url: 'a.example', client_secret: 's' });
+    expect(() => saved('devices', 'connections', stored, { 'config.api_url': 'b.example', 'config.client_secret': 's' })).toThrow('https://');
+    expect(product('devices', 'connections').fields!.find((f) => f.path === 'config.api_url' && f.when!({ type: 'uptycs' }))!.placeholder).toBe('example.uptycs.io');
+  });
+  it('asks for both halves of the service token of a Tanium server behind Access', () => {
+    // Cloudflare does not return the secrets.
+    const row = { ...seed('devices/connections', 'Tanium behind Access'), config: { api_url: 'https://tanium.example.com/graphql', access_client_id: 'id.access' } };
+    const token = { 'config.client_secret': 'new' }, both = { ...token, 'config.access_client_secret': 's' };
+    expect(() => saved('devices', 'connections', row, token)).toThrow('Enter the client secret of the service token again');
+    expect(saved('devices', 'connections', row, both).config).toEqual({ ...row.config, client_secret: 'new', access_client_secret: 's' });
+    expect(saved('devices', 'connections', row, { name: 'New' })).toEqual({ name: 'New' });
+    const open: Row = { type: 'tanium_s2s', config: { api_url: 'https://tanium.example.com/graphql' } };
+    expect(saved('devices', 'connections', open, token).config).toEqual({ ...open.config, client_secret: 'new' });
+    expect(() => saved('devices', 'connections', open, both)).toThrow('client ID of the service token');
+    expect(saved('devices', 'connections', row, { ...token, 'config.access_client_id': '' }).config).toEqual({ ...open.config, client_secret: 'new' });
+    const made = { type: 'tanium_s2s', name: 'a', 'config.api_url': 'https://tanium.example.com', 'config.client_secret': 't' };
+    expect(added('devices', 'connections', made).config).toEqual({ api_url: 'https://tanium.example.com', client_secret: 't' });
+    expect(() => added('devices', 'connections', { ...made, 'config.access_client_id': 'id.access' })).toThrow('client secret of the service token too');
+    expect(labels('devices', 'connections', undefined, { type: 'tanium_s2s' }, 'create')).toEqual(['Service', 'Name', 'API address', 'API token', 'Client ID of the service token', 'Client secret of the service token', 'Ask every']);
   });
 });
 
@@ -172,10 +197,55 @@ describe('login methods', () => {
     expect(saved('access', 'login-methods', row, { 'config.metadata_url': 'https://sso.example.net/metadata.xml', 'config.idp_public_certs': '' }).config).toEqual({ issuer_url: row.config.issuer_url, sso_target_url: row.config.sso_target_url, attributes: ['department'], sign_request: true, metadata_url: 'https://sso.example.net/metadata.xml' });
     expect(() => added('access', 'login-methods', { type: 'saml', name: 'a', 'config.sso_target_url': 'https://a.example', 'config.issuer_url': 'https://a.example' })).toThrow('a certificate');
   });
+  /** Long enough for a real one. */
+  const cert = (name: string) => `MII${name}`.padEnd(240, 'A');
   it('splits pasted certificates', () => {
     const one = '-----BEGIN CERTIFICATE-----\nAA\n-----END CERTIFICATE-----';
     expect(certificates(`${one}\n\n${one}`)).toEqual([one, one]);
-    expect(certificates(' AA== ')).toEqual(['AA==']);
+    expect(certificates(` ${cert('A')}== `)).toEqual([`${cert('A')}==`]);
+  });
+  const pem = (text: string) => `-----BEGIN CERTIFICATE-----\n${text}\n-----END CERTIFICATE-----`;
+  it.each([
+    ['one with its lines below one without', `${cert('OLD')}\n${pem('MIINEW')}`, [cert('OLD'), pem('MIINEW')]],
+    ['one without its lines below one with', `${pem('MIIOLD')}\n${cert('NEW')}`, [pem('MIIOLD'), cert('NEW')]],
+    ['two without', `${cert('OLD')}\n${cert('NEW')}==`, [cert('OLD'), `${cert('NEW')}==`]],
+    ['two without and an empty line', `${cert('OLD')}\r\n\r\n${cert('NEW')}`, [cert('OLD'), cert('NEW')]],
+    ['one with line breaks', `${cert('abc')}\ndef/+\nghi=`, [`${cert('abc')}\ndef/+\nghi=`]],
+    ['one between two others', `${pem('MIIA')}\n${cert('B')}\nbb\n${pem('MIIC')}`, [pem('MIIA'), `${cert('B')}\nbb`, pem('MIIC')]],
+  ])('keeps every certificate: %s', (_what, text, all) => expect(certificates(text)).toEqual(all));
+  it.each([`subject=CN = sso\n${pem('MIIA')}`, '-----BEGIN CERTIFICATE-----\nMIIA', 'https://sso.example.net/cert.pem', 'none', 'MIIA', `${pem('MIIA')}\nokta\n${pem('MIIB')}`])('refuses what is no certificate instead of leaving it out: %j', (text) => expect(() => certificates(text)).toThrow('This is no certificate'));
+  it('names the line that is wrong, not the good certificate above it', () => expect(() => certificates(`MII${'A'.repeat(900)}\nsubject=CN = sso`)).toThrow('This is no certificate: “subject=CN = sso”.'));
+  it('leaves an entry alone that is stored already, whatever it is', () => expect(certificates(`subject=CN = sso\n\n${cert('A')}`, ['subject=CN = sso'])).toEqual(['subject=CN = sso', cert('A')]));
+  it('adds a certificate to the one that is stored, whichever way both are written', () => {
+    for (const old of [cert('OLD'), pem('MIIOLD')]) for (const next of [cert('NEW'), pem('MIINEW')]) {
+      const row: Row = { name: 'a', type: 'saml', config: { issuer_url: 'https://a.example', sso_target_url: 'https://a.example', idp_public_certs: [old] } };
+      const shown = String(toForm(product('access', 'login-methods').fields!, row)['config.idp_public_certs']);
+      expect(saved('access', 'login-methods', row, { 'config.idp_public_certs': `${shown}\n${next}` }).config.idp_public_certs).toEqual([old, next]);
+      expect(saved('access', 'login-methods', row, { 'config.idp_public_certs': `${next}\n${shown}` }).config.idp_public_certs).toEqual([next, old]);
+    }
+  });
+  it('shows the older single certificate, and moves it into the list with the first change', () => {
+    const row = seed('access/login-methods', 'Head office, set up years ago'), old = row.config.idp_public_cert, { idp_public_cert: _, ...rest } = row.config;
+    const form = (r: Row) => { const def = product('access', 'login-methods'), f = toForm(def.fields!, r); return visible(def.fields!, f, 'edit').filter((x) => x.label === 'Certificates').map((x) => f[x.path]); };
+    expect(form(row)).toEqual([old]);
+    expect(form(seed('access/login-methods', 'Partner directory with certificate rollover'))).toHaveLength(1);
+    expect(saved('access', 'login-methods', row, { name: 'New' }).config).toEqual(row.config);
+    expect(saved('access', 'login-methods', row, { 'config.idp_public_cert': `${old}\n${cert('NEW')}` }).config).toEqual({ ...rest, idp_public_certs: [old, cert('NEW')] });
+    const metadata = { 'config.metadata_url': 'https://adfs.example.net/metadata.xml' };
+    expect(() => saved('access', 'login-methods', row, metadata)).toThrow('not both');
+    expect(saved('access', 'login-methods', row, { ...metadata, 'config.idp_public_cert': '' }).config).toEqual({ ...rest, metadata_url: 'https://adfs.example.net/metadata.xml' });
+    expect(() => saved('access', 'login-methods', row, { 'config.idp_public_cert': '' })).toThrow('a certificate');
+  });
+  it('does not lose a single certificate that is stored beside the list', () => {
+    const row: Row = { name: 'a', type: 'saml', config: { issuer_url: 'https://a.example', idp_public_cert: cert('A'), idp_public_certs: [cert('B')] } };
+    expect(saved('access', 'login-methods', row, { name: 'b' }).config).toEqual(row.config);
+    expect(saved('access', 'login-methods', row, { 'config.idp_public_certs': `${cert('B')}\n${cert('C')}` }).config).toEqual({ issuer_url: 'https://a.example', idp_public_certs: [cert('B'), cert('C'), cert('A')] });
+    expect(saved('access', 'login-methods', row, { 'config.idp_public_certs': '', 'config.metadata_url': 'https://a.example/x' }).config).toEqual({ issuer_url: 'https://a.example', metadata_url: 'https://a.example/x' });
+  });
+  it('takes an empty older certificate for none', () => {
+    const row = (config: Row): Row => ({ name: 'a', type: 'saml', config: { issuer_url: 'https://a.example', idp_public_cert: '', ...config } }), url = { 'config.metadata_url': 'https://b.example/x' };
+    for (const config of [{ metadata_url: 'https://a.example/x' }, { idp_public_certs: [] }]) expect(saved('access', 'login-methods', row(config), url).config).toEqual({ issuer_url: 'https://a.example', metadata_url: 'https://b.example/x' });
+    expect(saved('access', 'login-methods', row({ idp_public_certs: [cert('A')] }), { 'config.idp_public_certs': `${cert('A')}\n${cert('B')}` }).config).toEqual({ issuer_url: 'https://a.example', idp_public_certs: [cert('A'), cert('B')] });
   });
   it('knows which methods have a client', () => {
     expect(['google', 'oidc', 'okta', 'linkedin'].every(hasClient)).toBe(true);
@@ -228,6 +298,8 @@ describe('data loss prevention', () => {
     expect(added('dlp', 'datasets', { name: 'Numbers' })).toEqual({ name: 'Numbers', secret: false, case_sensitive: false });
     expect(canUpload({ secret: false, columns: [] })).toBe(true);
     expect([{ secret: true }, {}, { secret: false, columns: [1, 2] }].some(canUpload)).toBe(false);
+    // The app stays on the list after adding.
+    expect(product('dlp', 'datasets').create!.note).toMatch(/open the list and choose the file/);
     const secret = seed('dlp/datasets', 'Staff records');
     expect(labels('dlp', 'datasets', secret, {}, 'edit')).toEqual(['Name', 'Description']);
     expect(saved('dlp', 'datasets', secret, { name: 'Staff' })).toEqual({ name: 'Staff', case_sensitive: true });
