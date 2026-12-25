@@ -1,0 +1,113 @@
+/* ---------- Charts with a large figure ---------- */
+.wk-cards { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); }
+.wk-trend { display: flex; flex-direction: column; padding: 14px 18px 16px; }
+.wk-trend header { display: flex; align-items: center; gap: 10px; min-height: 30px; color: var(--ink-2); font-size: 13px; }
+.wk-trend header h2 { font-size: 13px; font-weight: 400; letter-spacing: 0; }
+.wk-trend header .icon-btn { margin: 0 -6px 0 auto; }
+.wk-figure { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; margin-top: 10px; }
+.wk-figure b { font-size: 34px; font-weight: 400; line-height: 1.15; letter-spacing: -0.035em; font-variant-numeric: tabular-nums; }
+.wk-figure b small { font-size: 17px; letter-spacing: -0.01em; color: var(--ink-3); }
+.wk-note { min-height: 20px; margin-top: 2px; font-size: 12.5px; color: var(--ink-2); }
+.wk-note:has(+ .wk-stats) { margin-bottom: 12px; }
+.wk-trend .error-box { margin-top: 10px; }
+.wk-plot { position: relative; margin-top: auto; padding-top: 14px; }
+.wk-plot svg { display: block; width: 100%; border-radius: 6px; }
+.wk-plot text { fill: var(--ink-2); font: 11.5px var(--sans); font-variant-numeric: tabular-nums; }
+.wk-plot rect { transition: opacity var(--ease); }
+.wk-key { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 8px; font-size: 12.5px; color: var(--ink-2); }
+.wk-key span { display: inline-flex; align-items: center; gap: 7px; }
+.wk-key i { width: 14px; height: 3px; border-radius: 2px; }
+.wk-trend .table-wrap { margin: 12px -4px 0; overflow-y: auto; }
+.wk-trend table { width: 100%; margin: 0; font-size: 13px; }
+.wk-trend :is(td, th) { padding: 5px 9px; }
+.wk-trend thead th { position: sticky; top: 0; }
+.wk-stats { display: grid; grid-template-columns: repeat(3, auto); justify-content: space-between; gap: 4px 14px; margin: auto 0 0; }
+.wk-stats div { display: flex; flex-direction: column; justify-content: space-between; }
+.wk-stats dt { font-size: 12.5px; color: var(--ink-2); }
+.wk-stats dd { margin: 0; font-size: 15px; font-weight: 500; font-variant-numeric: tabular-nums; }
+
+/* Also inside a setting, where text is grey. */
+.wk-bad.wk-bad { color: var(--bad-ink); }
+.wk-name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
+
+/* ---------- Creating a Worker ---------- */
+.wk-starters { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; border: 0; margin: 0; padding: 0; }
+.wk-starters legend { padding: 0; margin-bottom: 6px; font-size: 13px; font-weight: 500; }
+.wk-starters label { position: relative; display: flex; flex-direction: column; gap: 3px; padding: 14px; border-radius: 14px; background: var(--raised); font-size: 12.5px; color: var(--ink-2); cursor: pointer; transition: background var(--ease), box-shadow var(--ease); }
+.wk-starters label:hover { background: var(--hover); }
+.wk-starters label:has(:checked) { background: var(--accent-soft); box-shadow: inset 0 0 0 1.5px var(--accent); }
+.wk-starters label:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+.wk-starters input { position: absolute; opacity: 0; }
+.wk-starters svg { margin-bottom: 6px; color: var(--ink); }
+.wk-starters b { font-size: 14px; font-weight: 500; color: var(--ink); }
+.wk-code { max-height: 210px; padding: 14px 16px; border-radius: 14px; background: var(--raised); font-size: 12px; white-space: pre; overflow-wrap: normal; }
+
+/* ---------- Logs ---------- */
+.wk-log { padding: 4px 14px 14px; }
+.wk-log-head, .wk-log-row { display: grid; grid-template-columns: 18px 76px 82px minmax(0, 1fr) 48px 132px; align-items: center; gap: 10px; padding: 4px 12px; }
+.wk-log.stored > .wk-log-head, .wk-log.stored .wk-log-row { grid-template-columns: 18px 118px 82px minmax(0, 1fr) 48px 132px; }
+.wk-log-head { min-height: 34px; border-radius: 10px; background: var(--raised); color: var(--ink-2); font-size: 12.5px; }
+.wk-log-row { width: 100%; min-height: 40px; border: 0; border-bottom: 1px solid var(--line); background: none; text-align: left; cursor: pointer; transition: background var(--ease); }
+.wk-log-row:hover { background: #fafbfc; }
+.wk-log-row:focus-visible { outline-offset: -2px; border-radius: 10px; }
+.wk-log-row > svg { color: var(--ink-3); transition: rotate var(--ease); }
+.wk-log-row[aria-expanded='true'] { border-bottom-color: transparent; }
+.wk-log-row[aria-expanded='true'] > svg { rotate: 90deg; }
+.wk-log-row time { font-size: 13px; color: var(--ink-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.wk-log-row .what { min-width: 0; }
+.wk-log-row .what > * { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wk-log-row .what .mono { font-size: 12.5px; }
+.wk-log-row .what small { font-size: 12px; color: var(--ink-2); }
+.wk-log-row .tag { justify-self: start; }
+.wk-log-row .bad { color: var(--bad-ink); }
+.wk-log-row .code { font-size: 13px; font-variant-numeric: tabular-nums; }
+.wk-log-item:last-of-type .wk-log-row { border-bottom-color: transparent; }
+.wk-log-open { margin: 0 0 10px; padding: 14px 16px; border-radius: 14px; background: var(--raised); display: flex; flex-direction: column; gap: 10px; }
+.wk-log-open .url { overflow-wrap: anywhere; user-select: text; }
+.wk-lines { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 12px; margin: 0; font: 12.5px/1.6 var(--mono); }
+.wk-lines div { display: contents; }
+.wk-lines dt { color: var(--ink-3); }
+.wk-lines dt.warn { color: #8a5200; }
+.wk-lines dt.error { color: var(--bad-ink); }
+.wk-lines dd { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.wk-crash { padding: 10px 14px; border-radius: 11px; background: #fcebea; font: 12.5px/1.6 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.wk-crash b { font-weight: 600; color: var(--bad-ink); }
+.wk-pulse { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--good); animation: wk-pulse 1.6s ease infinite; }
+@keyframes wk-pulse { 50% { opacity: 0.35; } }
+
+.wk-in-card { margin: 0 14px 12px; }
+.wk-one-run { align-items: center; }
+.wk-one-run > svg { margin: 0; }
+.wk-log-open pre { padding: 0; }
+.wk-build-log { height: 50vh; min-height: 180px; }
+.wk-error > .btn { flex: none; align-self: center; }
+
+/* ---------- Editor ---------- */
+.wk-editor { display: grid; grid-template-columns: minmax(0, 1fr); padding: 0 14px 14px; gap: 12px; }
+.wk-editor.files { grid-template-columns: 220px minmax(0, 1fr); }
+.wk-files { display: flex; flex-direction: column; gap: 1px; min-width: 0; max-height: var(--wk-height); overflow-y: auto; }
+.wk-files button { display: flex; align-items: center; gap: 8px; padding: 7px 10px; border: 0; border-radius: 10px; background: none; color: var(--ink-2); font: 12.5px var(--mono); text-align: left; cursor: pointer; }
+.wk-files button svg { flex: none; color: var(--ink-3); }
+.wk-files button:hover, .wk-files button[aria-current='true'] { background: var(--hover); color: var(--ink); }
+.wk-files button i { flex: none; width: 7px; height: 7px; margin-left: auto; border-radius: 50%; background: var(--warn); }
+.wk-editor, .wk-files, .wk-cm { --wk-height: max(300px, calc(100vh - 420px)); }
+.wk-cm { height: var(--wk-height); border: 1px solid var(--line-strong); border-radius: 14px; overflow: hidden; }
+.wk-cm:focus-within { border-color: var(--accent); }
+.wk-messages:empty { display: none; }
+.wk-messages { display: flex; flex-direction: column; gap: 10px; padding: 0 14px 12px; }
+.wk-messages > * { margin: 0; }
+.wk-messages pre { padding: 0; font-size: 12.5px; }
+
+/* ---------- Settings ---------- */
+.wk-half { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(390px, 1fr)); align-items: start; }
+.wk-half.even { align-items: stretch; }
+.wk-value { max-width: 460px; }
+.setting > .link.small { font-size: 13px; }
+
+@media (max-width: 1080px) {
+  .wk-trend { padding-inline: 16px; }
+  .wk-cards { grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); }
+  .wk-log-head, .wk-log-row { grid-template-columns: 18px 68px 80px minmax(0, 1fr) 46px 126px; gap: 8px; }
+  .wk-log.stored > .wk-log-head, .wk-log.stored .wk-log-row { grid-template-columns: 18px 112px 80px minmax(0, 1fr) 46px 126px; }
+  .wk-editor.files { grid-template-columns: 176px minmax(0, 1fr); }
+}
