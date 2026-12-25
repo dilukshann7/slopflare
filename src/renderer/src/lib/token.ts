@@ -101,6 +101,8 @@ const OTHER: [ByHand['scope'], group: string, use: string, level?: Access][] = [
   ...PHASES.map((p): [ByHand['scope'], string, string] => ['Zone', p.needs, p.title]),
   ['Zone', 'Zone WAF', 'Managed rules'],
   ['Zone', 'Managed headers', 'Managed headers'],
+  ['Zone', 'Sanitize', 'URL normalization'],
+  ['Zone', 'Zone WAF', 'Leaked passwords'],
 ];
 
 const writes = (def: Resource) => !!(def.create || def.edit || def.remove || def.toggle || def.actions);

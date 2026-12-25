@@ -34,7 +34,7 @@ export async function addRule(zone: string, phase: string, rule: Row) {
 }
 
 /** A segmented control that is safe inside a form. */
-function Choice<T extends string>({ label, value, options, onChange }: { label: string; value: T; options: [T, string][]; onChange: (value: T) => void }) {
+export function Choice<T extends string>({ label, value, options, onChange }: { label: string; value: T; options: [T, string][]; onChange: (value: T) => void }) {
   return (
     <div className="segmented" role="group" aria-label={label}>
       {options.map(([id, text]) => <button key={id} type="button" aria-pressed={id === value} onClick={() => onChange(id)}>{text}</button>)}
@@ -79,7 +79,7 @@ export function FormInput({ field, value, onChange }: { field: FieldDef; value: 
 // Codes that name something other than one present-day country or territory, or repeat another code.
 const NOT_COUNTRIES = new Set('AC AN BU CP CQ CS DD DG DY EA EU EZ FX HV IC NH QO RH SU TA TP UK UN VD XA XB YD YU ZR ZZ'.split(' '));
 let countries: [string, string][] | undefined;
-function allCountries(): [string, string][] {
+export function allCountries(): [string, string][] {
   const letters = [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'];
   return (countries ??= [
     ...letters.flatMap((a) => letters.map((b) => a + b)).filter((c) => !NOT_COUNTRIES.has(c) && !['Unknown', c].includes(country(c))).map((c): [string, string] => [c, country(c)]).sort((a, b) => a[1].localeCompare(b[1])),
@@ -137,9 +137,9 @@ function ValueInput({ field, op, values, onChange }: { field: RuleField; op: Con
   );
 }
 
-const blank = (phase: string): Condition => ({ field: fieldsFor(phase).find((f) => f.phases)?.id ?? 'http.request.uri.path', op: 'eq', values: [''] });
+export const blank = (phase: string): Condition => ({ field: fieldsFor(phase).find((f) => f.phases)?.id ?? 'http.request.uri.path', op: 'eq', values: [''] });
 
-function Conditions({ groups, phase, onChange }: { groups: Groups; phase: string; onChange: (groups: Groups) => void }) {
+export function Conditions({ groups, phase, onChange }: { groups: Groups; phase: string; onChange: (groups: Groups) => void }) {
   const change = (g: number, n: number, next: Condition | null) => {
     const group = next ? groups[g].map((c, i) => (i === n ? next : c)) : groups[g].filter((_, i) => i !== n);
     onChange(groups.flatMap((old, i) => (i !== g ? [old] : group.length ? [group] : [])));

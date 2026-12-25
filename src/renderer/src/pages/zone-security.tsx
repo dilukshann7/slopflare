@@ -11,6 +11,7 @@ import { BarList } from '../ui/chart';
 import { ask, Async, Badge, Button, Card, CopyButton, Dialog, Empty, IconButton, SearchBox, Switch } from '../ui/kit';
 import { ResourceCard } from '../ui/resource';
 import { addRule, RuleList, useRules } from '../ui/rule-editor';
+import { LeakedPasswords, SecurityTxt } from './domain-settings';
 import { Parts, type PartProps } from './zone-parts';
 import './rules.css';
 
@@ -26,6 +27,8 @@ export function Security(props: PartProps) {
           ...ZONE.security.map((def) => ({ id: def.id, title: def.title, show: () => (def.id === 'scripts' ? <Scripts def={def} zone={zone} /> : <ResourceCard key={def.id} def={def} zone={zone} />) })),
           { id: 'bots', title: 'Bots', show: () => <Bots zone={zone} /> },
           { id: 'managed', title: 'Managed rules', show: () => <ManagedRules zone={zone} /> },
+          { id: 'leaked-passwords', title: 'Leaked passwords', show: () => <LeakedPasswords zone={zone} /> },
+          { id: 'security-txt', title: 'security.txt', show: () => <SecurityTxt zone={zone} /> },
         ]}
       />
     </div>

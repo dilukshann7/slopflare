@@ -8,7 +8,9 @@ import { num } from '../lib/format';
 import type { WorkerScript, Zone } from '../lib/types';
 import { ask, Async, Button, Card, Dialog, Empty, Field, FormError, IconButton, Switch } from '../ui/kit';
 import { RuleList } from '../ui/rule-editor';
+import { UrlNormalization } from './domain-settings';
 import { Parts, type PartProps } from './zone-parts';
+import { Snippets } from './zone-snippets';
 import './rules.css';
 
 export function Rules(props: PartProps) {
@@ -16,12 +18,14 @@ export function Rules(props: PartProps) {
   return (
     <div className="stack rule-tabs">
       <Parts
-        {...props} list={ZONE.snippets}
+        {...props} list={ZONE.snippets.filter((d) => d.id !== 'snippets')}
         custom={[
           ...PHASES.filter((p) => p.where === 'rules').map((p) => ({ id: p.id, title: p.title, show: () => <RuleList key={p.id} zone={zone} phase={p} /> })),
           { id: 'routes', title: 'Worker routes', show: () => <WorkerRoutes zone={zone} /> },
           { id: 'page-rules', title: 'Page rules', show: () => <PageRules zone={zone} /> },
           { id: 'managed-headers', title: 'Managed headers', show: () => <ManagedHeaders zone={zone} /> },
+          { id: 'snippets', title: 'Snippets', show: () => <Snippets zone={zone} /> },
+          { id: 'url-normalization', title: 'URL normalization', show: () => <UrlNormalization zone={zone} /> },
         ]}
       />
     </div>

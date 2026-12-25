@@ -75,7 +75,7 @@ export function ZonePage({ zoneId, tab = 'analytics', sub }: { zoneId: string; t
           <div className="stack">
             {data.status !== 'active' && <Activation zone={data} />}
             <Tabs tabs={TABS} value={tab} onChange={(t) => go('zones', zoneId, t)} />
-            {tab === 'dns' ? <Dns zone={data} />
+            {tab === 'dns' ? <DnsTab zone={data} part={sub} onPart={open} />
               : tab === 'ssl' ? <Ssl zone={data} part={sub} onPart={open} />
               : tab === 'security' ? <Security zone={data} part={sub} onPart={open} />
               : tab === 'rules' ? <Rules zone={data} part={sub} onPart={open} />

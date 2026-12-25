@@ -1,0 +1,14 @@
+/* Extra settings of a domain: snippets, security.txt, DNS settings and zone transfers. */
+.snippet-back { align-self: flex-start; display: inline-flex; align-items: center; gap: 4px; margin: 0 0 -6px 4px; }
+.rule-table.snippets td:first-child { width: 30%; }
+.rule-table.snippets td:nth-child(3) { white-space: nowrap; }
+.setting > .btn { flex: none; }
+.domain-facts { padding: 6px 20px 20px; }
+.domain-facts .kv-list > div { display: contents; }
+.domain-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); align-items: start; gap: 14px; }
+.domain-note { margin: 8px 14px 14px; }
+.domain-note .row { margin-top: 10px; }
+.part-title { margin: 6px 0 -4px 6px; font-size: 15px; }
+.part-foot { margin: -4px 0 0 20px; }
+.domain-facts .copy-row { margin: -4px 0; }
+.domain-facts > p { margin-bottom: 12px; }

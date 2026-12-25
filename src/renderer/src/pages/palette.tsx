@@ -29,7 +29,7 @@ const PART_ENTRIES: Entry[] = Object.entries(SECTIONS).flatMap(([page, defs]) =>
 
 const TABS: [id: string, label: string, words: string][] = [
   ['analytics', 'Traffic', 'analytics requests visitors bandwidth'],
-  ['dns', 'DNS', 'records nameservers dnssec'],
+  ['dns', 'DNS', 'records nameservers dnssec soa cname flattening'],
   ['ssl', 'SSL/TLS', 'https certificates encryption'],
   ['security', 'Security', 'waf firewall bots page shield'],
   ['rules', 'Rules', 'redirects page rules routes'],

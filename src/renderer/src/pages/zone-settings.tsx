@@ -5,6 +5,7 @@ import { call, CfError, get, useAction, useApi } from '../lib/api';
 import { ago, lines, ttl } from '../lib/format';
 import type { Zone } from '../lib/types';
 import { ask, Button, Card, ErrorBox, Field, Segmented, Switch } from '../ui/kit';
+import { WordPress } from './domain-settings';
 import './zone.css';
 
 export interface Setting {
@@ -158,6 +159,7 @@ export function Speed({ zone }: { zone: Zone }) {
         <div className="stack">
           <Group zone={zone} title="Faster pages" defs={PAGES} />
           <Group zone={zone} title="Images" defs={IMAGES} />
+          <WordPress zone={zone} />
           <Group zone={zone} title="Protection" defs={PROTECTION} />
         </div>
         <div className="stack">

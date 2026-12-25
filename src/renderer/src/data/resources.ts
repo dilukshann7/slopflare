@@ -1,5 +1,6 @@
 import type { Field, Form, Resource, Row, Source } from '../lib/resource.ts';
 import { fromOrigins, fromRules, toOrigins, toRules } from '../lib/access.ts';
+import { acls, detections, peers, tsigs } from './domain.ts';
 
 const pick = (...values: string[]): [string, string][] => values.map((v) => [v, v.replace(/[-_]/g, ' ').replace(/^./, (c) => c.toUpperCase())]);
 const ZONES: Source = { path: '/zones', value: 'id', label: 'name', perPage: 50 };
@@ -747,4 +748,5 @@ export const ZONE = {
   balancing: [balancers, healthchecks, waitingRooms],
   hostnames: [customHostnames, spectrum],
   snippets: [snippets, errorPages],
+  transfers: [peers, acls, tsigs],
 };

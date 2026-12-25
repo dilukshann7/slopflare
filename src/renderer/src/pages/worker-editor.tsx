@@ -13,7 +13,7 @@ import { contentUpload, errorPlace, isBundled, notLiveReason, readOnlyReason, re
 import { ask, Async, Button, Card, Empty } from '../ui/kit';
 import { toast } from '../ui/toast';
 
-const theme = EditorView.theme({
+export const theme = EditorView.theme({
   '&': { height: '100%', fontSize: '13px', backgroundColor: 'var(--panel)', color: 'var(--ink)' },
   '&.cm-focused': { outline: 'none' },
   '.cm-scroller': { fontFamily: 'var(--mono)', lineHeight: '1.6', fontVariantLigatures: 'none' },
@@ -32,8 +32,8 @@ const theme = EditorView.theme({
 }, { dark: false });
 
 /** Marks the line that Cloudflare complained about, until the text changes there. */
-const setWrong = StateEffect.define<number | null>();
-const wrongLine = StateField.define<DecorationSet>({
+export const setWrong = StateEffect.define<number | null>();
+export const wrongLine = StateField.define<DecorationSet>({
   create: () => Decoration.none,
   update(marks, tr) {
     for (const effect of tr.effects) if (effect.is(setWrong)) return effect.value === null ? Decoration.none : Decoration.set(Decoration.line({ class: 'cm-wrong' }).range(effect.value));
@@ -57,12 +57,12 @@ interface Draft {
 }
 
 const isScript = (type: string) => /javascript|json|typescript/.test(type);
-const toDoc = (text: string) => Text.of(text.split(/\r\n?|\n/));
+export const toDoc = (text: string) => Text.of(text.split(/\r\n?|\n/));
 /** The editor works with plain line feeds, so a file with Windows line ends gets them back. */
-const toText = (state: EditorState, original: string) => (/\r\n/.test(original) && !/[^\r]\n/.test(original) ? state.sliceDoc().replaceAll('\n', '\r\n') : state.sliceDoc());
+export const toText = (state: EditorState, original: string) => (/\r\n/.test(original) && !/[^\r]\n/.test(original) ? state.sliceDoc().replaceAll('\n', '\r\n') : state.sliceDoc());
 
 /** Tab indents and Shift+Tab goes back. Ctrl+M gives Tab its usual meaning again. */
-const indent = (back: boolean) => ({ state, dispatch }: EditorView) => {
+export const indent = (back: boolean) => ({ state, dispatch }: EditorView) => {
   if (state.readOnly) return false;
   if (!back && state.selection.ranges.every((r) => r.empty)) {
     dispatch(state.update(state.replaceSelection('  '), { scrollIntoView: true, userEvent: 'input' }));
