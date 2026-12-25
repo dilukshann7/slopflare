@@ -98,7 +98,7 @@ function TriggerDialog({ id, zone, setup, onClose }: PartProps & { id?: string; 
     if (!wrong) save.mutate({ seen: setup, dialog: true, done: start ? 'Trigger saved' : 'Trigger added', change: (c) => { c.triggers[id ?? newId(c)] = next; } });
   };
   return (
-    <Dialog wide title={start ? `Edit ${start.name}` : 'Add trigger'} onClose={onClose} onSubmit={submit} footer={<><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={save.isPending}>{start ? saveLabel(setup) : 'Add trigger'}</Button></>}>
+    <Dialog wide title={start ? `Edit ${start.name}` : 'Add trigger'} stay={save.isPending} onClose={() => { if (!save.isPending) onClose(); }} onSubmit={submit} footer={<><Button disabled={save.isPending} onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={save.isPending}>{start ? saveLabel(setup) : 'Add trigger'}</Button></>}>
       <p className="muted">{start ? (users.length ? `Decides when ${listed(users)} ${users.length === 1 ? 'runs' : 'run'}.` : 'No tool uses it yet.') : 'Afterwards, choose the trigger in a tool. Until then, nothing happens.'}</p>
       <div className="cols">
         <Field label="Name"><input value={trigger.name} placeholder="Newsletter sign-up" onChange={(e) => setTrigger((t) => ({ ...t, name: e.target.value }))} /></Field>
@@ -299,7 +299,7 @@ function VariableDialog({ id, zone, setup, onClose }: PartProps & { id?: string;
     });
   };
   return (
-    <Dialog title={start ? `Edit ${start.name}` : 'Add variable'} onClose={onClose} onSubmit={submit} footer={<><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={save.isPending}>{start ? saveLabel(setup) : 'Add variable'}</Button></>}>
+    <Dialog title={start ? `Edit ${start.name}` : 'Add variable'} stay={save.isPending} onClose={() => { if (!save.isPending) onClose(); }} onSubmit={submit} footer={<><Button disabled={save.isPending} onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={save.isPending}>{start ? saveLabel(setup) : 'Add variable'}</Button></>}>
       <Field label="Name"><input value={name} placeholder="Shop currency" onChange={(e) => setName(e.target.value)} /></Field>
       {!start && (
         <Field label="Kind" hint={type === 'secret' ? 'For keys and tokens. Cloudflare does not show the value again.' : type === 'worker' ? 'A Worker of yours works out the value for every event.' : 'Everybody with access to Zaraz can read it.'}>

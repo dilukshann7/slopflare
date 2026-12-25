@@ -232,7 +232,7 @@ function AddMany({ domains, onClose }: { domains: string[]; onClose: () => void 
     </Dialog>
   );
   return (
-    <Dialog wide title="Add many suppressions" onClose={onClose} onSubmit={() => !add.isPending && submit()} footer={<><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={add.isPending}>Add {found.length ? `${num(found.length)} ${found.length === 1 ? 'address' : 'addresses'}` : 'addresses'}</Button></>}>
+    <Dialog wide title="Add many suppressions" stay={add.isPending} onClose={() => { if (!add.isPending) onClose(); }} onSubmit={() => !add.isPending && submit()} footer={<><Button disabled={add.isPending} onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={add.isPending}>Add {found.length ? `${num(found.length)} ${found.length === 1 ? 'address' : 'addresses'}` : 'addresses'}</Button></>}>
       <p className="muted">These addresses get no mail from this account any more. An address that is on the list already gets the note and the end that you choose here.</p>
       <Field label="Addresses" hint={`One on each line, or a CSV file.${without.length ? ` ${num(without.length)} ${without.length === 1 ? 'line has' : 'lines have'} no address and ${without.length === 1 ? 'is' : 'are'} left out: ${without.slice(0, 3).join(', ').slice(0, 120)}` : ''}`}><textarea rows={8} className="mono" value={text} spellCheck={false} placeholder={'mia@example.net\nlee@example.org'} onChange={(e) => setText(e.target.value)} /></Field>
       <Field label="Or read them from a file"><input type="file" accept=".txt,.csv,.tsv" onChange={async (e) => { const file = e.target.files?.[0]; if (file) setText(await file.text()); }} /></Field>

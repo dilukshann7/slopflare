@@ -153,7 +153,7 @@ function LimitsDialog({ row: given, running, path, load, refresh, onClose }: { r
     save.mutate(body, { onError: (e) => fail(e.message) });
   };
   return (
-    <Dialog title="Edit limits" onClose={onClose} onSubmit={submit} footer={<><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={save.isPending}>Save limits</Button></>}>
+    <Dialog title="Edit limits" stay={save.isPending} onClose={() => { if (!save.isPending) onClose(); }} onSubmit={submit} footer={<><Button disabled={save.isPending} onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={save.isPending}>Save limits</Button></>}>
       <Field label="Instances at most" hint="You pay for the time that instances run, so a higher limit can cost more."><input inputMode="numeric" value={max} onChange={(e) => setMax(e.target.value)} /></Field>
       <Field label="Time for a clean end, in seconds" hint="With 0, a busy instance is stopped as soon as a new version replaces it. At most 604,800, which is one week."><input inputMode="numeric" value={grace} onChange={(e) => setGrace(e.target.value)} /></Field>
       <FormError error={problem.text} attempt={problem.attempt} />
@@ -328,7 +328,7 @@ function RegistryDialog({ onClose }: { onClose: () => void }) {
   };
 
   return (
-    <Dialog title="Add registry" onClose={onClose} onSubmit={submit} footer={<><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={save.isPending} disabled={!choices.data}>Add registry</Button></>}>
+    <Dialog title="Add registry" stay={save.isPending} onClose={() => { if (!save.isPending) onClose(); }} onSubmit={submit} footer={<><Button disabled={save.isPending} onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={save.isPending} disabled={!choices.data}>Add registry</Button></>}>
       <p className="muted">Containers can then load private images from it. Public images of Docker Hub need no setup.</p>
       <Field label="Provider"><select value={kind} onChange={(e) => { setKind(e.target.value as RegistryKind); setHost(''); }}>{Object.entries(REGISTRIES).map(([id, r]) => <option key={id} value={id}>{r.label}</option>)}</select></Field>
       {!words.domain && <Field label="Address" hint="Without https:// and without the name of an image"><input className="mono" value={host} placeholder={kind === 'ECR' ? '123456789012.dkr.ecr.us-east-1.amazonaws.com' : 'europe-docker.pkg.dev'} spellCheck={false} onChange={(e) => setHost(e.target.value.trim())} /></Field>}

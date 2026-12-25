@@ -107,7 +107,7 @@ function ConfigDialog({ zone, config: opened, onClose }: { zone: Zone; config?: 
     save.mutate({ body, keys: changed ? keys : undefined });
   };
   return (
-    <Dialog wide title={config ? `Edit ${config.title}` : 'Add token configuration'} onClose={onClose} onSubmit={submit} footer={<><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={save.isPending}>{config ? 'Save' : 'Add configuration'}</Button></>}>
+    <Dialog wide title={config ? `Edit ${config.title}` : 'Add token configuration'} stay={save.isPending} onClose={() => { if (!save.isPending) onClose(); }} onSubmit={submit} footer={<><Button disabled={save.isPending} onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={save.isPending}>{config ? 'Save' : 'Add configuration'}</Button></>}>
       <div className="shield-two">
         <Field label="Name"><input value={title} maxLength={50} autoComplete="off" placeholder="Customer sign-in" onChange={(e) => { setProblem(''); setTitle(e.target.value); }} /></Field>
         <Field label="Description (optional)"><input value={description} maxLength={500} autoComplete="off" onChange={(e) => setDescription(e.target.value)} /></Field>
@@ -203,7 +203,7 @@ function RuleDialog({ zone, rule: opened, configs, onClose }: { zone: Zone; rule
   const covered = operations.data?.filter((o) => hosts.includes(o.host)) ?? [];
   const left = covered.filter((o) => !excluded.includes(o.operation_id)).length;
   return (
-    <Dialog wide title={rule ? `Edit ${rule.title}` : 'Add token rule'} onClose={onClose} onSubmit={submit} footer={<><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={save.isPending}>{rule ? 'Save' : 'Add rule'}</Button></>}>
+    <Dialog wide title={rule ? `Edit ${rule.title}` : 'Add token rule'} stay={save.isPending} onClose={() => { if (!save.isPending) onClose(); }} onSubmit={submit} footer={<><Button disabled={save.isPending} onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={save.isPending}>{rule ? 'Save' : 'Add rule'}</Button></>}>
       <div className="shield-two">
         <Field label="Name"><input value={title} maxLength={50} autoComplete="off" placeholder="Signed-in customers only" onChange={(e) => { setProblem(''); setTitle(e.target.value); }} /></Field>
         <Field label="Description (optional)"><input value={description} maxLength={500} autoComplete="off" onChange={(e) => setDescription(e.target.value)} /></Field>

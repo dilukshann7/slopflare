@@ -132,7 +132,7 @@ function PolicyDialog({ zone, record: opened, reports, onClose }: { zone: Zone; 
   }, { success: 'Policy changed', refresh: useRefresh(zone), needs: 'DNS', inline: true, onDone: onClose });
   const ready = policy !== now && (!stricter || sure);
   return (
-    <Dialog title="Change policy" onClose={onClose} onSubmit={() => ready && !save.isPending && save.mutate()} footer={<><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={save.isPending} disabled={!ready}>Change policy</Button></>}>
+    <Dialog title="Change policy" stay={save.isPending} onClose={() => { if (!save.isPending) onClose(); }} onSubmit={() => ready && !save.isPending && save.mutate()} footer={<><Button disabled={save.isPending} onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={save.isPending} disabled={!ready}>Change policy</Button></>}>
       <fieldset className="em-policies">
         <legend>What other mail servers do with messages from @{zone.name} that fail the check</legend>
         {POLICIES.map((p) => (

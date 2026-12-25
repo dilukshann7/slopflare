@@ -130,9 +130,9 @@ function AddDomain({ accountId, onClose }: { accountId: string; onClose: () => v
   return (
     <Dialog
       title="Add a domain"
-      onClose={onClose}
+      stay={add.isPending} onClose={() => { if (!add.isPending) onClose(); }}
       onSubmit={() => add.mutate()}
-      footer={<><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={add.isPending} disabled={!/^[^\s/]+\.[^\s/.]+$/.test(domain)}>Add domain</Button></>}
+      footer={<><Button disabled={add.isPending} onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={add.isPending} disabled={!/^[^\s/]+\.[^\s/.]+$/.test(domain)}>Add domain</Button></>}
     >
       <Field label="Domain" hint="You must own it. It keeps working as before until you change its nameservers.">
         <input value={name} placeholder="example.com" spellCheck={false} onChange={(e) => setName(e.target.value)} />

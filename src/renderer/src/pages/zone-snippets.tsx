@@ -186,7 +186,7 @@ function NewDialog({ zone, onClose }: { zone: Zone; onClose: () => void }) {
     });
   }, { success: 'Snippet added. It does not run yet.', refresh: [keyOf(zone)], onDone: () => { onClose(); open(zone, name.trim()); }, needs: NEEDS, inline: true });
   return (
-    <Dialog title="Add snippet" onClose={onClose} onSubmit={() => create.mutate()} footer={<><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={create.isPending}>Add snippet</Button></>}>
+    <Dialog title="Add snippet" stay={create.isPending} onClose={() => { if (!create.isPending) onClose(); }} onSubmit={() => create.mutate()} footer={<><Button disabled={create.isPending} onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={create.isPending}>Add snippet</Button></>}>
       <Field label="Name" hint="Lowercase letters, numbers and underscores. It cannot be changed later."><input className="mono" value={name} placeholder="add_security_headers" spellCheck={false} autoComplete="off" onChange={(e) => setName(e.target.value)} /></Field>
       <Field label="Start with" hint="You change the code in the next step.">
         <select value={starter} onChange={(e) => setStarter(e.target.value as typeof starter)}>
@@ -208,6 +208,7 @@ function RuleDialog({ zone, name, rule, onClose }: { zone: Zone; name: string; r
   const options = { refresh: [keyOf(zone)], onDone: onClose, needs: NEEDS, inline: true };
   const save = useAction((next: SnippetRule) => saveRule(zone, rule ?? null, next), { ...options, success: (next) => (next.enabled ? `${name} runs now` : 'Rule saved') });
   const drop = useAction(() => saveRule(zone, rule!, null), { ...options, success: `${name} no longer runs` });
+  const busy = save.isPending || drop.isPending;
   const submit = async () => {
     const problem = when.problem();
     setError(problem ?? '');
@@ -225,12 +226,12 @@ function RuleDialog({ zone, name, rule, onClose }: { zone: Zone; name: string; r
   };
   return (
     <Dialog
-      wide title={rule ? `Edit when ${name} runs` : `Choose when ${name} runs`} onClose={onClose} onSubmit={submit}
+      wide title={rule ? `Edit when ${name} runs` : `Choose when ${name} runs`} stay={busy} onClose={() => { if (!busy) onClose(); }} onSubmit={submit}
       footer={
         <>
-          {rule && <Button kind="danger" className="left" busy={drop.isPending} onClick={askDrop}>Remove rule</Button>}
-          <Button onClick={onClose}>Cancel</Button>
-          <Button type="submit" kind="primary" busy={save.isPending}>Save rule</Button>
+          {rule && <Button kind="danger" className="left" busy={drop.isPending} disabled={busy} onClick={askDrop}>Remove rule</Button>}
+          <Button disabled={busy} onClick={onClose}>Cancel</Button>
+          <Button type="submit" kind="primary" busy={save.isPending} disabled={busy}>Save rule</Button>
         </>
       }
     >

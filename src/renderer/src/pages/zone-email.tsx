@@ -131,10 +131,10 @@ function RecordsDialog({ zone, enable, onClose }: { zone: Zone; enable: boolean;
     <Dialog
       wide
       title={enable ? `Turn on email routing for ${zone.name}` : 'DNS records for email routing'}
-      onClose={onClose}
+      stay={turnOn.isPending} onClose={() => { if (!turnOn.isPending) onClose(); }}
       onSubmit={() => turnOn.mutate()}
       footer={enable
-        ? others.length ? <><Button onClick={onClose}>Cancel</Button><Button kind="primary" onClick={() => go('zones', zone.id, 'dns')}>Open DNS</Button></> : <><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={turnOn.isPending} disabled={!needed.data || mail.isPending}>Add records and turn on</Button></>
+        ? others.length ? <><Button onClick={onClose}>Cancel</Button><Button kind="primary" onClick={() => go('zones', zone.id, 'dns')}>Open DNS</Button></> : <><Button disabled={turnOn.isPending} onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={turnOn.isPending} disabled={!needed.data || mail.isPending}>Add records and turn on</Button></>
         : <Button kind="primary" onClick={onClose}>Close</Button>}
     >
       {enable && others.length > 0 && (
@@ -173,7 +173,7 @@ function Rules({ zone }: { zone: Zone }) {
   const rules = useApi(key, () => getAll<Rule>(path));
   const catchAll = useApi(catchKey, () => get<Rule>(`${path}/catch_all`));
   const addresses = useApi(addressKey, () => getAll<Address>(`/accounts/${account.id}/email/routing/addresses`));
-  const [editing, setEditing] = useState<Rule | 'new' | 'catch-all' | null>(null);
+  const [editing, setEditing] = useState<Rule | 'new' | null>(null);
   const [adding, setAdding] = useState(false);
 
   const ruleId = (r: Rule) => enc(r.id ?? r.tag ?? '');
@@ -219,7 +219,7 @@ function Rules({ zone }: { zone: Zone }) {
                       <td><strong className="label">All other addresses</strong><div className="small muted">{byWorker(rest) ? 'Change this rule in the configuration of its Worker' : 'Catch-all'}</div></td>
                       <td className="break">{rest.enabled ? describe(rest) : <span className="muted">Refused</span>}</td>
                       <td><Switch label="Rule for all other addresses" checked={rest.enabled === true} disabled={save.isPending || byWorker(rest)} onChange={(enabled) => save.mutate({ rule: rest, change: { enabled } })} /></td>
-                      <td className="end"><IconButton label="Edit the rule for all other addresses" disabled={byWorker(rest)} onClick={() => setEditing('catch-all')}><Pencil size={14} /></IconButton><span className="icon-gap" /></td>
+                      <td className="end"><IconButton label="Edit the rule for all other addresses" disabled={byWorker(rest)} onClick={() => setEditing(rest)}><Pencil size={14} /></IconButton><span className="icon-gap" /></td>
                     </tr>
                   )}
                 </tbody>
@@ -253,10 +253,10 @@ function Rules({ zone }: { zone: Zone }) {
           )}
         </Async>
       </Card>
-      {editing && (editing !== 'catch-all' || rest) && (
+      {editing && (
         <RuleDialog
-          zone={zone} rule={editing === 'new' ? null : editing === 'catch-all' ? rest! : editing} inboxes={addresses.data?.filter((a) => a.verified) ?? []} busy={save.isPending || add.isPending}
-          onSave={(change) => (editing === 'new' ? add.mutate(change) : save.mutate({ rule: editing === 'catch-all' ? rest! : editing, change }))} onClose={() => setEditing(null)}
+          zone={zone} rule={editing === 'new' ? null : editing} inboxes={addresses.data?.filter((a) => a.verified) ?? []} busy={save.isPending || add.isPending}
+          onSave={(change) => (editing === 'new' ? add.mutate(change) : save.mutate({ rule: editing, change }))} onClose={() => setEditing(null)}
         />
       )}
       {adding && <InboxDialog onClose={() => setAdding(false)} />}
@@ -290,9 +290,10 @@ function RuleDialog({ zone, rule, inboxes, busy, onSave, onClose }: { zone: Zone
   return (
     <Dialog
       title={all ? 'All other addresses' : rule ? `Edit ${address}` : 'Add address'}
-      onClose={onClose}
+      stay={busy}
+      onClose={() => { if (!busy) onClose(); }}
       onSubmit={() => ready && submit()}
-      footer={<><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={busy} disabled={!ready}>{rule ? 'Save rule' : 'Add address'}</Button></>}
+      footer={<><Button disabled={busy} onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={busy} disabled={!ready}>{rule ? 'Save rule' : 'Add address'}</Button></>}
     >
       {all ? <p className="muted">What happens to mail for an address at {zone.name} that has no rule of its own, while the switch in the list is on.</p> : (
         <Field label="Address" hint={local.includes('@') ? undefined : `@${zone.name}`}><input className="mono" value={from} placeholder="hello" spellCheck={false} onChange={(e) => setFrom(e.target.value)} /></Field>
@@ -315,7 +316,7 @@ function InboxDialog({ onClose }: { onClose: () => void }) {
   const [email, setEmail] = useState('');
   const add = useAction(() => call({ method: 'POST', path: `/accounts/${account.id}/email/routing/addresses`, body: { email: email.trim() } }), { success: 'Inbox added. Open the link that Cloudflare sent to it.', refresh: [['email-addresses', account.id]], onDone: onClose, needs: 'Email Routing Addresses' });
   return (
-    <Dialog title="Add inbox" onClose={onClose} onSubmit={() => add.mutate()} footer={<><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={add.isPending} disabled={!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())}>Add inbox</Button></>}>
+    <Dialog title="Add inbox" stay={add.isPending} onClose={() => { if (!add.isPending) onClose(); }} onSubmit={() => add.mutate()} footer={<><Button disabled={add.isPending} onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={add.isPending} disabled={!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())}>Add inbox</Button></>}>
       <Field label="Email address" hint="Cloudflare sends a message with a link to this address. Mail is forwarded only after the link has been opened.">
         <input type="email" value={email} placeholder="you@example.net" spellCheck={false} onChange={(e) => setEmail(e.target.value)} />
       </Field>

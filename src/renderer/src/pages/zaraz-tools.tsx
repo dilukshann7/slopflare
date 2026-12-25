@@ -127,8 +127,8 @@ function AddDialog({ zone, setup, onClose }: PartProps & { onClose: () => void }
   const reach = kind.to ? `sends data about your visitors to ${kind.to}` : 'runs in the browser of every visitor';
   return (
     <Dialog
-      key={pick.name} title={`Add ${pick.name}`} onClose={onClose} onSubmit={submit}
-      footer={<><Button className="left" onClick={() => { setPick(null); setValues({}); setContent(''); setAgreed({}); setProblem(undefined); save.reset(); }}><ChevronLeft size={14} /> Other tools</Button><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={save.isPending}>Add tool</Button></>}
+      key={pick.name} title={`Add ${pick.name}`} stay={save.isPending} onClose={() => { if (!save.isPending) onClose(); }} onSubmit={submit}
+      footer={<><Button className="left" disabled={save.isPending} onClick={() => { setPick(null); setValues({}); setContent(''); setAgreed({}); setProblem(undefined); save.reset(); }}><ChevronLeft size={14} /> Other tools</Button><Button disabled={save.isPending} onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={save.isPending}>Add tool</Button></>}
     >
       <p className="muted">{setup.live ? `As soon as you add it, it ${reach} on every page view.` : `It is added to your draft. After you publish, it ${reach} on every page view.`}</p>
       <Field label="Name" hint="Only you see it."><input value={name} onChange={(e) => setName(e.target.value)} /></Field>
@@ -241,7 +241,7 @@ function ToolDialog({ id, zone, setup, onClose }: PartProps & { id: string; onCl
   };
 
   return (
-    <Dialog wide title={`Edit ${start.name}`} onClose={onClose} onSubmit={submit} footer={<><Button className="left" onClick={() => dashboard(zone)}><ArrowUpRight size={14} /> More in the dashboard</Button><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={save.isPending}>{saveLabel(setup)}</Button></>}>
+    <Dialog wide title={`Edit ${start.name}`} stay={save.isPending} onClose={() => { if (!save.isPending) onClose(); }} onSubmit={submit} footer={<><Button className="left" onClick={() => dashboard(zone)}><ArrowUpRight size={14} /> More in the dashboard</Button><Button disabled={save.isPending} onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={save.isPending}>{saveLabel(setup)}</Button></>}>
       <div className="cols">
         <Field label="Name"><input value={tool.name} onChange={(e) => edit((t) => { t.name = e.target.value; })} /></Field>
         <PurposeField consent={config.consent} value={tool} onChange={setConsent} />

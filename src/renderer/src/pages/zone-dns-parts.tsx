@@ -130,7 +130,7 @@ function SoaDialog({ path, settingsKey, soa, onClose }: { path: string; settings
   };
   const set = (name: keyof SoaForm, value: string) => setForm({ ...form, [name]: value });
   return (
-    <Dialog wide title="Edit SOA record" onClose={onClose} onSubmit={submit} footer={<><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={save.isPending}>Save SOA record</Button></>}>
+    <Dialog wide title="Edit SOA record" stay={save.isPending} onClose={() => { if (!save.isPending) onClose(); }} onSubmit={submit} footer={<><Button disabled={save.isPending} onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={save.isPending}>Save SOA record</Button></>}>
       <div className="domain-fields">
         <Field label="First nameserver (optional)" hint="Empty: Cloudflare chooses one."><input className="mono" value={form.mname} placeholder="ns1.example.com" spellCheck={false} onChange={(e) => set('mname', e.target.value)} /></Field>
         <Field label="Contact" hint="Email address. Everyone can see it."><input value={form.rname} placeholder="dns@example.com" spellCheck={false} onChange={(e) => set('rname', e.target.value)} /></Field>
@@ -303,6 +303,7 @@ function LinkDialog({ zone, path, queryKey, config, peers, direction, onClose }:
     await current();
     return call({ method: 'DELETE', path });
   }, { ...options, success: 'Peers removed' });
+  const busy = save.isPending || remove.isPending;
   const submit = () => {
     if (!old || refresh !== before || [...chosen].sort().join() !== [...old.peers].sort().join()) return save.mutate();
     toast.ok('Nothing was changed');
@@ -311,14 +312,14 @@ function LinkDialog({ zone, path, queryKey, config, peers, direction, onClose }:
   const all = [...peers, ...chosen.filter((id) => !peers.some((p) => p.id === id)).map((id): Peer => ({ id, name: id }))];
   return (
     <Dialog
-      title={incoming ? 'Copy the records from' : 'Peers of this domain'} onClose={onClose} onSubmit={submit}
+      title={incoming ? 'Copy the records from' : 'Peers of this domain'} stay={busy} onClose={() => { if (!busy) onClose(); }} onSubmit={submit}
       footer={
         <>
-          {old && !incoming && <Button kind="danger" className="left" busy={remove.isPending} onClick={async () => {
+          {old && !incoming && <Button kind="danger" className="left" busy={remove.isPending} disabled={busy} onClick={async () => {
             if (await ask({ title: 'Remove all peers from this domain?', body: 'Cloudflare no longer tells them about changes. The peers stay in the list of the account.', action: 'Remove peers' })) remove.mutate();
           }}>Remove all</Button>}
-          <Button onClick={onClose}>Cancel</Button>
-          <Button type="submit" kind="primary" busy={save.isPending} disabled={!all.length}>Save peers</Button>
+          <Button disabled={busy} onClick={onClose}>Cancel</Button>
+          <Button type="submit" kind="primary" busy={save.isPending} disabled={busy || !all.length}>Save peers</Button>
         </>
       }
     >

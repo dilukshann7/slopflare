@@ -183,7 +183,7 @@ export function TestEmail({ zone, onClose }: { /** Offers only the domains below
   }
   const ready = !!domains.length && !limits.isPending;
   return (
-    <Dialog title="Send a test email" onClose={onClose} onSubmit={() => ready && !send.isPending && submit()} footer={<><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={send.isPending} disabled={!ready}>Send test email</Button></>}>
+    <Dialog title="Send a test email" stay={send.isPending} onClose={() => { if (!send.isPending) onClose(); }} onSubmit={() => ready && !send.isPending && submit()} footer={<><Button disabled={send.isPending} onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={send.isPending} disabled={!ready}>Send test email</Button></>}>
       <Async<unknown> query={zone ? own : all} rows={3} bare needs="Email Sending Read">
         {() => !domains.length ? (
           <div className="stack tight">

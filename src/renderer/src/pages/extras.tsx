@@ -5,13 +5,17 @@ import { SECTIONS } from '../data/resources';
 import { useAccount } from '../lib/account';
 import { bridge, call, copy, enc, explainText, get, graphql, useAction, useApi } from '../lib/api';
 import { ago, dash, dateTime, num, percent } from '../lib/format';
+import { useOrganization } from '../lib/organization';
 import type { Row } from '../lib/resource';
 import { BarList } from '../ui/chart';
 import { Figures, Tile } from '../ui/figures';
 import { Async, Badge, Button, Card, CopyButton, Empty, ErrorBox, Field, SearchBox } from '../ui/kit';
 import { useResource } from '../ui/resource';
 import { toast } from '../ui/toast';
+import { AddPage, LoginLook, SigningKeys } from './access-pages';
+import { AddLogo, MatchWarning } from './brand';
 import { AddRegistry, ContainerUsage } from './containers';
+import { TunnelHealth } from './magic';
 import { OpenPlatforms, PlatformsIntro } from './platforms';
 import { QueueOverview } from './queue-messages';
 import { RedirectSwitches } from './redirects';
@@ -149,21 +153,14 @@ function VectorCounts() {
 
 /* ---------- Zero Trust ---------- */
 
-interface Organization {
-  auth_domain?: string;
-  name?: string;
-}
-
-const useOrganization = () => {
-  const account = useAccount();
-  return useApi(['access-organization', account.id], () => get<Organization | null>(`/accounts/${account.id}/access/organizations`));
-};
-
 /** Until Zero Trust is set up, every Access list answers with the same error. */
 function ZeroTrustGate({ children }: { children: ReactNode }) {
   const { data, error, isPending } = useOrganization();
   const missing = data === null || (!!error && (error.status === 404 || /not[_ ]enabled/i.test(error.message)));
-  if (isPending) return <Async query={{ data: undefined, error: null, refetch: () => {} }} bare>{() => null}</Async>;
+  // Parts of the page ask for the same. After a refusal that starts a new attempt, which must not take the page away again.
+  const [open, setOpen] = useState(false);
+  if (!isPending && !missing && !open) setOpen(true);
+  if (isPending && !open) return <Async query={{ data: undefined, error: null, refetch: () => {} }} bare>{() => null}</Async>;
   if (!missing) return children;
   return (
     <Card>
@@ -433,11 +430,15 @@ export const EXTRA: Record<string, Extra> = {
   'stream/videos': { toolbar: UploadVideo, above: () => <><VideoUploads /><StreamUsage /></> },
   'ai-gateway/ai-gateway': { below: GatewayRequests },
   'vectorize/vectorize': { below: VectorCounts },
-  'access/apps': { above: TeamDomain },
-  'access/login-methods': { above: LoginAddress },
+  'access/apps': { above: TeamDomain, below: SigningKeys },
+  'access/login-methods': { above: LoginAddress, below: LoginLook },
+  'access/block-pages': { toolbar: AddPage },
   'firewall/lists': { below: Redirects },
   'turnstile/turnstile': { below: TurnstileCode },
   'insights/insights': { toolbar: ScanButton, above: InsightSummary },
+  'brand/logos': { toolbar: AddLogo },
+  'network/gre': { above: () => <TunnelHealth kind="gre" /> },
+  'network/ipsec': { above: () => <TunnelHealth kind="ipsec" /> },
   'billing/subscriptions': { toolbar: OpenBilling },
   'billing/usage': { toolbar: OpenBilling, above: UsageTotal },
   'billing/bills': { toolbar: OpenBilling },
@@ -447,7 +448,7 @@ export const EXTRA: Record<string, Extra> = {
 };
 
 /** The same above the list that belongs to one item, by "page/resource/list". */
-export const CHILD_EXTRA: Record<string, ComponentType<{ parent: Row }>> = { 'firewall/lists/items': RedirectsOfList, 'queues/queues/consumers': QueueOverview };
+export const CHILD_EXTRA: Record<string, ComponentType<{ parent: Row }>> = { 'firewall/lists/items': RedirectsOfList, 'queues/queues/consumers': QueueOverview, 'brand/watched/domains': MatchWarning, 'brand/logos/pages': MatchWarning };
 
 /** Pages that make sense only after something was set up in Cloudflare. */
 export const GATES: Record<string, ComponentType<{ children: ReactNode }>> = { access: ZeroTrustGate };

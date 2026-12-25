@@ -12,6 +12,8 @@ import { ask, Async, Badge, Button, Card, CopyButton, Dialog, Empty, IconButton,
 import { ResourceCard } from '../ui/resource';
 import { addRule, RuleList, useRules } from '../ui/rule-editor';
 import { LeakedPasswords, SecurityTxt } from './domain-settings';
+import { LookupLink } from './lookup';
+import { PayPerCrawl } from './pay-per-crawl';
 import { Parts, type PartProps } from './zone-parts';
 import './rules.css';
 
@@ -25,7 +27,9 @@ export function Security(props: PartProps) {
           { id: 'events', title: 'Events', show: () => <Events zone={zone} /> },
           ...PHASES.filter((p) => p.where === 'security').map((p) => ({ id: p.id, title: p.title, show: () => <RuleList key={p.id} zone={zone} phase={p} /> })),
           ...ZONE.security.map((def) => ({ id: def.id, title: def.title, show: () => (def.id === 'scripts' ? <Scripts def={def} zone={zone} /> : <ResourceCard key={def.id} def={def} zone={zone} />) })),
-          { id: 'bots', title: 'Bots', show: () => <Bots zone={zone} /> },
+          { id: 'bots', title: 'Bots', show: () => <><Bots zone={zone} /><p className="ai-quiet">AI companies can also pay for reading your pages. <button type="button" className="link go" onClick={() => props.onPart('pay-per-crawl')}>Open pay per crawl</button></p></> },
+          // Few domains can use it, so it is reached from the bots and from the search.
+          ...(props.part === 'pay-per-crawl' ? [{ id: 'pay-per-crawl', title: 'Pay per crawl', show: () => <PayPerCrawl zone={zone} /> }] : []),
           { id: 'managed', title: 'Managed rules', show: () => <ManagedRules zone={zone} /> },
           { id: 'leaked-passwords', title: 'Leaked passwords', show: () => <LeakedPasswords zone={zone} /> },
           { id: 'security-txt', title: 'security.txt', show: () => <SecurityTxt zone={zone} /> },
@@ -160,8 +164,8 @@ function Events({ zone }: { zone: Zone }) {
                   <dt>Action</dt><dd><Badge status={toneOf(open)} label={actionOf(open)} /></dd>
                   <dt>Time</dt><dd>{dateTime(open.datetime)}</dd>
                   <dt>Found by</dt><dd>{sourceOf(open)}</dd>
-                  <dt>IP address</dt><dd className="row"><span className="mono">{open.clientIP}</span><CopyButton text={open.clientIP} label="Copy IP address" /></dd>
-                  <dt>Network</dt><dd>{open.clientAsn ? `AS${open.clientAsn}` : dash}</dd>
+                  <dt>IP address</dt><dd className="row"><LookupLink value={open.clientIP} /><CopyButton text={open.clientIP} label="Copy IP address" /></dd>
+                  <dt>Network</dt><dd>{open.clientAsn ? <LookupLink value={`AS${open.clientAsn}`} /> : dash}</dd>
                   <dt>Country</dt><dd>{countryOf(open)}</dd>
                   <dt>Request</dt><dd className="mono">{open.clientRequestHTTPHost}{open.clientRequestPath}{open.clientRequestQuery}</dd>
                   <dt>User agent</dt><dd>{open.userAgent || 'None sent'}</dd>

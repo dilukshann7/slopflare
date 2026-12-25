@@ -82,7 +82,7 @@ function AddIdentifier({ zone, others, configs, onClose }: { zone: Zone; others:
   };
   const noConfig = type === 'jwt' && !configs.length;
   return (
-    <Dialog title="Add identifier" onClose={onClose} onSubmit={submit} footer={<><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={save.isPending} disabled={noConfig}>Add identifier</Button></>}>
+    <Dialog title="Add identifier" stay={save.isPending} onClose={() => { if (!save.isPending) onClose(); }} onSubmit={submit} footer={<><Button disabled={save.isPending} onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={save.isPending} disabled={noConfig}>Add identifier</Button></>}>
       <Segmented label="Where it is" options={Object.entries(KINDS) as [Identifier['type'], string][]} value={type} onChange={(t) => { setType(t); setProblem(''); }} />
       {noConfig ? <p className="muted">This needs a token configuration. Add one under JWT checks first.</p> : (
         <>

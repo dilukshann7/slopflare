@@ -114,7 +114,7 @@ function UploadDialog({ zone, onClose, onDone }: { zone: Zone; onClose: () => vo
     save.mutate();
   };
   return (
-    <Dialog wide title="Upload schema" onClose={onClose} onSubmit={submit} footer={<><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={save.isPending}>Upload schema</Button></>}>
+    <Dialog wide title="Upload schema" stay={save.isPending} onClose={() => { if (!save.isPending) onClose(); }} onSubmit={submit} footer={<><Button disabled={save.isPending} onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={save.isPending}>Upload schema</Button></>}>
       <p className="muted">An OpenAPI 3.0 document, as JSON or YAML. It is not used for checks until you switch it on.{room && ` Your plan can use ${room[1]} schemas at a time, with ${room[2]} together.`}</p>
       <Field label="File"><input type="file" accept=".json,.yaml,.yml" onChange={(e) => load(e.target.files?.[0])} /></Field>
       <Field label="Or paste the schema"><textarea rows={9} value={text} spellCheck={false} onChange={(e) => { setProblem(''); setText(e.target.value); }} /></Field>

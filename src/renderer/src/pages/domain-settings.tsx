@@ -165,7 +165,7 @@ function SecurityDialog({ path, zone, file, load, onClose }: { path: string; zon
     <Field key={name} label={name === 'contact' ? label : `${label} (optional)`} hint={hint}><textarea rows={2} value={form[name]} placeholder={placeholder.replace('example.com', zone.name)} spellCheck={false} onChange={(e) => set(name, e.target.value)} /></Field>
   );
   return (
-    <Dialog wide title={old ? 'Edit security.txt' : 'Set up security.txt'} onClose={onClose} onSubmit={submit} footer={<><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={save.isPending}>Save file</Button></>}>
+    <Dialog wide title={old ? 'Edit security.txt' : 'Set up security.txt'} stay={save.isPending} onClose={() => { if (!save.isPending) onClose(); }} onSubmit={submit} footer={<><Button disabled={save.isPending} onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={save.isPending}>Save file</Button></>}>
       <p className="muted">{old?.enabled ? 'The file is public, so changes are visible to everyone at once.' : 'The file is saved, but it is not public until you turn it on.'}</p>
       {area(SECURITY_LISTS[0])}
       <div className="domain-fields">

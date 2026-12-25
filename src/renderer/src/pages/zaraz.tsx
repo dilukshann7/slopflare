@@ -115,7 +115,7 @@ function PublishDialog({ zone, setup, list, onClose }: PartProps & { list?: Chan
   const [note, setNote] = useState('');
   const publish = usePublish(zone, onClose);
   return (
-    <Dialog wide title={`Publish to all visitors of ${zone.name}`} onClose={onClose} onSubmit={() => publish.mutate({ seen: setup, note })} footer={<><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={publish.isPending}>Publish</Button></>}>
+    <Dialog wide title={`Publish to all visitors of ${zone.name}`} stay={publish.isPending} onClose={() => { if (!publish.isPending) onClose(); }} onSubmit={() => publish.mutate({ seen: setup, note })} footer={<><Button disabled={publish.isPending} onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={publish.isPending}>Publish</Button></>}>
       {shown ? <Changes list={shown} empty="Slopflare sees no difference to what is published." /> : <p>Slopflare could not compare the draft with what is published.</p>}
       <Field label="Note (optional)" hint="Everybody with access to this account sees it in the history."><input value={note} placeholder="What did you change?" onChange={(e) => setNote(e.target.value)} /></Field>
       <FormError error={publish.error} attempt={publish.submittedAt} />

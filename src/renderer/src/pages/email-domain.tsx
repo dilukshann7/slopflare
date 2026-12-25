@@ -175,10 +175,10 @@ function AddDomain({ zone, existing, onClose, onAdded }: ZoneProp & { existing: 
   };
   return (
     <Dialog
-      wide={!!needed} title={needed ? `Add ${needed.name} for sending` : 'Add sending domain'} onClose={onClose}
+      wide={!!needed} title={needed ? `Add ${needed.name} for sending` : 'Add sending domain'} stay={create.isPending} onClose={() => { if (!create.isPending) onClose(); }}
       onSubmit={() => { if (preview.isPending || create.isPending) return; if (needed) create.mutate(); else look(); }}
       footer={needed
-        ? <><Button className="left" disabled={create.isPending} onClick={() => setNeeded(undefined)}>Back</Button><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={create.isPending} disabled={dns.isPending}>Add records and turn on sending</Button></>
+        ? <><Button className="left" disabled={create.isPending} onClick={() => setNeeded(undefined)}>Back</Button><Button disabled={create.isPending} onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={create.isPending} disabled={dns.isPending}>Add records and turn on sending</Button></>
         : <><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={preview.isPending}>Show the records</Button></>}
     >
       {needed ? (
@@ -228,7 +228,7 @@ export function DomainDialog({ zone, domain, onClose }: ZoneProp & { domain: Sen
   const canFix = !!status.data && !ready && !problems.some((p) => p.byHand);
   const missing = needed.data && dns.data ? needed.data.filter((r) => presence(r, dns.data!) !== 'there').length : 0;
   return (
-    <Dialog wide title={domain.name} onClose={onClose} footer={<>{canFix && <Button className="left" busy={fix.isPending} disabled={needed.isPending || dns.isPending} onClick={() => fix.mutate()}>Add the missing records</Button>}<Button kind="primary" onClick={onClose}>Close</Button></>}>
+    <Dialog wide title={domain.name} stay={fix.isPending} onClose={() => { if (!fix.isPending) onClose(); }} footer={<>{canFix && <Button className="left" busy={fix.isPending} disabled={needed.isPending || dns.isPending} onClick={() => fix.mutate()}>Add the missing records</Button>}<Button kind="primary" disabled={fix.isPending} onClick={onClose}>Close</Button></>}>
       <section className="stack tight">
         <div className="row wrap"><h3 className="em-title">DNS records</h3>{state && <Badge status={state.badge} label={state.label} />}</div>
         {state && <p className="muted">{state.text}</p>}

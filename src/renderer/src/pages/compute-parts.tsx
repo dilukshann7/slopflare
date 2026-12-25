@@ -22,9 +22,9 @@ export function usePolling(name: string, active: boolean, every: number, refetch
 const SHOWN = 100_000;
 
 /** Text of any length, with buttons to copy it and to save it. */
-export function LongText({ text, label, file }: { text: string; label: string; /** Suggested name without its ending. */ file: string }) {
+export function LongText({ text, label, file, ending }: { text: string; label: string; /** Suggested name without its ending. */ file: string; ending?: '.md' | '.html' }) {
   const save = async () => {
-    const res = await bridge.saveText(text, `${file.replace(/[^\w.-]+/g, '-').slice(0, 80)}${/^\s*[[{]/.test(text) ? '.json' : '.txt'}`);
+    const res = await bridge.saveText(text, `${file.replace(/[^\w.-]+/g, '-').slice(0, 80)}${ending ?? (/^\s*[[{]/.test(text) ? '.json' : '.txt')}`);
     if (res?.ok) toast.ok(`Saved to ${res.path}`);
     else if (res) toast.error(res.error ?? 'Could not save the file');
   };

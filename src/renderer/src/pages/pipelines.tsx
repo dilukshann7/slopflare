@@ -124,7 +124,7 @@ function NewStream({ onClose }: { onClose: () => void }) {
     if (!wrong) create.mutate();
   };
   return (
-    <Dialog wide title="Add stream" onClose={onClose} onSubmit={submit} footer={<><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={create.isPending}>Add stream</Button></>}>
+    <Dialog wide title="Add stream" stay={create.isPending} onClose={() => { if (!create.isPending) onClose(); }} onSubmit={submit} footer={<><Button disabled={create.isPending} onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={create.isPending}>Add stream</Button></>}>
       <Field label="Name" hint="Letters, numbers and underscores. The SQL of a pipeline uses this name."><input className="mono" value={draft.name} maxLength={128} placeholder="clicks" spellCheck={false} onChange={(e) => set({ name: e.target.value })} /></Field>
       <Choices label="What the events look like" value={draft.fixed ? 'fixed' : 'any'} onChange={(v) => set({ fixed: v === 'fixed' })} options={[['fixed', 'Always the same fields', 'Every field becomes a column. Events that do not fit are taken, but dropped later.'], ['any', 'Any JSON', 'Everything goes into one column called value.']]} />
       {draft.fixed && (
@@ -229,7 +229,7 @@ function EditStream({ row: given, path, refresh, load, onClose }: { row: Row; pa
     save.mutate(body);
   };
   return (
-    <Dialog title={`Who can send to ${row.name}`} onClose={onClose} onSubmit={submit} footer={<><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={save.isPending}>Save</Button></>}>
+    <Dialog title={`Who can send to ${row.name}`} stay={save.isPending} onClose={() => { if (!save.isPending) onClose(); }} onSubmit={submit} footer={<><Button disabled={save.isPending} onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={save.isPending}>Save</Button></>}>
       <HttpFields {...form} onChange={(change) => setForm((f) => ({ ...f, ...change }))} />
       <div className="row between"><div><div>Take events from Workers</div><div className="small muted">Only Workers of this account that name this stream</div></div><Switch label="Take events from Workers" checked={form.worker} onChange={(worker) => setForm((f) => ({ ...f, worker }))} /></div>
       <FormError error={problem ?? save.error} attempt={attempt} />
@@ -247,7 +247,7 @@ const Rolling = ({ seconds, size, table, onChange }: { seconds: string; size: st
 );
 const TokenHelp = ({ bucket }: { bucket?: string }) => (
   <ol className="mv-help">
-    <li>Turn on the data catalog for {bucket ? <b>{bucket}</b> : 'the bucket'} in the settings of the bucket in the dashboard.</li>
+    <li>Turn on the data catalog for {bucket ? <b>{bucket}</b> : 'the bucket'} in the settings of the bucket, on its R2 page.</li>
     <li>Open <Web to={R2_TOKENS}>R2 API tokens</Web> and create a token with the permission <b>Admin Read &amp; Write</b>.</li>
     <li>Copy its token value here. Cloudflare shows it once.</li>
   </ol>
@@ -279,7 +279,7 @@ function NewSink({ onClose }: { onClose: () => void }) {
     }
   };
   return (
-    <Dialog wide title="Add sink" onClose={onClose} onSubmit={submit} footer={<><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={busy}>Add sink</Button></>}>
+    <Dialog wide title="Add sink" stay={busy} onClose={() => { if (!busy) onClose(); }} onSubmit={submit} footer={<><Button disabled={busy} onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={busy}>Add sink</Button></>}>
       <Field label="Name" hint="Letters, numbers and underscores. The SQL of a pipeline uses this name."><input className="mono" value={draft.name} maxLength={128} placeholder="clicks_archive" spellCheck={false} onChange={(e) => set({ name: e.target.value })} /></Field>
       <Choices label="Write to" value={draft.type} onChange={(type) => set({ type, seconds: type === 'r2' || Number(draft.seconds) >= LEAST_SECONDS.table ? draft.seconds : '300' })} options={[['r2', 'Files in R2', 'JSON or Parquet files in folders by date.'], ['basin_catalog', 'Table in the data catalog', 'An Apache Iceberg table that query tools can open.']]} />
       <BucketFields value={draft.bucket} place={files ? draft.jurisdiction : 'default'} places={files} onChange={(bucket, jurisdiction) => set({ bucket, jurisdiction })} />
@@ -375,7 +375,7 @@ function SinkKey({ row, path, refresh, onClose }: { row: Row; path: string; refr
     }
   };
   return (
-    <Dialog title={`Replace the key of ${row.name}`} onClose={onClose} onSubmit={submit} footer={<><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={busy}>Replace key</Button></>}>
+    <Dialog title={`Replace the key of ${row.name}`} stay={busy} onClose={() => { if (!busy) onClose(); }} onSubmit={submit} footer={<><Button disabled={busy} onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={busy}>Replace key</Button></>}>
       {table ? <><Field label="API token for the catalog"><input className="mono" type="password" autoComplete="off" value={secret} spellCheck={false} onChange={(e) => setSecret(e.target.value)} /></Field><TokenHelp bucket={row.config?.bucket} /></> : <><KeyFields id={id} secret={secret} onChange={(a, b) => { setId(a); setSecret(b); }} /><R2KeyHelp right="Object Read & Write" bucket={row.config?.bucket} /></>}
       <NotKept />
       <Later />
@@ -402,7 +402,7 @@ function SinkRolling({ row: given, path, refresh, load, onClose }: { row: Row; p
     if (!wrong) save.mutate(rollingBody(form, old));
   };
   return (
-    <Dialog title="When a file is finished" onClose={onClose} onSubmit={submit} footer={<><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={save.isPending}>Save</Button></>}>
+    <Dialog title="When a file is finished" stay={save.isPending} onClose={() => { if (!save.isPending) onClose(); }} onSubmit={submit} footer={<><Button disabled={save.isPending} onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={save.isPending}>Save</Button></>}>
       <Rolling {...form} table={table} onChange={(c) => setForm((f) => ({ ...f, ...c }))} />
       <Later />
       <FormError error={problem ?? save.error} attempt={attempt} />
@@ -457,7 +457,7 @@ function NewPipeline({ onClose }: { onClose: () => void }) {
   const none = from.query.data && to.query.data && (!from.query.data.rows.length || !to.query.data.rows.length);
   const choices = (rows?: Row[]) => rows?.map((r) => <option key={r.id} value={r.name}>{r.name}</option>);
   return (
-    <Dialog wide title="Add pipeline" onClose={onClose} onSubmit={() => run('create')} footer={<><Button className="left" busy={check.isPending} onClick={() => run('check')}>Check SQL</Button><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={create.isPending}>Add pipeline</Button></>}>
+    <Dialog wide title="Add pipeline" stay={create.isPending} onClose={() => { if (!create.isPending) onClose(); }} onSubmit={() => run('create')} footer={<><Button className="left" busy={check.isPending} onClick={() => run('check')}>Check SQL</Button><Button disabled={create.isPending} onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={create.isPending}>Add pipeline</Button></>}>
       {none && <div className="note-box"><Info size={16} /><div>A pipeline needs a stream and a sink. Add {!from.query.data!.rows.length ? 'a stream' : 'a sink'} first.</div></div>}
       <Field label="Name" hint="Letters, numbers and underscores"><input className="mono" value={name} maxLength={128} placeholder="clicks_to_r2" spellCheck={false} onChange={(e) => setName(e.target.value)} /></Field>
       <div className="mv-pair">

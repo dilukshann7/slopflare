@@ -91,7 +91,7 @@ function RouteDialog({ zone, path, route, onClose }: { zone: Zone; path: string;
   }, { success: route ? 'Route saved' : 'Route added', refresh: [['routes', zone.id]], onDone: onClose, needs: 'Workers Routes', inline: true });
   const names = [...new Set([...(workers.data ?? []).map((w) => w.id), ...(script ? [script] : [])])];
   return (
-    <Dialog title={route ? 'Edit route' : 'Add route'} onClose={onClose} onSubmit={() => save.mutate()} footer={<><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={save.isPending} disabled={!pattern.trim()}>{route ? 'Save route' : 'Add route'}</Button></>}>
+    <Dialog title={route ? 'Edit route' : 'Add route'} stay={save.isPending} onClose={() => { if (!save.isPending) onClose(); }} onSubmit={() => save.mutate()} footer={<><Button disabled={save.isPending} onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={save.isPending} disabled={!pattern.trim()}>{route ? 'Save route' : 'Add route'}</Button></>}>
       <Field label="Address" hint="* stands for any text"><input className="mono" value={pattern} spellCheck={false} onChange={(e) => setPattern(e.target.value)} /></Field>
       <Field label="Worker" hint={workers.error && `Could not load the Workers: ${workers.error.message}`}>
         <select value={script} onChange={(e) => setScript(e.target.value)}>
@@ -214,7 +214,7 @@ function PageRuleDialog({ zone, path, rule, highest, onClose }: { zone: Zone; pa
   const change = (id: string, value: unknown) => setSettings(settings.map((s) => (s.id === id ? { ...s, value } : s)));
   const free = Object.keys(SETTINGS).filter((id) => !settings.some((s) => s.id === id) && (!offered.data || offered.data.some((o) => o.id === id)));
   return (
-    <Dialog wide title={rule ? 'Edit page rule' : 'Add page rule'} onClose={onClose} onSubmit={submit} footer={<><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={save.isPending}>{rule ? 'Save page rule' : 'Add page rule'}</Button></>}>
+    <Dialog wide title={rule ? 'Edit page rule' : 'Add page rule'} stay={save.isPending} onClose={() => { if (!save.isPending) onClose(); }} onSubmit={submit} footer={<><Button disabled={save.isPending} onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={save.isPending}>{rule ? 'Save page rule' : 'Add page rule'}</Button></>}>
       <div className="page-rule-head">
         <Field label="Address" hint="* stands for any text"><input className="mono" value={address} spellCheck={false} onChange={(e) => setAddress(e.target.value)} /></Field>
         <Field label="Priority" hint="Highest wins"><input value={priority} inputMode="numeric" onChange={(e) => setPriority(e.target.value)} /></Field>

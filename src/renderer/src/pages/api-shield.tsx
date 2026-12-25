@@ -233,7 +233,7 @@ function AnswerDialog({ zone, list, usual, before, onClose }: { zone: Zone; list
     if (await askAnswer(many(list.length), before, to || usual)) save.mutate({ list, to: to || null });
   };
   return (
-    <Dialog title={`Schema action for ${many(list.length)}`} onClose={onClose} onSubmit={submit} footer={<><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={save.isPending}>Set action</Button></>}>
+    <Dialog title={`Schema action for ${many(list.length)}`} stay={save.isPending} onClose={() => { if (!save.isPending) onClose(); }} onSubmit={submit} footer={<><Button disabled={save.isPending} onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={save.isPending}>Set action</Button></>}>
       <Field label="If a request does not fit the schema" hint="Has an effect only at endpoints that a schema in use describes.">
         <select value={to} onChange={(e) => setTo(e.target.value as Answer | '')}>
           <option value="">{ANSWERS[usual]} (as the domain)</option>
@@ -271,7 +271,7 @@ function AddDialog({ zone, saved, onClose }: { zone: Zone; saved: Operation[]; o
     save.mutate(fresh);
   };
   return (
-    <Dialog title="Add endpoints" onClose={onClose} onSubmit={submit} footer={<><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={save.isPending}>{mode === 'one' ? 'Save endpoint' : 'Save endpoints'}</Button></>}>
+    <Dialog title="Add endpoints" stay={save.isPending} onClose={() => { if (!save.isPending) onClose(); }} onSubmit={submit} footer={<><Button disabled={save.isPending} onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={save.isPending}>{mode === 'one' ? 'Save endpoint' : 'Save endpoints'}</Button></>}>
       <Segmented label="How many" options={[['one', 'One'], ['several', 'Several']]} value={mode} onChange={(m) => { setMode(m); setProblem(''); save.reset(); }} />
       {mode === 'one' ? (
         <>
@@ -316,7 +316,7 @@ function LabelsDialog({ zone, list, onClose }: { zone: Zone; list: Operation[]; 
   const usable = labels.query.data?.rows.filter((l) => !isRisk(l.name)) ?? [];
   const name = list.length === 1 ? `${list[0].method} ${list[0].endpoint}` : many(list.length);
   return (
-    <Dialog title={`Labels of ${name}`} onClose={onClose} onSubmit={() => submit(usable)} footer={<><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={save.isPending} disabled={!usable.length}>{mode === 'add' ? 'Add labels' : 'Take off labels'}</Button></>}>
+    <Dialog title={`Labels of ${name}`} stay={save.isPending} onClose={() => { if (!save.isPending) onClose(); }} onSubmit={() => submit(usable)} footer={<><Button disabled={save.isPending} onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={save.isPending} disabled={!usable.length}>{mode === 'add' ? 'Add labels' : 'Take off labels'}</Button></>}>
       <Segmented label="Change" options={[['add', 'Add'], ['take', 'Take off']]} value={mode} onChange={(m) => { setMode(m); save.reset(); }} />
       <Async query={labels.query} needs={NEEDS} bare>
         {() => !usable.length ? <Empty title="No labels yet" action={<Button onClick={() => { onClose(); go('zones', zone.id, 'api-shield', LABELS.id); }}>Go to endpoint labels</Button>}>Make a label first.</Empty> : (

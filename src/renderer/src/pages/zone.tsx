@@ -9,12 +9,14 @@ import { leave } from '../lib/leave';
 import { go } from '../lib/route';
 import type { Zone } from '../lib/types';
 import { ask, Async, Badge, Button, Card, CopyButton, Dialog, Empty, Field, Page, Switch, Tabs } from '../ui/kit';
+import { PinButton } from '../ui/pin';
 import { toast } from '../ui/toast';
 import { Zaraz } from './zaraz';
 import { Analytics } from './zone-analytics';
 import { ApiShield } from './api-shield';
 import { DnsTab } from './zone-dns-parts';
 import { EmailTab } from './email-domain';
+import { BlockedContent, useRegionNames } from './hostname-parts';
 import { LogsTab } from './logpush';
 import { Parts } from './zone-parts';
 import { Rules } from './zone-rules';
@@ -72,6 +74,7 @@ export function ZonePage({ zoneId, tab = 'analytics', sub }: { zoneId: string; t
       sub={zone.data && <State zone={zone.data} />}
       actions={zone.data && (
         <>
+          <PinButton name={name!} to={['zones', zoneId]} />
           <Button onClick={() => bridge.openExternal(`https://${name}`)}><ExternalLink size={14} /> Visit site</Button>
           <Button onClick={() => setSettings(true)}><Settings2 size={14} /> Domain settings</Button>
         </>
@@ -246,10 +249,12 @@ function DomainSettings({ zone, onClose }: { zone: ZoneDetails; onClose: () => v
 
 function Hostnames(props: { zone: Zone; part?: string; onPart: (part: string) => void }) {
   const [main] = ZONE.hostnames;
+  const list = useRegionNames(ZONE.hostnames, props.part === 'regions');
   return (
     <>
-      <Parts {...props} list={ZONE.hostnames} />
+      <Parts {...props} list={list} />
       {(props.part ?? main.id) === main.id && <FallbackOrigin zone={props.zone} />}
+      {props.part === 'web3' && <BlockedContent zone={props.zone} />}
     </>
   );
 }
@@ -288,7 +293,7 @@ function FallbackOrigin({ zone }: { zone: Zone }) {
         )}
       </Async>
       {editing && (
-        <Dialog title="Fallback origin" onClose={() => setEditing(false)} onSubmit={() => save.mutate()} footer={<><Button onClick={() => setEditing(false)}>Cancel</Button><Button type="submit" kind="primary" busy={save.isPending} disabled={!origin.trim().includes('.') || origin.trim() === query.data?.origin}>Save fallback origin</Button></>}>
+        <Dialog title="Fallback origin" stay={save.isPending} onClose={() => { if (!save.isPending) setEditing(false); }} onSubmit={() => save.mutate()} footer={<><Button disabled={save.isPending} onClick={() => setEditing(false)}>Cancel</Button><Button type="submit" kind="primary" busy={save.isPending} disabled={!origin.trim().includes('.') || origin.trim() === query.data?.origin}>Save fallback origin</Button></>}>
           <Field label="Hostname" hint={`It must be a proxied A, AAAA or CNAME record in the DNS of ${zone.name}.${query.data?.origin ? ' Traffic of your custom hostnames moves to it as soon as it is active.' : ''}`}>
             <input className="mono" value={origin} maxLength={255} placeholder={`fallback.${zone.name}`} spellCheck={false} onChange={(e) => setOrigin(e.target.value)} />
           </Field>

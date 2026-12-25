@@ -368,7 +368,7 @@ function EditJob({ job: given, base, path, refresh, reload, onClose }: EditProps
     save.mutate(body);
   };
   return (
-    <Dialog wide title={`Edit ${jobTitle(job)}`} onClose={onClose} onSubmit={submit} footer={<><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={save.isPending}>Save</Button></>}>
+    <Dialog wide title={`Edit ${jobTitle(job)}`} stay={save.isPending} onClose={() => { if (!save.isPending) onClose(); }} onSubmit={submit} footer={<><Button disabled={save.isPending} onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={save.isPending}>Save</Button></>}>
       <Field label="Name of the job (optional)"><input value={name} maxLength={512} spellCheck={false} onChange={(e) => setName(e.target.value)} /></Field>
       {known ? <><FieldBoxes base={base} dataset={job.dataset} value={fields} onChange={setFields} /><OptionFields dataset={job.dataset} value={options} onChange={(c) => setOptions((o) => ({ ...o, ...c }))} /></> : <p className="muted">The fields and the format of this job can only be changed in the Cloudflare dashboard, because it uses an older kind of setting.</p>}
       <FormError error={problem ?? save.error} attempt={attempt} />
@@ -388,7 +388,7 @@ function ReplaceFilter({ job, base, path, refresh, onClose }: EditProps) {
     if (!wrong) save.mutate(filterOf(list, any)!);
   };
   return (
-    <Dialog wide title={`Conditions of ${jobTitle(job)}`} onClose={onClose} onSubmit={submit} footer={<><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={save.isPending}>Replace conditions</Button></>}>
+    <Dialog wide title={`Conditions of ${jobTitle(job)}`} stay={save.isPending} onClose={() => { if (!save.isPending) onClose(); }} onSubmit={submit} footer={<><Button disabled={save.isPending} onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={save.isPending}>Replace conditions</Button></>}>
       <p className="muted">These replace all conditions that the job has now. Logs that do not match are no longer sent.</p>
       <Async query={all} rows={2} bare needs={fieldNeeds(job.dataset)}>{(names) => <Conditions dataset={job.dataset} names={Object.keys(names)} list={list} any={any} onChange={(l, a) => { setList(l); setAny(a); }} />}</Async>
       <FormError error={problem ?? save.error} attempt={attempt} />
@@ -421,7 +421,7 @@ function ChangeDestination({ job, base, path, refresh, onClose }: EditProps) {
     }
   };
   return (
-    <Dialog wide title={`Destination of ${jobTitle(job)}`} onClose={onClose} onSubmit={submit} footer={<>{waiting && <Button className="left" disabled={busy} onClick={() => { forget(); setError(null); }}>Back</Button>}<Button onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={busy}>Check and save</Button></>}>
+    <Dialog wide title={`Destination of ${jobTitle(job)}`} stay={busy} onClose={() => { if (!busy) onClose(); }} onSubmit={submit} footer={<>{waiting && <Button className="left" disabled={busy} onClick={() => { forget(); setError(null); }}>Back</Button>}<Button disabled={busy} onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={busy}>Check and save</Button></>}>
       <p className="muted">Now: <span className="mono break">{job.destination_name ?? 'not shown'}</span>. To replace only the key, enter the same place again with the new key.</p>
       {waiting ? <Proof destination={destination} file={asked!.file} value={proof} onChange={(v) => { if (!busy) setProof(v); }} /> : <DestinationFields value={value} onChange={(c) => { if (busy) return; setValue((v) => ({ ...v, ...c })); setError(null); }} />}
       <FormError error={error} attempt={attempt} />

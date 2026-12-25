@@ -187,6 +187,7 @@ const CACHE: SettingDef[] = [
 
 const TIERED: SettingDef = { id: 'tiered_caching', path: 'argo/tiered_caching', label: 'Tiered Cache', help: 'Data centers ask each other for a file before they ask your server.' };
 const SMART: SettingDef = { id: 'tiered_cache_smart_topology_enable', path: 'cache/tiered_cache_smart_topology_enable', label: 'Smart topology', help: 'Sends those requests through the data center with the best connection to your server.' };
+const REGIONAL: SettingDef = { id: 'regional_tiered_cache', path: 'cache/regional_tiered_cache', label: 'Regional tiers', help: 'Asks a data center in the same region first. Good for visitors all over the world.', plan: 'Enterprise' };
 const RESERVE: SettingDef = {
   id: 'cache_reserve', path: 'cache/cache_reserve', label: 'Cache Reserve', help: 'Stores files permanently, so that your server is asked for them less often.', paid: true,
   warn: (next) => next === 'on'
@@ -263,6 +264,7 @@ export function Caching({ zone }: { zone: Zone }) {
         <Card title="Between Cloudflare and your server">
           <SettingRow zone={zone} def={TIERED} />
           <SettingRow zone={zone} def={SMART} blocked={tiered.data?.value === 'off' ? 'Turn on Tiered Cache first.' : undefined} />
+          {/enterprise/i.test(zone.plan.name) && <SettingRow zone={zone} def={REGIONAL} blocked={tiered.data?.value === 'off' ? 'Turn on Tiered Cache first.' : undefined} />}
           <SettingRow zone={zone} def={RESERVE}>{(s) => s.value === 'off' && s.modified_on && <ClearReserve zone={zone} />}</SettingRow>
           <SettingRow zone={zone} def={ARGO} />
         </Card>

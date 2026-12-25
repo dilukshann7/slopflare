@@ -71,8 +71,8 @@ function RestoreDialog({ zone, setup, row, onClose }: { zone: Zone; setup: Setup
   const list = query.data && changes(setup.doc, query.data);
   return (
     <Dialog
-      wide title={`Version from ${dateTime(row.updatedAt)}`} onClose={onClose} onSubmit={() => list && restore.mutate({ seen: setup, id: row.id })}
-      footer={<><Button onClick={onClose}>Close</Button><Button type="submit" kind={setup.live ? 'danger' : 'primary'} className="solid" disabled={!list} busy={restore.isPending}>Restore this version</Button></>}
+      wide title={`Version from ${dateTime(row.updatedAt)}`} stay={restore.isPending} onClose={() => { if (!restore.isPending) onClose(); }} onSubmit={() => list && restore.mutate({ seen: setup, id: row.id })}
+      footer={<><Button disabled={restore.isPending} onClick={onClose}>Close</Button><Button type="submit" kind={setup.live ? 'danger' : 'primary'} className="solid" disabled={!list} busy={restore.isPending}>Restore this version</Button></>}
     >
       {row.description && <p>{row.description}</p>}
       <p className="muted">{setup.live ? 'If you restore it, this replaces the whole setup, and all visitors get it at once.' : 'If you restore it, this becomes your draft and replaces the one that you have. Visitors notice nothing until you publish.'}</p>

@@ -252,7 +252,7 @@ function TagDialog({ path, tags, load, refresh, onClose }: { path: string; tags:
     await call({ method: 'PUT', path: `${path}/tags/${enc(tag)}` });
   }, { success: 'Tag added', refresh, needs: NEEDS, inline: true, onDone: onClose });
   return (
-    <Dialog title="Add tag" onClose={onClose} onSubmit={() => { setTried(tried + 1); if (!problem) save.mutate(); }} footer={<><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={save.isPending}>Add tag</Button></>}>
+    <Dialog title="Add tag" stay={save.isPending} onClose={() => { if (!save.isPending) onClose(); }} onSubmit={() => { setTried(tried + 1); if (!problem) save.mutate(); }} footer={<><Button disabled={save.isPending} onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={save.isPending}>Add tag</Button></>}>
       <Field label="Tag" hint={`For example customer-123 or production. Up to ${MAX_TAGS} for each Worker.`}><input className="mono" value={tag} spellCheck={false} onChange={(e) => setTag(e.target.value.trim())} /></Field>
       <FormError error={tried ? (problem ?? save.error) : null} attempt={tried} />
     </Dialog>

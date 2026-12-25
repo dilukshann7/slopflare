@@ -126,7 +126,7 @@ function PurposeDialog({ zone, setup, purpose, onClose }: PartProps & { purpose?
     save.mutate({ seen: setup, dialog: true, done: purpose ? 'Purpose saved' : 'Purpose added', change: (c) => setPurpose(consentOf(c), { id: purpose?.id ?? newId(c), name: name.trim(), description: description.trim() }) });
   };
   return (
-    <Dialog title={purpose ? `Edit ${purpose.name}` : 'Add purpose'} onClose={onClose} onSubmit={submit} footer={<><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={save.isPending}>{purpose ? saveLabel(setup) : 'Add purpose'}</Button></>}>
+    <Dialog title={purpose ? `Edit ${purpose.name}` : 'Add purpose'} stay={save.isPending} onClose={() => { if (!save.isPending) onClose(); }} onSubmit={submit} footer={<><Button disabled={save.isPending} onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={save.isPending}>{purpose ? saveLabel(setup) : 'Add purpose'}</Button></>}>
       <Field label="Name"><input value={name} placeholder="Statistics" onChange={(e) => setName(e.target.value)} /></Field>
       <Field label="Description" hint="Visitors read this before they decide."><textarea rows={4} value={description} placeholder="Helps us to see which pages are useful." onChange={(e) => setDescription(e.target.value)} /></Field>
       <FormError error={problem ?? save.error} attempt={attempt} />
@@ -148,7 +148,7 @@ function TextsDialog({ zone, setup, onClose }: PartProps & { onClose: () => void
     save.mutate({ seen: setup, dialog: true, done: 'Texts saved', change: (c) => setTexts(consentOf(c), texts) });
   };
   return (
-    <Dialog title="Texts of the consent window" onClose={onClose} onSubmit={submit} footer={<><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={save.isPending}>{saveLabel(setup)}</Button></>}>
+    <Dialog title="Texts of the consent window" stay={save.isPending} onClose={() => { if (!save.isPending) onClose(); }} onSubmit={submit} footer={<><Button disabled={save.isPending} onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={save.isPending}>{saveLabel(setup)}</Button></>}>
       <Field label="Introduction" hint="Visitors see it above the purposes. You can write HTML, for example a link to your privacy policy."><textarea rows={5} {...input('intro')} /></Field>
       <div className="cols">
         <Field label="Button to accept all"><input {...input('accept_all')} /></Field>
@@ -231,7 +231,7 @@ function CopyDialog({ zone, setup, onClose }: PartProps & { onClose: () => void 
     }
   };
   return (
-    <Dialog title="Save a copy" onClose={onClose} onSubmit={submit} footer={<><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={busy}>Save file</Button></>}>
+    <Dialog title="Save a copy" stay={busy} onClose={() => { if (!busy) onClose(); }} onSubmit={submit} footer={<><Button disabled={busy} onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={busy}>Save file</Button></>}>
       <div className="stack tight" role="radiogroup" aria-label="What to save">
         <label className="choice zaraz-choice"><input type="radio" name="copy" checked={!full} onChange={() => setFull(false)} /><span><b>Without secrets</b><span className="small muted">{setup.live ? 'What is live now' : 'Your draft'}{secrets ? `, without ${secrets}. After an import, enter them again.` : '. Slopflare found no access keys in it.'} The debug key and your own HTML are in the file as they are, so look at it before you share it.</span></span></label>
         <label className="choice zaraz-choice"><input type="radio" name="copy" checked={full} onChange={() => setFull(true)} /><span><b>Complete, with secrets</b><span className="small muted">What is published now, with the values of private variables and access keys as plain text.</span></span></label>

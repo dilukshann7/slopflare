@@ -30,6 +30,8 @@ export interface DnsRecord {
   priority?: number;
   comment?: string | null;
   modified_on?: string;
+  locked?: boolean;
+  meta?: { read_only?: boolean } | null;
 }
 
 export interface WorkerScript {

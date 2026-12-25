@@ -259,7 +259,7 @@ function Result({ step, state, path }: { step: RunStep; state: StepState; path: 
 function StopDialog({ busy, error, onClose, onStop }: { busy: boolean; error: Error | null; onClose: () => void; onStop: (rollback: boolean) => void }) {
   const [rollback, setRollback] = useState(false);
   return (
-    <Dialog title="Stop this run?" onClose={onClose} onSubmit={() => onStop(rollback)} footer={<><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="danger" className="solid" busy={busy}>Stop run</Button></>}>
+    <Dialog title="Stop this run?" stay={busy} onClose={() => { if (!busy) onClose(); }} onSubmit={() => onStop(rollback)} footer={<><Button disabled={busy} onClick={onClose}>Cancel</Button><Button type="submit" kind="danger" className="solid" busy={busy}>Stop run</Button></>}>
       <p>The run ends now and cannot be resumed. It can only be restarted from its first step.</p>
       <label className="row"><input type="checkbox" checked={rollback} onChange={(e) => setRollback(e.target.checked)} /> Undo the finished steps first</label>
       <p className="small muted">This runs the rollback code that the Worker has for its steps. Steps without such code stay as they are.</p>
@@ -279,7 +279,7 @@ function EventDialog({ path, first, refresh, onClose }: { path: string; first: s
     if (!text) send.mutate(undefined, { onError: (e) => setProblem((old) => ({ text: (e as CfError).message, attempt: old.attempt + 1 })) });
   };
   return (
-    <Dialog title="Send an event" onClose={onClose} onSubmit={submit} footer={<><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={send.isPending}>Send event</Button></>}>
+    <Dialog title="Send an event" stay={send.isPending} onClose={() => { if (!send.isPending) onClose(); }} onSubmit={submit} footer={<><Button disabled={send.isPending} onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={send.isPending}>Send event</Button></>}>
       <p className="muted">The step that waits for this type of event gets the data and goes on. If no step waits for it yet, Cloudflare keeps the event until one does.</p>
       <Field label="Type of the event" hint="The same text as in waitForEvent in your code"><input className="mono" value={type} placeholder="approval" spellCheck={false} onChange={(e) => setType(e.target.value.trim())} /></Field>
       <Field label="Data as JSON (optional)"><textarea rows={5} className="mono" value={payload} placeholder={'{ "approved": true }'} spellCheck={false} onChange={(e) => setPayload(e.target.value)} /></Field>

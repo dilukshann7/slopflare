@@ -142,7 +142,7 @@ function PolicyForm({ policy: given, rows, onClose }: { policy?: Policy; rows: P
   };
   const cents = centsOf(draft.amount);
   return (
-    <Dialog title={policy ? `Edit ${policy.name}` : 'Add limit or alert'} onClose={onClose} onSubmit={submit} footer={<><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={save.isPending}>{policy ? 'Save' : limit ? 'Add limit' : 'Add alert'}</Button></>}>
+    <Dialog title={policy ? `Edit ${policy.name}` : 'Add limit or alert'} stay={save.isPending} onClose={() => { if (!save.isPending) onClose(); }} onSubmit={submit} footer={<><Button disabled={save.isPending} onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={save.isPending}>{policy ? 'Save' : limit ? 'Add limit' : 'Add alert'}</Button></>}>
       <Field label="Name"><input value={draft.name} maxLength={200} placeholder="Workers under 50 dollars" onChange={(e) => set({ name: e.target.value })} /></Field>
       <div className="mv-pair">
         <Field label="Product"><select value={draft.product} onChange={(e) => set({ product: e.target.value as Draft['product'] })}>{PRODUCTS.map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></Field>
