@@ -1,4 +1,4 @@
-import { Activity, BellRing, Boxes, BrainCircuit, Building2, Cable, CircuitBoard, Clapperboard, Container, CreditCard, Database, FileClock, Gauge, Globe, HardDrive, House, Image, Import, KeyRound, Laptop, Layers, Link2, ListChecks, ListTree, LockKeyhole, Mail, MonitorCheck, Network, PanelsTopLeft, Phone, Radar, RadioTower, ReceiptText, Route, ScanSearch, ScrollText, SearchCheck, ShieldAlert, ShieldCheck, Sparkles, Split, Terminal, UserCheck, Users, Vault, Waypoints, Workflow, type LucideIcon } from 'lucide-react';
+import { Activity, AppWindow, BadgeCheck, BellRing, BookSearch, Boxes, BrainCircuit, Building2, Cable, CircuitBoard, Clapperboard, Container, CreditCard, Database, FileClock, FileText, Gauge, Globe, HardDrive, House, Image, Import, KeyRound, Laptop, Layers, Link2, ListChecks, ListTree, LockKeyhole, Mail, MailWarning, MonitorCheck, Network, PanelsTopLeft, Phone, Radar, RadioTower, ReceiptText, Route, Router, ScanSearch, ScrollText, SearchCheck, Server, ShieldAlert, ShieldCheck, SlidersHorizontal, Sparkles, Split, Terminal, UserCheck, Users, Vault, Waypoints, Workflow, type LucideIcon } from 'lucide-react';
 
 /** Colour of the header artwork. Each area of Cloudflare has its own. */
 export type Tone = 'moss' | 'violet' | 'amber' | 'teal' | 'rose' | 'blue' | 'ember' | 'slate';
@@ -31,6 +31,7 @@ export const NAV: NavGroup[] = [
       { id: 'platforms', label: 'Platforms', icon: Building2 },
       { id: 'worker-domains', label: 'Custom domains', icon: Link2 },
       { id: 'email', label: 'Email sending', icon: Mail },
+      { id: 'browser-run', label: 'Browser Run', icon: AppWindow },
     ],
   },
   {
@@ -52,6 +53,8 @@ export const NAV: NavGroup[] = [
       { id: 'ai-gateway', label: 'AI Gateway', icon: Split },
       { id: 'vectorize', label: 'Vectorize', icon: BrainCircuit },
       { id: 'ai-search', label: 'AI Search', icon: SearchCheck },
+      { id: 'fine-tunes', label: 'Fine-tuned models', icon: SlidersHorizontal },
+      { id: 'to-markdown', label: 'Files to Markdown', icon: FileText },
     ],
   },
   {
@@ -66,12 +69,14 @@ export const NAV: NavGroup[] = [
     id: 'zero-trust', label: 'Zero Trust', tone: 'blue',
     items: [
       { id: 'tunnels', label: 'Tunnels', icon: Cable },
+      { id: 'mesh', label: 'Mesh nodes', icon: Server },
       { id: 'access', label: 'Access', icon: UserCheck },
       { id: 'gateway', label: 'Gateway', icon: RadioTower },
       { id: 'networks', label: 'Private networks', icon: Network },
       { id: 'devices', label: 'Devices', icon: Laptop },
       { id: 'device-tests', label: 'Device tests', icon: MonitorCheck },
       { id: 'dlp', label: 'Data loss prevention', icon: ScanSearch },
+      { id: 'email-security', label: 'Email security', icon: MailWarning },
     ],
   },
   {
@@ -80,9 +85,11 @@ export const NAV: NavGroup[] = [
       { id: 'turnstile', label: 'Turnstile', icon: ShieldCheck },
       { id: 'firewall', label: 'IP rules and lists', icon: LockKeyhole },
       { id: 'insights', label: 'Insights', icon: ShieldAlert },
+      { id: 'brand', label: 'Brand protection', icon: BadgeCheck },
       { id: 'load-balancing', label: 'Load balancing', icon: Route },
       { id: 'trace', label: 'Trace', icon: ListTree },
       { id: 'url-scanner', label: 'URL Scanner', icon: Radar },
+      { id: 'lookup', label: 'Domain and IP lookup', icon: BookSearch },
     ],
   },
   {
@@ -94,6 +101,7 @@ export const NAV: NavGroup[] = [
       { id: 'tokens', label: 'API tokens', icon: KeyRound },
       { id: 'billing', label: 'Billing', icon: CreditCard },
       { id: 'registrar', label: 'Registrar', icon: ReceiptText },
+      { id: 'network', label: 'Network', icon: Router },
       { id: 'web-analytics', label: 'Web Analytics', icon: Activity },
       { id: 'logpush', label: 'Logpush', icon: ScrollText },
       { id: 'api', label: 'API explorer', icon: Terminal },

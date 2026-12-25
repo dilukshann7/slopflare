@@ -2,9 +2,14 @@ import type { Field, Form, Resource, Row, Source, Write } from '../lib/resource.
 import { fromOrigins, fromRules, toOrigins, toRules } from '../lib/access.ts';
 import { hasClient, loginBody } from '../lib/zerotrust.ts';
 import { labels, schemas, tokenConfigs, tokenRules } from './api-shield.ts';
+import { brand } from './brand.ts';
 import { acls, detections, peers, tsigs } from './domain.ts';
 import { suppressions } from './email.ts';
+import { emailLists } from './email-security.ts';
+import { abuseReports, inspection, knownNetworks, nameservers, servers } from './more.ts';
+import { cloudConnector, keyless, network, specialHostnames } from './network.ts';
 import { logpush, pipelines, sinks, spending, streams, zoneLogpush } from './pipelines.ts';
+import { accessTags, APP_TAGS, appTags, blockPages } from './trust.ts';
 import { connections, datasets, deviceTests, dlpProfiles, LOGIN_RISK, posture, samlFields, testRules } from './zerotrust.ts';
 import { canPause, canStop, consumerBody, CONTAINER_HEALTH, DEPLOYED_WITH, isOver, messageBody, REGISTRIES, RUN_STATUS, runningIn, startBody, STARTED_BY } from '../lib/compute.ts';
 
@@ -274,7 +279,7 @@ const liveInputs: Resource = {
     create: {}, edit: { method: 'PUT', keep: ['enabled'], when: () => false }, toggle: { path: 'enabled', label: 'On', on: true, off: false, warnOff: 'The other service no longer gets the live stream.' }, remove: { warning: 'The other service no longer gets the live stream.' },
   }),
 };
-const POSITIONS: [string, string][] = [['upperRight', 'Top right'], ['upperLeft', 'Top left'], ['lowerRight', 'Bottom right'], ['lowerLeft', 'Bottom left'], ['center', 'Centre']];
+const POSITIONS: [string, string][] = [['upperRight', 'Top right'], ['upperLeft', 'Top left'], ['lowerRight', 'Bottom right'], ['lowerLeft', 'Bottom left'], ['center', 'Center']];
 const watermarks: Resource = {
   id: 'watermarks', title: 'Watermarks', noun: 'watermark', about: 'A watermark puts your logo on videos. Choose one when you add a video.', path: 'stream/watermarks', paging: 'none', key: 'uid', name: 'name', needs: 'Stream',
   columns: [{ label: 'Name', path: 'name', or: 'uid' }, { label: 'Position', path: 'position' }, { label: 'Size', path: 'size', as: 'bytes' }, { label: 'Created', path: 'created', as: 'date' }],
@@ -320,10 +325,11 @@ const accessApps: Resource = {
     { path: 'session_duration', label: 'Ask to sign in again after', type: 'select', options: SESSION, value: '24h', when: (f) => f.type !== 'bookmark' },
     { path: 'policies', label: 'Policies', type: 'checks', ordered: true, optional: true, unlisted: 'This application has policies of its own. Change them in Cloudflare.', hint: 'Nobody gets in without a policy. They are checked in this order.', from: { path: 'access/policies', value: 'id', label: 'name', perPage: 100 }, when: (f) => f.type !== 'bookmark', to: ((ids: string[]) => ids.map((id, i) => ({ id, precedence: i + 1 }))) as never, back: ((list: Row[]) => (list.some((p) => p.reusable === false) ? null : policyIds(list))) as never },
     { path: 'app_launcher_visible', label: 'Show in the app launcher', type: 'switch', value: true },
+    APP_TAGS,
   ],
   // The API may return these, and nobody needs to see them. "*" is for several ways to sign in.
   hide: ['password', 'token', 'client_secret'].flatMap((name) => [`scim_config.authentication.${name}`, `scim_config.authentication.*.${name}`]),
-  create: {},
+  create: { prepare: (body) => appTags(body) },
   edit: {
     method: 'PUT',
     // An update has to contain these secrets, and Cloudflare does not return them.
@@ -332,7 +338,7 @@ const accessApps: Resource = {
     refs: ['policies'],
     // Cloudflare keeps the policies that a request does not mention. Only shared ones can be sent as references, so they are sent only if the user changed them.
     prepare: (body, { row }) => {
-      const { policies, ...rest } = readdress(body, row!);
+      const { policies, ...rest } = appTags(readdress(body, row!), row);
       const now = policyIds(policies);
       return JSON.stringify(now) === JSON.stringify(policyIds(row!.policies)) ? rest : { ...rest, policies: now.map((id, i) => ({ id, precedence: i + 1 })) };
     },
@@ -364,7 +370,7 @@ const serviceTokens: Resource = {
   actions: [{ label: 'Create a new secret', icon: 'restart', path: '{id}/rotate', confirm: 'The current secret stops working.', reveal: [['client_id', 'CF-Access-Client-Id'], ['client_secret', 'CF-Access-Client-Secret']] }],
 };
 const accessUsers: Resource = {
-  id: 'users', title: 'Users', noun: 'user', about: 'People appear here after they sign in for the first time.', path: 'access/users', perPage: 100, key: 'id', name: 'email', needs: 'Access: Users',
+  id: 'users', title: 'Users', noun: 'user', about: 'People appear here after they sign in for the first time.', path: 'access/users', perPage: 100, key: 'id', name: 'email', needs: 'Access: Users', opens: true,
   columns: [{ label: 'Person', path: 'name', or: 'email', sub: 'email' }, { label: 'Access seat', path: 'access_seat', as: 'yesno' }, { label: 'Gateway seat', path: 'gateway_seat', as: 'yesno' }, { label: 'Last sign-in', path: 'last_successful_login', as: 'date' }],
 };
 const oauth = (f: Form) => hasClient(f.type);
@@ -468,11 +474,13 @@ const locations: Resource = {
   create: {}, edit: { method: 'PUT', keep: ['client_default', 'dns64_enabled', 'dns_destination_ips_id', 'ecs_support', 'endpoints', 'max_ttl', 'name', 'networks'], prepare: emptied('networks') }, remove: { warning: 'DNS from this location is no longer filtered.', typed: true },
 };
 const VNET: Field = { path: 'virtual_network_id', label: 'Virtual network', type: 'select', optional: true, from: { path: 'teamnet/virtual_networks', value: 'id', label: 'name', perPage: 100, query: { is_deleted: false } } };
+/** Mesh nodes lead to private networks too. */
+const WAY: Field = { path: 'tunnel_id', label: 'Tunnel or Mesh node', type: 'select', from: { path: 'tunnels', value: 'id', label: 'name', perPage: 100, query: { is_deleted: false, tun_types: 'cfd_tunnel,warp_connector' } } };
 const TUNNEL: Field = { path: 'tunnel_id', label: 'Tunnel', type: 'select', from: { path: 'cfd_tunnel', value: 'id', label: 'name', perPage: 100, query: { is_deleted: false } } };
 const routes: Resource = {
-  id: 'routes', title: 'Private routes', noun: 'route', about: 'A route makes a private network reachable through a tunnel.', path: 'teamnet/routes', perPage: 100, query: { is_deleted: false }, key: 'id', name: 'network', needs: 'Cloudflare Tunnel',
+  id: 'routes', title: 'Private routes', noun: 'route', about: 'A route makes a private network reachable through a tunnel or a Mesh node.', path: 'teamnet/routes', perPage: 100, query: { is_deleted: false }, key: 'id', name: 'network', needs: 'Cloudflare Tunnel',
   columns: [{ label: 'Network', path: 'network', as: 'mono' }, { label: 'Tunnel', path: 'tunnel_name' }, { label: 'Virtual network', path: 'virtual_network_name' }, { label: 'Comment', path: 'comment' }, { label: 'Created', path: 'created_at', as: 'date' }],
-  fields: [{ path: 'network', label: 'Network', placeholder: '10.0.0.0/16' }, TUNNEL, VNET, COMMENT],
+  fields: [{ path: 'network', label: 'Network', placeholder: '10.0.0.0/16' }, WAY, VNET, COMMENT],
   create: {}, edit: { method: 'PATCH' }, remove: { warning: 'Devices can no longer reach this network.' },
 };
 const hostnameRoutes: Resource = {
@@ -566,32 +574,34 @@ const monitors: Resource = {
 
 /* ---------- Account ---------- */
 
-/** Whether somebody may use only some domains or products. Cloudflare lists such roles like those for the whole account. */
-const limited = (member: Row) => !!member.policies?.some((p: Row) => p.access === 'deny' || p.resource_groups?.some((g: Row) => g.scope?.objects?.some((o: Row) => o.key !== '*')));
+/** Cloudflare lists all roles of a member in one row, also those that do not count for the whole account. */
+const limited = (member: Row) => {
+  const policies: Row[] = member.policies ?? [];
+  const some = policies.filter((p) => p.access === 'deny' || p.resource_groups?.some((g: Row) => g.scope?.objects?.some((o: Row) => o.key !== '*'))).length;
+  return !some ? undefined : some === policies.length ? 'Selected domains or products only' : 'Some for selected domains or products only';
+};
+/** Rights are changed on the page of a member: pages/members.tsx. A form that sends roles would give them for the whole account. */
 const members: Resource = {
-  id: 'members', title: 'Members', noun: 'member', about: 'People who can manage this account.', path: 'members', perPage: 50, key: 'id', name: 'user.email', needs: 'Account Settings',
-  columns: [{ label: 'Person', path: 'user.email', or: 'email' }, { label: 'Status', path: 'status', as: 'badge' }, { label: 'Roles', path: 'roles.*.name', as: 'list', note: (r) => (limited(r) ? 'Selected domains or products only' : undefined) }, { label: 'Two-factor sign-in', path: 'user.two_factor_authentication_enabled', as: 'yesno' }],
-  fields: [{ path: 'email', label: 'Email address', on: 'create' }, { path: 'roles', label: 'Roles', type: 'checks', from: { path: 'roles', value: 'id', label: 'name', perPage: 50 }, back: ((v: Row[]) => [...new Set(v.map((r) => r.id))]) as never }],
-  create: { label: 'Invite member', note: 'Cloudflare sends an invitation by email.' },
-  edit: {
-    method: 'PUT', keep: ['roles'],
-    // Sending roles gives access to the whole account, which would lift any limit.
-    when: (r) => !limited(r), closed: { text: 'Has access to selected domains or products only. Change it in Cloudflare.', url: 'https://dash.cloudflare.com/{account}/members' },
-    // Cloudflare lists a role once for every policy that grants it.
-    prepare: (body) => ({ roles: [...new Set((body.roles as (string | Row)[]).map((r) => (typeof r === 'string' ? r : r.id)))].map((id) => ({ id })) }),
-  },
-  remove: { warning: 'They lose access to this account at once.', typed: true, verb: 'Remove' },
+  id: 'members', title: 'Members', noun: 'member', about: 'People who can manage this account.', path: 'members', perPage: 50, key: 'id', name: 'user.email', needs: 'Account Settings', opens: true,
+  columns: [{ label: 'Person', path: 'user.email', or: 'email' }, { label: 'Status', path: 'status', as: 'badge' }, { label: 'Roles', path: 'roles.*.name', as: 'list', note: limited }, { label: 'Two-factor sign-in', path: 'user.two_factor_authentication_enabled', as: 'yesno' }],
+  remove: { warning: 'They lose access to this account at once. If this is you, this app loses it too.', typed: true, verb: 'Remove' },
 };
 
+/** What somebody gets by joining a group. A group without rights gives nothing, so nobody has to be asked. */
+const joining = (group: Row) => {
+  const policies: Row[] = group.policies ?? [];
+  const roles = [...new Set(policies.flatMap((p) => (p.permission_groups ?? []).map((g: Row) => g.name ?? 'a role without a name')))];
+  return policies.length ? `This person then gets all rights of the group ${group.name}: ${roles.join(', ') || 'Cloudflare does not say which'}. The page of the group says where they count.` : undefined;
+};
 const groups: Resource = {
   id: 'groups', title: 'Groups', noun: 'group', about: 'A group gives several members the same permissions.', path: 'iam/user_groups', perPage: 100, key: 'id', name: 'name', needs: 'Account Settings',
   columns: [{ label: 'Name', path: 'name' }, { label: 'Permission policies', path: 'policies', as: 'count' }, { label: 'Created', path: 'created_on', as: 'date' }, { label: 'Changed', path: 'modified_on', as: 'date' }],
-  fields: [NAME], create: { note: 'A new group has no permissions. Choose them in Cloudflare afterwards.' }, remove: { warning: 'Its members lose the permissions that they have only through this group.', typed: true },
+  fields: [NAME], create: { note: 'A new group has no rights. Open it afterwards to choose them.' }, remove: { warning: 'Its members lose the permissions that they have only through this group. If you are one of them, you lose them too.', typed: true },
   child: (group) => ({
     id: 'people', title: 'People in this group', noun: 'person', about: 'Members of the account can be added to this group.', path: `iam/user_groups/${encodeURIComponent(group.id)}/members`, perPage: 100, key: 'id', name: 'email', needs: 'Account Settings',
     columns: [{ label: 'Person', path: 'email', or: 'id' }, { label: 'Status', path: 'status', as: 'badge' }],
     fields: [{ path: 'id', label: 'Member', type: 'select', from: { path: 'members', value: 'id', label: 'user.email', perPage: 50 } }],
-    create: { prepare: (body) => [body] }, remove: { warning: 'They lose the permissions that they have only through this group.', verb: 'Remove' },
+    create: { prepare: (body) => [body], confirm: () => joining(group) }, remove: { warning: 'They lose the permissions that they have only through this group. If this is you, you lose them too.', verb: 'Remove' },
   }),
 };
 
@@ -683,7 +693,7 @@ const clientCertificates: Resource = {
   id: 'client', title: 'Client certificates', noun: 'certificate', about: 'Client certificates identify apps and devices that call your API.', scope: Z, path: 'client_certificates', perPage: 50, key: 'id', name: 'common_name', needs: 'SSL and Certificates',
   columns: [{ label: 'Name', path: 'common_name', sub: 'id' }, { label: 'Status', path: 'status', as: 'badge' }, { label: 'Issued', path: 'issued_on', as: 'date' }, { label: 'Expires', path: 'expires_on', as: 'date', expires: true }],
   fields: [{ path: 'csr', label: 'Certificate signing request', type: 'area', placeholder: '-----BEGIN CERTIFICATE REQUEST-----' }, { path: 'validity_days', label: 'Valid for, in days', type: 'number', value: '3650' }],
-  create: { reveal: [['certificate', 'Certificate']] }, remove: { warning: 'Apps that use this certificate are no longer recognised.', verb: 'Revoke' },
+  create: { reveal: [['certificate', 'Certificate']] }, remove: { warning: 'Apps that use this certificate are no longer recognized.', verb: 'Revoke' },
 };
 
 const userAgents: Resource = {
@@ -756,9 +766,9 @@ export const SECTIONS: Record<string, Resource[]> = {
   hyperdrive: [hyperdrive], secrets: [secretStores], pipelines: [pipelines, streams, sinks],
   'ai-gateway': [aiGateways], vectorize: [vectorize], 'ai-search': [aiSearch],
   images: [images, variants], stream: [videos, liveInputs, watermarks], realtime: [calls, turnKeys],
-  access: [accessApps, accessPolicies, accessGroups, serviceTokens, identity, accessUsers, signIns], gateway: [gatewayRules, gatewayLists, locations], networks: [routes, hostnameRoutes, virtualNetworks], devices: [devices, posture, connections, profiles], 'device-tests': [deviceTests, testRules], dlp: [dlpProfiles, datasets],
-  turnstile: [turnstile], firewall: [accessRules('account'), ruleLists], insights: [insights], 'load-balancing': [pools, monitors],
-  members: [members, groups], notifications: [alerts, webhooks, history], tokens: [tokens], billing: [subscriptions, usage, bills, spending], registrar: [registrations], 'web-analytics': [webAnalytics], logpush: [logpush],
+  access: [accessApps, accessPolicies, accessGroups, serviceTokens, identity, accessUsers, signIns, accessTags, blockPages], 'email-security': emailLists, gateway: [gatewayRules, gatewayLists, locations, inspection], networks: [routes, hostnameRoutes, virtualNetworks, servers], devices: [devices, posture, connections, profiles, knownNetworks], 'device-tests': [deviceTests, testRules], dlp: [dlpProfiles, datasets],
+  turnstile: [turnstile], firewall: [accessRules('account'), ruleLists], insights: [insights, abuseReports], brand, 'load-balancing': [pools, monitors],
+  members: [members, groups], notifications: [alerts, webhooks, history], tokens: [tokens], billing: [subscriptions, usage, bills, spending], registrar: [registrations, nameservers], network, 'web-analytics': [webAnalytics], logpush: [logpush],
 };
 
 /** Other lists that know the names behind the codes in a column: by page and product, then by path of the column. */
@@ -768,12 +778,12 @@ export const NAMES: Record<string, Record<string, Source>> = {
 };
 
 export const ZONE = {
-  ssl: [certificatePacks, originCertificates, customCertificates, clientCertificates],
+  ssl: [certificatePacks, originCertificates, customCertificates, clientCertificates, keyless],
   security: [accessRules('zone'), userAgents, lockdowns, pageScripts],
   balancing: [balancers, healthchecks, waitingRooms],
-  hostnames: [customHostnames, spectrum],
+  hostnames: [customHostnames, spectrum, ...specialHostnames],
   logs: [zoneLogpush],
-  snippets: [snippets, errorPages],
+  snippets: [snippets, errorPages, cloudConnector],
   logins: [detections],
   transfers: [peers, acls, tsigs],
   apishield: [labels, schemas, tokenConfigs, tokenRules],

@@ -71,6 +71,7 @@ describe('the search of the app', () => {
     ['budget', 'billing/spending'], ['billing alert', 'billing/spending'], ['suppression', 'email/suppressions'], ['unsubscribe', 'email/suppressions'], ['dex', 'device-tests'],
     ['create stream', 'stream'], ['create tunnel', 'tunnels'], ['add dns record', 'zones/z/dns'],
     ['hsts', 'zones/z/ssl/encryption'], ['tiered cache', 'zones/z/caching'], ['brotli', 'zones/z/speed'], ['mtls', 'zones/z/ssl/client'],
+    ['export dns', 'zones/z/dns'], ['import zone file', 'zones/z/dns'], ['rollout', 'workers'], ['pin', 'home'], ['pinned', 'home'], ['favorites', 'home'], ['second token', 'logins'], ['another account', 'logins'], ['logout', 'logins'], ['log out', 'logins'],
   ])('finds "%s"', (text, to) => expect(look(text)[0]).toBe(to));
   it('offers streams of events for "create stream" too', () => expect(look('create stream')).toContain('pipelines/streams'));
   it('still finds nothing for what does not exist', () => expect(look('create nonsense')).toEqual([]));

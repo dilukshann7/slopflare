@@ -1,15 +1,17 @@
 import { useIsFetching, useQueryClient } from '@tanstack/react-query';
-import { Info, LogOut, RefreshCw, Search } from 'lucide-react';
+import { Info, RefreshCw, Search } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { AuthStatus } from '../../shared/types';
 import { SECTIONS } from './data/resources';
 import { AccountContext, AccountsContext, loadAccounts } from './lib/account';
-import { bridge, useApi } from './lib/api';
+import { bridge, refreshAll, useApi } from './lib/api';
+import { nameFrom, openLogins, rememberFor } from './lib/logins';
 import { go, useRoute } from './lib/route';
 import type { Account } from './lib/types';
 import { groupOf, NAV } from './nav';
 import { AiPlayground } from './pages/ai';
 import { AuditLog } from './pages/audit';
+import { BrowserRun } from './pages/browser-run';
 import { Connect } from './pages/connect';
 import { ContainerPage } from './pages/containers';
 import { D1 } from './pages/d1';
@@ -18,9 +20,16 @@ import { DataLossPrevention } from './pages/dlp';
 import { Domains } from './pages/domains';
 import { EmailSending } from './pages/email';
 import { Explorer } from './pages/explorer';
+import { FineTunes } from './pages/fine-tunes';
 import { Home } from './pages/home';
 import { KV } from './pages/kv';
+import { LoginMenu } from './pages/login-menu';
 import { Logpush } from './pages/logpush';
+import { Lookup } from './pages/lookup';
+import { AccessItem } from './pages/access-pages';
+import { EmailSecurity } from './pages/email-security';
+import { Members } from './pages/members';
+import { Mesh } from './pages/mesh';
 import { Migration } from './pages/migration';
 import { Palette } from './pages/palette';
 import { PagesProjects } from './pages/pages';
@@ -29,46 +38,53 @@ import { PlatformPage } from './pages/platforms';
 import { R2 } from './pages/r2';
 import { Section } from './pages/section';
 import { Spending } from './pages/spending';
+import { ToMarkdown } from './pages/to-markdown';
 import { Trace } from './pages/trace';
 import { Tunnels } from './pages/tunnels';
 import { Workers } from './pages/workers';
 import { WorkflowPage } from './pages/workflows';
-import { uploadsNote } from './pages/uploads';
 import { UrlScanner } from './pages/url-scanner';
 import { ZonePage } from './pages/zone';
 import { Boundary } from './ui/boundary';
 import { HeroArt } from './ui/hero';
-import { ask, Button, Empty, ErrorBox, HeroSlot, IconButton } from './ui/kit';
+import { Button, Empty, ErrorBox, HeroSlot, IconButton } from './ui/kit';
 import { Logo } from './ui/logo';
-import { About } from './ui/updates';
+import { useWantedPage } from './ui/background';
+import { closeSettings, SettingsButton } from './ui/settings';
 
 export function App() {
   const [auth, setAuth] = useState<AuthStatus | null>(null);
   const [failed, setFailed] = useState<Error>();
   const start = () => {
     setFailed(undefined);
-    bridge.auth.status().then(setAuth, setFailed);
+    bridge.auth.status().then((status) => {
+      // Which logins there are is not known while their file cannot be read.
+      if (!status.unreadable) rememberFor(status.login, status.logins.map((l) => l.id));
+      setAuth(status);
+    }).catch(setFailed);
   };
   useEffect(start, []);
   if (failed) return <div className="page"><div className="card"><Empty title="Slopflare could not start" action={<Button onClick={start}>Try again</Button>}>{failed.message}</Empty></div></div>;
   if (!auth) return null;
-  if (!auth.connected) return <Connect onConnected={setAuth} notice={auth.warning} />;
-  return <Shell auth={auth} onDisconnected={setAuth} />;
+  if (!auth.connected) return <Connect auth={auth} onChange={setAuth} />;
+  return <Shell auth={auth} onAuth={setAuth} />;
 }
 
 /** Turns while anything is loading, so that a refresh is visible also when it brings nothing new. */
 function Refresh() {
   const client = useQueryClient();
   const busy = useIsFetching() > 0;
-  return <IconButton label="Refresh (F5)" onClick={() => client.invalidateQueries()}><RefreshCw size={15} className={busy ? 'spin' : undefined} /></IconButton>;
+  return <IconButton label="Refresh (F5)" onClick={() => refreshAll(client)}><RefreshCw size={15} className={busy ? 'spin' : undefined} /></IconButton>;
 }
 
-function Shell({ auth, onDisconnected }: { auth: AuthStatus; onDisconnected: (status: AuthStatus) => void }) {
+function Shell({ auth, onAuth }: { auth: AuthStatus; onAuth: (status: AuthStatus) => void }) {
   const client = useQueryClient();
   const accounts = useApi(['accounts'], loadAccounts);
   /** The account in use. It stays when a refresh does not list it any more, because the next one would open under the same page. */
   const [used, setUsed] = useState<Account>();
   const [palette, setPalette] = useState(false);
+  /** The menu with the logins is drawn anew to close the windows that it has opened. */
+  const [menus, setMenus] = useState(0);
   /** Where the focus was before the search opened. */
   const opener = useRef<{ element: Element | null; hash: string }>(null);
   const [slot, setSlot] = useState<HTMLElement | null>(null);
@@ -86,6 +102,11 @@ function Shell({ auth, onDisconnected }: { auth: AuthStatus; onDisconnected: (st
     localStorage.setItem('account', id);
     setUsed(listed(id));
   };
+  useWantedPage(account?.id, choose, () => {
+    closeSettings();
+    setPalette(false);
+    setMenus((n) => n + 1);
+  });
 
   const openPalette = () => {
     opener.current = { element: document.activeElement, hash: location.hash };
@@ -107,26 +128,18 @@ function Shell({ auth, onDisconnected }: { auth: AuthStatus; onDisconnected: (st
       }
       if (e.key === 'F5' || (e.ctrlKey && e.key.toLowerCase() === 'r')) {
         e.preventDefault();
-        void client.invalidateQueries();
+        void refreshAll(client);
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [client]);
 
-  const disconnect = async () => {
-    const yes = await ask({
-      title: 'Disconnect from Cloudflare?',
-      body: `This removes the saved API token from this computer. The token itself stays valid until you delete it in Cloudflare. ${uploadsNote()}`.trim(),
-      action: 'Disconnect',
-    });
-    if (!yes) return;
-    const status = await bridge.auth.disconnect();
-    client.clear();
-    for (const key of Object.keys(localStorage)) if (key === 'account' || key.startsWith('recent:')) localStorage.removeItem(key);
-    go('home');
-    onDisconnected(status);
-  };
+  const unnamed = auth.logins.some((l) => l.id === auth.login && !l.name);
+  const suggestion = nameFrom(accounts.data ?? []);
+  useEffect(() => {
+    if (unnamed && suggestion) void bridge.auth.suggestName(suggestion).then(onAuth, () => {});
+  }, [unnamed, suggestion]);
 
   const group = groupOf(page);
   const today = new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
@@ -151,14 +164,9 @@ function Shell({ auth, onDisconnected }: { auth: AuthStatus; onDisconnected: (st
               ))}
             </select>
           )}
-          <About />
+          <SettingsButton />
           <Refresh />
-          <IconButton
-            label={`Disconnect. ${auth.persisted ? `The token ending ${auth.hint} is stored encrypted for your Windows user.` : `The token ending ${auth.hint} could not be saved on this computer, so it is forgotten when you close the app.`}`}
-            onClick={disconnect}
-          >
-            <LogOut size={15} />
-          </IconButton>
+          <LoginMenu key={menus} auth={auth} onChange={onAuth} />
         </div>
         <div className="hero-slot" ref={setSlot} />
         <div className="hero-foot">
@@ -180,7 +188,7 @@ function Shell({ auth, onDisconnected }: { auth: AuthStatus; onDisconnected: (st
           ) : accounts.data && !account ? (
             <div className="page">
               <div className="card">
-                <Empty title="This token cannot see any account or domain" action={<Button onClick={disconnect}>Use another token</Button>}>
+                <Empty title="This token cannot see any account or domain" action={<Button onClick={() => openLogins('renew')}>Use another token</Button>}>
                   Give it at least the Account Settings read or Zone read permission in Cloudflare.
                 </Empty>
               </div>
@@ -213,6 +221,9 @@ function Content({ page, rest }: { page: string; rest: string[] }) {
   if (page === 'pipelines') return <Pipelines part={id} id={tab} />;
   if (page === 'logpush') return <Logpush id={id === 'logpush' ? tab : undefined} />;
   if (page === 'billing' && id === 'spending') return <Spending id={tab} />;
+  if (page === 'members') return <Members tab={id} id={tab} />;
+  if (page === 'email-security') return <EmailSecurity tab={id} />;
+  if (page === 'access' && (id === 'block-pages' || id === 'users') && tab) return <AccessItem part={id} id={tab} />;
   if (SECTIONS[page]) return <Section page={page} tab={id} child={tab} />;
   switch (page) {
     case 'zones':
@@ -227,10 +238,18 @@ function Content({ page, rest }: { page: string; rest: string[] }) {
       return <KV namespaceId={id} />;
     case 'd1':
       return <D1 databaseId={id} />;
+    case 'browser-run':
+      return <BrowserRun />;
     case 'ai':
       return <AiPlayground />;
+    case 'fine-tunes':
+      return <FineTunes id={id} />;
+    case 'to-markdown':
+      return <ToMarkdown />;
     case 'tunnels':
       return <Tunnels id={id} />;
+    case 'mesh':
+      return <Mesh id={id} />;
     case 'migration':
       return <Migration id={id} />;
     case 'audit':
@@ -239,6 +258,8 @@ function Content({ page, rest }: { page: string; rest: string[] }) {
       return <Trace />;
     case 'url-scanner':
       return <UrlScanner id={id} />;
+    case 'lookup':
+      return <Lookup item={id} />;
     case 'api':
       return <Explorer />;
     default:

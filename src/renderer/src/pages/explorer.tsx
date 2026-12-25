@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ApiResponse, Method } from '../../../shared/types';
 import rows from '../data/endpoints.json';
 import { useAccount, useZones } from '../lib/account';
-import { bridge, copy } from '../lib/api';
+import { bridge, copy, refreshAll } from '../lib/api';
 import { fill, params, parseEndpoints, search, type Endpoint } from '../lib/endpoints';
 import { bytes } from '../lib/format';
 import { ask, Badge, Button, Card, Empty, Field, IconButton, Page, Segmented } from '../ui/kit';
@@ -98,7 +98,7 @@ function Request({ endpoint, zone, onZone, onBack }: { endpoint: Endpoint; /** T
       const response = await bridge.request({ method: endpoint.method, path, query, body: json });
       setState({ response });
       // Nobody can tell which pages show what this changed, so all of them load again when they are opened.
-      if (response.ok && endpoint.method !== 'GET') void client.invalidateQueries();
+      if (response.ok && endpoint.method !== 'GET') void refreshAll(client);
     } catch (e) {
       setState({ error: (e as Error).message });
     }

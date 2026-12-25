@@ -1,22 +1,25 @@
-import { CornerDownLeft, Search } from 'lucide-react';
+import { CornerDownLeft, Search, Settings, UserRound } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { PHASES } from '../data/phases';
 import { SECTIONS, ZONE } from '../data/resources';
 import { useAccount, useZones } from '../lib/account';
 import { call, get, getAll, useApi } from '../lib/api';
+import { openLogins } from '../lib/logins';
 import { go } from '../lib/route';
 import type { Resource } from '../lib/resource';
 import { recent, remember, search, type Domain, type Entry, type Place } from '../lib/search';
 import type { Bucket, D1Database, KvNamespace, PagesProject, Tunnel, WorkerScript } from '../lib/types';
 import { itemOf, NAV } from '../nav';
+import { openSettings, SETTINGS } from '../ui/settings';
 import './entry.css';
 
 /** What people call these products besides their name. */
 const WORDS: Record<string, string> = {
-  home: 'dashboard start', zones: 'websites sites add a domain', workers: 'scripts functions serverless code live logs tail cron triggers', pages: 'static sites deployments upload a folder website', queues: 'messages consumers', workflows: 'runs steps durable jobs', containers: 'docker images registry instances', email: 'mail send test email bounces spam complaints reputation limits message id smtp transactional', platforms: 'workers for platforms dispatch namespaces customers tenants', 'worker-domains': 'worker hostname',
-  r2: 'object storage files s3', kv: 'key value namespaces', d1: 'sql sqlite', hyperdrive: 'postgres mysql database pool', secrets: 'keys passwords', pipelines: 'events streams sinks ingest sql iceberg parquet data catalog', migration: 'super slurper migrate copy move to r2 import bucket amazon s3 google cloud storage gcs', ai: 'models playground llm', vectorize: 'vector embeddings index', 'ai-search': 'autorag rag',
-  images: 'pictures photos', stream: 'upload video live', realtime: 'calls webrtc turn', tunnels: 'cloudflared', access: 'zero trust sso sign in login application policy', gateway: 'dns filter', networks: 'routes ip', devices: 'warp posture checks intune crowdstrike', 'device-tests': 'dex digital experience monitoring synthetic traceroute warp connected status', dlp: 'dlp sensitive data leak credit card detection entries datasets regex pattern ocr',
-  turnstile: 'captcha', firewall: 'block ip address country asn waf', members: 'users people team invite', audit: 'history logs changes', trace: 'rules simulator request debug why blocked test', 'url-scanner': 'scan phishing malware suspicious link check investigate', notifications: 'alerts', tokens: 'keys permissions', billing: 'invoices plan subscription usage cost', registrar: 'domain registration renewal', 'web-analytics': 'rum visitors', logpush: 'logs export send s3 datadog splunk siem jobs', api: 'endpoints requests',
+  home: 'dashboard start pin pinned favorites favourites', zones: 'websites sites add a domain', workers: 'scripts functions serverless code live logs tail cron triggers versions gradual rollout deployment canary split traffic rollback preview', pages: 'static sites deployments upload a folder website clean up delete old previews', queues: 'messages consumers', workflows: 'runs steps durable jobs', containers: 'docker images registry instances', email: 'mail send test email bounces spam complaints reputation limits message id smtp transactional', platforms: 'workers for platforms dispatch namespaces customers tenants', 'worker-domains': 'worker hostname',
+  r2: 'object storage files s3 upload download folder large big multipart unfinished data catalog iceberg basin duckdb spark', kv: 'key value namespaces export import json backup file', d1: 'sql sqlite export import dump backup file time travel restore', hyperdrive: 'postgres mysql database pool', secrets: 'keys passwords', pipelines: 'events streams sinks ingest sql iceberg parquet data catalog', migration: 'super slurper migrate copy move to r2 import bucket amazon s3 google cloud storage gcs', ai: 'models playground llm', vectorize: 'vector embeddings index', 'ai-search': 'autorag rag',
+  images: 'pictures photos', stream: 'upload video live', realtime: 'calls webrtc turn', tunnels: 'cloudflared', mesh: 'warp connector private network server site to site linux', 'email-security': 'area 1 phishing spam quarantine malicious messages release investigate mail inbox', access: 'zero trust sso sign in login application policy', gateway: 'dns filter', networks: 'routes ip', devices: 'warp posture checks intune crowdstrike', 'device-tests': 'dex digital experience monitoring synthetic traceroute warp connected status', dlp: 'dlp sensitive data leak credit card detection entries datasets regex pattern ocr',
+  turnstile: 'captcha', firewall: 'block ip address country asn waf', members: 'users people team invite roles rights permissions access', audit: 'history logs changes', trace: 'rules simulator request debug why blocked test', 'url-scanner': 'scan phishing malware suspicious link check investigate', lookup: 'whois ip address asn as number registrar owner expiry passive dns category reputation threat intelligence investigate intel popularity',
+  'browser-run': 'browser rendering screenshot picture pdf markdown html links headless puppeteer playwright sessions', 'fine-tunes': 'finetune fine tuning lora adapter train own', 'to-markdown': 'convert pdf word excel documents pictures text extract tomarkdown', notifications: 'alerts', tokens: 'keys permissions', billing: 'invoices plan subscription usage cost', registrar: 'domain registration renewal', network: 'magic transit wan gre ipsec tunnels static routes sites byoip bgp own ip addresses', brand: 'phishing typosquatting lookalike fake copies of domains logo trademark', 'web-analytics': 'rum visitors', logpush: 'logs export send s3 datadog splunk siem jobs', api: 'endpoints requests',
 };
 
 /** Adds the plural or singular that is not a part of the other: people search for "access policy", and the page says "Policies". */
@@ -28,18 +31,21 @@ const forms = (...texts: (string | undefined)[]) => {
 const SECTION_ENTRIES: Entry[] = NAV.flatMap((g) => g.items.map((n): Entry => ({ label: n.label, detail: g.label === n.label ? undefined : g.label, group: 'Products', to: [n.id], words: forms(WORDS[n.id], n.label, g.label) })));
 /** Other words for a part of a product. */
 const MORE_WORDS: Record<string, string> = {
-  'login-methods': 'identity provider idp okta google github microsoft entra azure ad active directory saml oidc openid scim sign-in sso', spending: 'budget cap maximum cost alert', suppressions: 'unsubscribe bounces spam complaints blocked addresses',
+  'abuse-reports': 'phishing copyright dmca complaint trust and safety', nameservers: 'vanity custom ns glue records', inspection: 'root ca tls https decryption', 'known-networks': 'managed networks office beacon', servers: 'infrastructure targets ssh rdp', flow: 'magic network monitoring netflow sflow ddos', prefixes: 'bgp byoip advertise announce withdraw', firewall: 'magic firewall packets', captures: 'pcap wireshark', 'static-routes': 'magic next hop', sites: 'appliance connector branch office',
+  tags: 'labels app launcher', 'block-pages': 'custom pages access denied forbidden html template liquid', allowed: 'allow policy whitelist accept', blocked: 'block list blacklist', names: 'impersonation registry display name vip ceo fraud', users: 'sign out revoke sessions', apps: 'signing keys rotate certs jwt',
+  'login-methods': 'look design logo colours login page identity provider idp okta google github microsoft entra azure ad active directory saml oidc openid scim sign-in sso', spending: 'budget cap maximum cost alert', suppressions: 'unsubscribe bounces spam complaints blocked addresses',
 };
 const part = (page: string, { id, title, noun }: Resource): Entry => ({ label: title, detail: itemOf(page)?.label, group: 'Products', to: [page, id], words: forms(title, itemOf(page)?.label, noun, MORE_WORDS[id]) });
 const PART_ENTRIES: Entry[] = [
   ...Object.entries(SECTIONS).flatMap(([page, defs]) => (defs.length < 2 ? [] : defs.filter((d) => d.title !== itemOf(page)?.label).map((d) => part(page, d)))),
   // The only list of this page is not what the page opens with.
   part('email', SECTIONS.email[0]),
+  { label: 'Domain groups', detail: 'Members', group: 'Products', to: ['members', 'domain-groups'], words: forms('domain groups resource groups scopes rights', 'members') },
 ];
 
 const TABS: [id: string, label: string, words: string][] = [
   ['analytics', 'Traffic', 'analytics requests visitors bandwidth'],
-  ['dns', 'DNS', 'records nameservers dnssec soa cname flattening'],
+  ['dns', 'DNS', 'records nameservers dnssec soa cname flattening bulk many edit replace server ip address ttl export import csv zone file bind'],
   ['ssl', 'SSL/TLS', 'https certificates encryption'],
   ['security', 'Security', 'waf firewall bots page shield'],
   ['api-shield', 'API Shield', 'api gateway endpoints web assets'],
@@ -54,14 +60,14 @@ const TABS: [id: string, label: string, words: string][] = [
 ];
 const tabName = (tab: string) => TABS.find(([id]) => id === tab)![1];
 /** Other words for a part of a tab. */
-const PART_WORDS: Record<string, string> = { encryption: 'hsts always use https minimum tls version', client: 'mtls', bots: 'bot fight mode ai crawlers robots.txt', 'ip-rules': 'block country asn', triggers: 'click form scroll timer page view event', consent: 'banner gdpr privacy purposes cmp', routing: 'forward inbox catch-all', sending: 'subdomains smtp transactional spam reports', dmarc: 'dkim policy reject quarantine spoofing lookups authentication', 'managed-headers': 'security headers x-powered-by transforms visitor location', scripts: 'page shield script monitoring', 'page-rules': 'forwarding url', snippets: 'javascript code', 'url-normalization': 'normalize address spelling rfc 3986', 'leaked-passwords': 'breached stolen compromised credentials sign-in login detection', 'security-txt': 'vulnerability disclosure contact', tests: 'observatory lighthouse pagespeed insights performance score web vitals slow', 'dns-settings': 'soa cname flattening nameservers multi-provider ttl', transfers: 'secondary dns axfr ixfr peers acl tsig keys notify', endpoints: 'operations routes methods requests', discovered: 'discovery new unknown', schemas: 'openapi swagger validation yaml json upload', sessions: 'authorization cookie header jwt claim', tokens: 'json web token validation jwks keys rules', labels: 'tags risks' };
+const PART_WORDS: Record<string, string> = { encryption: 'hsts always use https minimum tls version certificate transparency alerts ct monitoring', keyless: 'ssl key server hsm', regions: 'data localization regional services gdpr eu', web3: 'ipfs ethereum dnslink', 'pay-per-crawl': 'ai crawlers charge price money stripe', 'cloud-connector': 's3 r2 azure google storage', client: 'mtls', bots: 'bot fight mode ai crawlers robots.txt', 'ip-rules': 'block country asn', triggers: 'click form scroll timer page view event', consent: 'banner gdpr privacy purposes cmp', routing: 'forward inbox catch-all', sending: 'subdomains smtp transactional spam reports', dmarc: 'dkim policy reject quarantine spoofing lookups authentication', 'managed-headers': 'security headers x-powered-by transforms visitor location', scripts: 'page shield script monitoring', 'page-rules': 'forwarding url', snippets: 'javascript code', 'url-normalization': 'normalize address spelling rfc 3986', 'leaked-passwords': 'breached stolen compromised credentials sign-in login detection', 'security-txt': 'vulnerability disclosure contact', tests: 'observatory lighthouse pagespeed insights performance score web vitals slow', 'dns-settings': 'soa cname flattening nameservers multi-provider ttl', transfers: 'secondary dns axfr ixfr peers acl tsig keys notify', endpoints: 'operations routes methods requests', discovered: 'discovery new unknown', schemas: 'openapi swagger validation yaml json upload', sessions: 'authorization cookie header jwt claim', tokens: 'json web token validation jwks keys rules', labels: 'tags risks' };
 const PLACES: Place[] = [
   ...TABS.map(([id, label, words]) => ({ label, group: 'In your domains', to: [id], words: forms(words, label) })),
   { label: 'Purge the cache of {zone}', group: 'Actions', to: ['caching'], words: 'clear empty delete' },
   { label: 'Add a DNS record to {zone}', group: 'Actions', to: ['dns'], words: 'create new' },
   { label: 'Show the traffic of {zone}', group: 'Actions', to: ['analytics'], words: 'analytics requests' },
   ...([
-    ['ssl', 'encryption', 'Encryption'], ['security', 'events', 'Events'], ['security', 'bots', 'Bots'], ['security', 'managed', 'Managed rules'], ['rules', 'routes', 'Worker routes'], ['rules', 'page-rules', 'Page rules'], ['rules', 'managed-headers', 'Managed headers'],
+    ['ssl', 'encryption', 'Encryption'], ['security', 'events', 'Events'], ['security', 'bots', 'Bots'], ['security', 'pay-per-crawl', 'Pay per crawl'], ['security', 'managed', 'Managed rules'], ['rules', 'routes', 'Worker routes'], ['rules', 'page-rules', 'Page rules'], ['rules', 'managed-headers', 'Managed headers'],
     ['speed', 'tests', 'Speed tests'], ['rules', 'url-normalization', 'URL normalization'], ['security', 'leaked-passwords', 'Leaked passwords'], ['security', 'security-txt', 'security.txt'], ['dns', 'dns-settings', 'DNS settings'], ['dns', 'transfers', 'Zone transfers'],
     ['email', 'routing', 'Email routing'], ['email', 'sending', 'Sending domains'], ['email', 'dmarc', 'DMARC and SPF'],
     ['api-shield', 'endpoints', 'Endpoints'], ['api-shield', 'discovered', 'Endpoints found by Cloudflare'], ['api-shield', 'schemas', 'Schema checks'], ['api-shield', 'sessions', 'Session identifiers'], ['api-shield', 'tokens', 'JWT checks'], ['api-shield', 'labels', 'Endpoint labels'],
@@ -71,15 +77,24 @@ const PLACES: Place[] = [
   ]).filter(([tab, , title]) => title !== tabName(tab)).map(([tab, id, label]) => ({ label, group: 'In your domains', to: [tab, id], words: forms(tabName(tab), label, PART_WORDS[id]) })),
 ];
 
+/** The settings of the app are a window and no page, so their address is only a name for it. */
+const SETTING_ENTRIES: Entry[] = [
+  { label: 'Settings', group: 'Slopflare', to: ['settings'], words: 'preferences options app' },
+  ...SETTINGS.map((s): Entry => ({ label: s.title, detail: 'Settings', group: 'Slopflare', to: ['settings', s.id], words: forms(s.words, s.title) })),
+];
+
+/** The menu at the top, which has no address either. */
+const LOGIN_ENTRY: Entry = { label: 'Logins', group: 'Slopflare', to: ['logins'], words: forms('switch change add another second rename remove api token account sign in out log logout disconnect profile') };
+
 /** What a search finds. `named` are the user's own items. */
 export function find(text: string, named: Entry[] = [], zones: Domain[] = []): Entry[] {
-  const look = (words: string) => search(words, [...SECTION_ENTRIES, ...PART_ENTRIES, ...named], zones, PLACES);
+  const look = (words: string) => search(words, [...SECTION_ENTRIES, ...PART_ENTRIES, ...SETTING_ENTRIES, LOGIN_ENTRY, ...named], zones, PLACES);
   const found = look(text);
   // "Create tunnel" is done where the tunnels are.
   return found.length ? found : look(text.replace(/\b(add|create|make|new)\b/gi, ''));
 }
 
-const START: Entry[] = SECTION_ENTRIES.map((e) => ({ ...e, group: 'Everything in Slopflare' }));
+const START: Entry[] = [...SECTION_ENTRIES, SETTING_ENTRIES[0], LOGIN_ENTRY].map((e) => ({ ...e, group: 'Everything in Slopflare' }));
 
 /** The names of one product's items. Its key extends the key of that product's page, so a change there refreshes it too. */
 function useNames(page: string, group: string, load: () => Promise<{ name: string; to: string[] }[]>) {
@@ -135,7 +150,9 @@ export function Palette({ onClose }: { onClose: () => void }) {
     if (!entry) return;
     remember(account.id, entry);
     onClose();
-    go(...entry.to);
+    if (entry.to[0] === 'settings') openSettings(entry.to[1]);
+    else if (entry.to[0] === 'logins') openLogins();
+    else go(...entry.to);
   };
 
   const groups = entries.reduce<{ name: string; from: number; entries: Entry[] }[]>((all, entry, i) => {
@@ -186,7 +203,7 @@ export function Palette({ onClose }: { onClose: () => void }) {
             <h3 aria-hidden="true">{group.name}</h3>
             {group.entries.map((entry, n) => {
               const i = group.from + n;
-              const Icon = itemOf(entry.to[0])?.icon ?? Search;
+              const Icon = entry.to[0] === 'settings' ? Settings : entry.to[0] === 'logins' ? UserRound : itemOf(entry.to[0])?.icon ?? Search;
               return (
                 <div
                   key={`${entry.to.join('/')} ${entry.label}`}

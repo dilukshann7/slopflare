@@ -27,7 +27,6 @@ const full = (def: Resource, row: Row): Row => ({ ...Object.fromEntries((def.edi
 /** What an update without any change has to look like. */
 function untouched(id: string, def: Resource, row: Row): Row {
   const body = Object.fromEntries((def.edit!.keep ?? []).filter((k) => row[k] !== undefined && row[k] !== null).map((k) => [k, row[k]]));
-  if (id === 'members/members') return { roles: row.roles.map((r: Row) => ({ id: r.id })) };
   if (id === 'access/apps') delete body.policies;
   if (id === 'access/groups' && row.is_default.length) body.is_default = true;
   if (id === 'queues/queues/child') {
@@ -40,18 +39,25 @@ function untouched(id: string, def: Resource, row: Row): Row {
   return body;
 }
 /** Properties that belong to one field: the three places of an address, and cache times, which Cloudflare drops with the cache. */
-const TOGETHER: Record<string, string[]> = { 'access/apps domain': ['domain', 'destinations', 'self_hosted_domains'], 'hyperdrive/hyperdrive caching.disabled': ['caching'], 'devices/posture input.checkDisks': ['input'], 'access/login-methods config.idp_public_cert': ['config.idp_public_cert', 'config.idp_public_certs'] };
+const TOGETHER: Record<string, string[]> = { 'network/gre customer_gre_endpoint': ['customer_gre_endpoint', 'health_check'], 'network/ipsec customer_endpoint': ['customer_endpoint', 'health_check'], 'hostnames/web3/child content': ['content', 'type'], 'networks/servers ip.ipv4.ip_addr': ['ip'], 'email-security/allowed is_trusted_sender': ['is_trusted_sender', 'is_acceptable_sender'], 'access/apps domain': ['domain', 'destinations', 'self_hosted_domains'], 'hyperdrive/hyperdrive caching.disabled': ['caching'], 'devices/posture input.checkDisks': ['input'], 'access/login-methods config.idp_public_cert': ['config.idp_public_cert', 'config.idp_public_certs'] };
 /** A change of these needs something else too: a new secret, or the other source of certificates emptied. */
-const along = (id: string, path: string): Form => (path.startsWith('config.') && ['access/login-methods', 'devices/connections'].includes(id) ? { 'config.client_secret': 'new', 'config.access_client_secret': 'new', ...(path === 'config.metadata_url' ? { 'config.idp_public_certs': '', 'config.idp_public_cert': '' } : {}) } : {});
+/** A sender has to fit its kind, and a trusted domain needs at least one of its two switches. */
+const BESIDE: Record<string, (now: Form[string]) => Form> = { pattern_type: (now) => ({ pattern: now === 'EMAIL' ? 'another.example.com' : 'another@example.com' }), is_similarity: () => ({ is_recent: true }), is_recent: () => ({ is_similarity: true }) };
+const along = (id: string, path: string, now: Form[string]): Form => (id.startsWith('email-security/') ? (BESIDE[path]?.(now) ?? {}) : path.startsWith('config.') && ['access/login-methods', 'devices/connections'].includes(id) ? { 'config.client_secret': 'new', 'config.access_client_secret': 'new', ...(path === 'config.metadata_url' ? { 'config.idp_public_certs': '', 'config.idp_public_cert': '' } : {}) } : {});
 function other(f: Field, now: Form[string]): Form[string] {
+  if (f.path === 'interface_address') return '10.213.0.40/31';
+  if (f.path === 'prefix') return '198.51.100.0/24';
   if (f.type === 'switch') return !now;
   if (f.type === 'checks') return [...(now as string[]), 'another'];
   if (f.type === 'lines') return `${now}\n192.0.2.9/32`;
   if (f.type === 'json') return '{"another":1}';
   if (f.type === 'number') return '7';
-  if (/^ip(_range)?$/.test(f.path) || /^\d+(\.\d+){3}$/.test(String(now))) return '198.51.100.7';
+  if (f.path === 'email' || (f.path === 'pattern' && String(now).includes('@'))) return 'another@example.com';
+  if (/^ip(_range)?$|\.ip_addr$/.test(f.path) || /^\d+(\.\d+){3}(\/\d+)?$/.test(String(now))) return '198.51.100.7';
   if (/_url$|^data\.host$/.test(f.path)) return 'https://another.example.com/';
+  if (f.path === 'pattern' || f.path === 'host') return 'another.example.com';
   if (f.path === 'input.version') return '11.0.1';
+  if (f.path === 'config.tls_sockaddr') return 'another.example.com:443';
   if (/idp_public_cert/.test(f.path)) return 'MII'.padEnd(240, 'A');
   if (/thumbprint$|sha256$/.test(f.path)) return 'ab'.repeat(32);
   return f.options ? f.options.find(([v]) => v && v !== now)![0] : 'another';
@@ -76,9 +82,9 @@ describe('saving an item', () => {
     for (const seed of rows) {
       const row = full(def, seed), form = toForm(def.fields!, row), before = structuredClone(row);
       for (const f of visible(def.fields!, form, 'edit').filter((f) => form[f.path] !== null)) {
-        const body = prepared(def, editBody(def.fields!, { ...form, ...along(id, f.path), [f.path]: other(f, form[f.path]) }, row, def.edit!), row);
+        const body = prepared(def, editBody(def.fields!, { ...form, ...along(id, f.path, form[f.path]), [f.path]: other(f, form[f.path]) }, row, def.edit!), row);
         expect(getPath(body, f.path), `${f.path} is sent`).not.toEqual(getPath(row, f.path));
-        const own = [...(TOGETHER[`${id} ${f.path}`] ?? [f.path]), ...Object.keys(along(id, f.path))];
+        const own = [...(TOGETHER[`${id} ${f.path}`] ?? [f.path]), ...Object.keys(along(id, f.path, form[f.path]))];
         const rest = { ...Object.fromEntries(Object.keys(body).map((k) => [k, row[k]])), ...untouched(id, def, row) };
         expect(without(body, own), `${f.path} of ${id}`).toEqual(without(rest, own));
         tried++;
@@ -124,19 +130,10 @@ describe('fields that share a path', () => {
 });
 
 describe('members', () => {
-  const { edit } = product('members/members');
-  const policy = (key: string, more = {}) => ({ access: 'allow', permission_groups: [{ id: 'R1' }], resource_groups: [{ id: 'g', scope: { key: 'com.cloudflare.api.account.1', objects: [{ key }] } }], ...more });
-  const zone = 'com.cloudflare.api.account.zone.1', roles = [{ id: 'R1', name: 'DNS' }];
-  it('with limited access cannot be edited, because roles would lift the limit', () => {
-    const may = (policies?: Row[]) => edit!.when!({ roles, policies });
-    expect([may(), may([]), may([policy('*')]), may([policy('*'), policy('*')])]).toEqual([true, true, true, true]);
-    expect([may([policy(zone)]), may([policy('*'), policy(zone)]), may([policy('*', { access: 'deny' })]), may([policy('something new')])]).toEqual([false, false, false, false]);
-    expect(edit!.closed!.text).toContain('selected domains or products only');
-  });
-  it('keep their roles, each once, although Cloudflare lists a role for every policy', () => {
-    const row = { roles: [{ id: 'R1' }, { id: 'R2' }, { id: 'R1' }] };
-    expect(saved('members/members', row)).toEqual({ roles: [{ id: 'R1' }, { id: 'R2' }] });
-    expect(saved('members/members', row, { roles: ['R2'] })).toEqual({ roles: [{ id: 'R2' }] });
+  // A form that sends roles gives them for the whole account. lib/members.ts and its tests are about changing rights.
+  it('are not changed or invited with the form of the list', () => {
+    const { create, edit, fields, opens } = product('members/members');
+    expect([create, edit, fields, opens]).toEqual([undefined, undefined, undefined, true]);
   });
 });
 
@@ -281,7 +278,7 @@ describe('lists', () => {
   it('mark what has expired, and members with limited access', () => {
     expect(all.flatMap(({ id, def }) => def.columns.filter((c) => c.label === 'Expires' && !c.expires).map(() => id))).toEqual([]);
     const { note } = product('members/members').columns.find((c) => c.label === 'Roles')!;
-    expect(SEEDS['members/members'].filter((m) => note!(m)).map((m) => m.email)).toEqual(['lee@example.org']);
+    expect(SEEDS['members/members'].flatMap((m) => (note!(m) ? [[m.email, note!(m)]] : []))).toEqual([['sam@example.net', 'Selected domains or products only'], ['kit@example.net', 'Some for selected domains or products only'], ['lee@example.org', 'Selected domains or products only']]);
   });
   it('put malicious scripts first', () => expect(product('security/scripts').query).toEqual({ prioritize_malicious: true }));
 });

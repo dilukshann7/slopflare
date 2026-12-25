@@ -24,7 +24,8 @@ function has(schemas, path) {
 const shapes = Object.keys(spec.paths).map((p) => [p, p.replace(/\{[^}]+\}/g, '{}')]);
 const operation = (method, path) => { const shape = path.replace(/\{[^}]+\}/g, '{}'); const hit = shapes.find(([p, s]) => s === shape && spec.paths[p][method.toLowerCase()]); return hit && spec.paths[hit[0]][method.toLowerCase()]; };
 const content = (x) => Object.values(deref(x)?.content ?? {}).map((c) => c.schema).filter(Boolean);
-const response = (op) => prop(content(op?.responses?.['200'] ?? op?.responses?.['201'] ?? Object.values(op?.responses ?? {})[0]), 'result');
+/** A few newer endpoints answer without the usual wrapper around the result. */
+const response = (op) => { const all = content(op?.responses?.['200'] ?? op?.responses?.['201'] ?? Object.values(op?.responses ?? {})[0]), inner = prop(all, 'result'); return inner.length ? inner : all; };
 const request = (op) => content(op?.requestBody);
 /** What has to be in the JSON body, if the endpoint takes JSON. Uploading a file can need something else. */
 const json = (op) => { const all = deref(op?.requestBody)?.content ?? {}; return all['application/json'] ? [all['application/json'].schema] : request(op); };
@@ -35,7 +36,7 @@ let checked = 0;
 function check(r, scope, label = r.id) {
   const bad = (text) => problems.push(`${scope} ${label}: ${text}`);
   const root = (r.scope ?? 'account') === 'zone' ? '/zones/{}' : '/accounts/{}';
-  const full = (p) => (p.startsWith('/') ? p : `${root}/${p}`).replace(/%7B\w*%7D/g, '{}');
+  const full = (p) => (p.startsWith('/') ? p : `${root}/${p}`).replace(/%7B\w*%7D/g, '{}').replace(/(rulesets\/phases)\/\w+/, '$1/{}');
   const listPath = r.listPath ?? r.path;
   const list = operation('GET', full(listPath));
   checked++;

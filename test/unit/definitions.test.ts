@@ -12,7 +12,7 @@ import { SEEDS } from '../mock/seeds.mjs';
  */
 const MERGES = ['logpush/logpush', 'logs/logpush'];
 /** Cloudflare documents these as deprecated, so the catalogue leaves them out. They still answer. */
-const DEPRECATED = ['GET /accounts/{}/images/v1', 'GET /accounts/{}/roles', 'POST /accounts/{}/devices/physical-devices/{}/revoke'];
+const DEPRECATED = ['GET /accounts/{}/images/v1', 'POST /accounts/{}/devices/physical-devices/{}/revoke'];
 
 interface Entry { id: string; def: Resource }
 const roots: Entry[] = [...Object.entries(SECTIONS), ...Object.entries(ZONE)].flatMap(([group, defs]) => defs.map((def) => ({ id: `${group}/${def.id}`, def })));
@@ -25,7 +25,7 @@ const children: Entry[] = roots.flatMap(({ id, def }) => {
 const all = [...roots, ...children];
 
 /** "{x}" in the catalogue stands for one value, and "{account_or_zone}" for either word. */
-const shape = (path: string) => path.replace(/\{[^}]+\}|ITEM/g, '{}');
+const shape = (path: string) => path.replace(/\{[^}]+\}|ITEM|(?<=rulesets\/phases\/)\w+/g, '{}');
 const known = new Set((endpoints as string[][]).flatMap(([method, path]) => (path.startsWith('/{account_or_zone}/') ? ['accounts', 'zones'].map((s) => path.replace('{account_or_zone}', s)) : [path]).map((p) => `${method} ${shape(p)}`)));
 
 function calls(def: Resource): string[] {
@@ -77,7 +77,8 @@ describe('product definitions', () => {
       expect((def.fields ?? []).filter((f, _i, list) => !f.when && list.filter((x) => x.path === f.path).length > 1).map((f) => f.path), `${id}: field paths are used as keys`).toEqual([]);
       if (def.create) expect(def.fields?.some((f) => f.on !== 'edit'), `${id} can be created but has no form`).toBe(true);
       if (def.toggle) expect(def.edit, `${id} has a switch but no way to save it`).toBeDefined();
-      if (def.scope === 'zone') expect(roots.some((e) => e.def.id === def.id)).toBe(true);
+      // Lists inside the items of a domain need a page of their own, and pages/hostname-parts.tsx has the only one.
+      if (def.scope === 'zone' && id !== 'hostnames/web3/blocklist') expect(roots.some((e) => e.def.id === def.id)).toBe(true);
       for (const f of def.fields ?? []) {
         if (f.type === 'select' || f.type === 'checks') expect(!!f.options !== !!f.from, `${id} ${f.path} needs either options or a source`).toBe(true);
         if (f.options && typeof f.value === 'string') expect(f.options.map(([v]) => v), `${id} ${f.path}: the default has to be one of the choices`).toContain(f.value);
@@ -85,8 +86,10 @@ describe('product definitions', () => {
     }
   });
   it('asks before anything that stops something', () => {
+    // “Open again” takes this back.
+    const harmless = ['brand/watched/domains: Dismiss'];
     const silent = all.flatMap(({ id, def }) => (def.actions ?? []).filter((a) => ['stop', 'clear', 'restart', 'dismiss'].includes(a.icon) && !a.confirm).map((a) => `${id}: ${a.label}`));
-    expect(silent).toEqual([]);
+    expect(silent.filter((s) => !harmless.includes(s))).toEqual([]);
     expect(all.filter(({ def }) => def.remove && !def.remove.warning).map((e) => e.id)).toEqual([]);
   });
   it('writes text in sentence case, without exclamation marks', () => {
