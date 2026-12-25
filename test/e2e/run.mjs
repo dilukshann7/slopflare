@@ -1,5 +1,6 @@
 // Drives the built app against the mock API. Every scenario has its own server and
 // profile, so they run side by side. Usage: npm run build && npm run test:e2e [-- --build <main.js>] [name ...]
+// With E2E_SIZE=1024x720, the windows are as small as on GitHub's machines.
 import assert from 'node:assert/strict';
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -309,6 +310,8 @@ const scenarios = {
     await ui.btn('Send request').click();
     await page.getByText('HTTP 200').waitFor();
     await ui.shot('43-explorer');
+    // In a narrow window, the request takes the place of the list.
+    if (await ui.btn('All endpoints').isVisible()) await ui.btn('All endpoints').click();
     await page.getByLabel('Search endpoints').fill('post purge_cache');
     await page.locator('.endpoint', { hasText: '/zones/{zone_id}/purge_cache' }).first().click();
     assert.ok(await ui.btn('Send request').isDisabled(), 'a domain has to be chosen first');

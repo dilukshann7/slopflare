@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import electronPath from 'electron';
@@ -38,6 +38,8 @@ async function takeSlot() {
 /** Starts the app against its own mock server and profile. `opened` collects the apps of a scenario, so that a failure can be photographed and cleaned up. */
 export async function open(opened, { build = root, profile = mkdtempSync(join(tmpdir(), 'slopflare-e2e-')), connect = true, mock, env: more } = {}) {
   mock ??= await startMock();
+  const [width, height] = (process.env.E2E_SIZE ?? '').split('x').map(Number);
+  if (height && !existsSync(join(profile, 'window.json'))) writeFileSync(join(profile, 'window.json'), JSON.stringify({ width, height }));
   const release = await takeSlot();
   const env = { ...process.env, SLOPFLARE_API_BASE: mock.base, ...more };
   delete env.ELECTRON_RUN_AS_NODE;
