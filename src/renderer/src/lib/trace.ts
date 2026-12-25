@@ -1,8 +1,11 @@
 import { ACTIONS, PHASES } from '../data/phases.ts';
+import { zoneFor } from './tunnel.ts';
 
 /** One step of a trace as Cloudflare returns it. Steps contain other steps. */
 export interface Step {
   step_name?: string;
+  /** Name for people, which only some steps have. */
+  public_name?: string;
   type?: string;
   name?: string;
   kind?: string;
@@ -11,6 +14,8 @@ export interface Step {
   action_parameters?: unknown;
   expression?: string;
   matched?: boolean;
+  /** What the cache files the answer under. */
+  cache?: { key?: unknown; key_string?: string } | null;
   trace?: Step[] | null;
 }
 
@@ -34,6 +39,9 @@ export interface TraceNode {
   action?: string;
   expression?: string;
   parameters?: string;
+  cacheKey?: string;
+  /** The parts of the cache key. */
+  cache?: string;
   target?: { label: string; to: Target };
   steps: TraceNode[];
 }
@@ -77,8 +85,7 @@ function pairs(text: string, sign: ':' | '=', what: string): Record<string, stri
 /** The longest domain that the address belongs to. */
 export function zoneOf<T extends { name: string }>(url: string, zones: T[]): T | undefined {
   if (!URL.canParse(url)) return undefined;
-  const host = new URL(url).hostname;
-  return zones.filter((z) => host === z.name || host.endsWith(`.${z.name}`)).sort((a, b) => b.name.length - a.name.length)[0];
+  return zoneFor(new URL(url).hostname, zones);
 }
 
 export const withScheme = (text: string) => (/^[a-z][a-z\d+.-]*:\/\//i.test(text.trim()) || !text.trim() ? text.trim() : `https://${text.trim()}`);
@@ -139,6 +146,7 @@ function group(name: string | undefined): { label: string; to?: Target } | undef
 const isId = (text: string) => /^[0-9a-f]{32}$|^[0-9a-f-]{36}$/i.test(text);
 const sentence = (code: string) => code.replace(/[_-]+/g, ' ').trim().replace(/^./, (c) => c.toUpperCase());
 const ofAccount = (kind: string | undefined) => kind === 'root' || kind === 'custom';
+const json = (value: unknown) => (value && typeof value === 'object' && Object.keys(value).length ? JSON.stringify(value, null, 2) : undefined);
 const KINDS: Record<string, string> = { zone: 'Of this domain', root: 'Of the account', managed: 'From Cloudflare', custom: 'Of the account' };
 
 /** Turns the steps into a tree that people can read. What Cloudflare adds in the future still shows up, under its own name. */
@@ -152,18 +160,19 @@ export function readTrace(steps: Step[] | null | undefined, at = '', inherited: 
     const guess = rule && !inherited.known ? group(BY_ACTION[step.action ?? '']) : undefined;
     const place = own ?? guess;
     const children = readTrace(step.trace, `${id}.`, { known: inherited.known || !!own, account });
-    const named = [step.description, step.name === 'default' ? '' : step.name, step.step_name].find((t) => t && !isId(t));
+    const named = [step.description, step.name === 'default' ? '' : step.name, step.public_name, step.step_name].find((t) => t && !isId(t));
     const matched = step.matched === true;
     // What matched may all belong to the account. The page of the domain would not show it.
     const hits = (step.trace ?? []).filter((_, n) => children[n].hit);
     const elsewhere = account || (hits.length > 0 && hits.every((s) => ofAccount(s.kind)));
-    const title = own?.label ?? (named ? (named === step.step_name ? sentence(named) : named) : rule ? 'Rule without a name' : step.kind === 'zone' ? 'Rules of this domain' : step.kind === 'root' ? 'Rules of the account' : step.type ? sentence(step.type) : 'Step');
+    const title = (!rule && step.public_name) || own?.label || (named ? (named === step.step_name ? sentence(named) : named) : rule ? 'Rule without a name' : step.kind === 'zone' ? 'Rules of this domain' : step.kind === 'root' ? 'Rules of the account' : step.type ? sentence(step.type) : 'Step');
+    const { key_string, ...cache } = step.cache ?? {};
     return {
       id, rule, matched, hit: matched || children.some((c) => c.hit), steps: children,
       title, origin: step.kind && !title.startsWith('Rules of th') ? KINDS[step.kind] : undefined,
       action: step.action ? (ACTIONS[step.action] ?? sentence(step.action)) : undefined,
       expression: step.expression || undefined,
-      parameters: step.action_parameters && typeof step.action_parameters === 'object' && Object.keys(step.action_parameters).length ? JSON.stringify(step.action_parameters, null, 2) : undefined,
+      parameters: json(step.action_parameters), cacheKey: key_string || undefined, cache: json(cache.key ?? cache),
       target: place?.to && !(elsewhere && 'zone' in place.to) ? { label: place.label, to: place.to } : undefined,
     };
   });
@@ -186,13 +195,14 @@ export function countRules(nodes: TraceNode[]): { matched: number; all: number }
 
 const CHALLENGES = [ACTIONS.managed_challenge, ACTIONS.js_challenge, ACTIONS.challenge];
 export interface Outcome {
-  kind: 'blocked' | 'challenged' | 'redirected' | 'through';
+  /** `unexplained`: the status code says that the request did not get through, but no rule in the trace is the reason. */
+  kind: 'blocked' | 'challenged' | 'redirected' | 'unexplained' | 'through';
   /** The rule behind it. */
   by?: string;
 }
 
 /** What the request meets first that ends it. */
-export function outcome(nodes: TraceNode[], skipChallenge: boolean): Outcome {
+export function outcome(nodes: TraceNode[], skipChallenge: boolean, status?: number): Outcome {
   for (const node of nodes) {
     if (node.rule && node.matched) {
       if (node.action === ACTIONS.block) return { kind: 'blocked', by: node.title };
@@ -202,5 +212,5 @@ export function outcome(nodes: TraceNode[], skipChallenge: boolean): Outcome {
     const inside = outcome(node.steps, skipChallenge);
     if (inside.kind !== 'through') return inside;
   }
-  return { kind: 'through' };
+  return { kind: status && ((status >= 300 && status < 400) || [401, 403, 429].includes(status)) ? 'unexplained' : 'through' };
 }

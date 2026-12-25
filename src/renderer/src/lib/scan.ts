@@ -46,6 +46,15 @@ export interface FoundScan {
   requests?: number;
 }
 
+/** The most scans that one search asks for. Cloudflare does not say how many there are. */
+export const MOST_SCANS = 100;
+/** What to say below a list that may be cut. Cloudflare does not document an order, so only the times tell whether these are the newest. */
+export function cutNote(scans: FoundScan[]): string | undefined {
+  if (scans.length < MOST_SCANS) return undefined;
+  const newest = scans.every((s, i) => !i || Date.parse(s.time ?? '') <= Date.parse(scans[i - 1].time ?? ''));
+  return `Only ${newest ? 'the newest ' : ''}${MOST_SCANS} are shown. Search for a domain to find others.`;
+}
+
 export const readSearch = (answer: unknown): FoundScan[] =>
   list((answer as Row | undefined)?.results).flatMap((r) => {
     const id = r.task?.uuid ?? r._id;

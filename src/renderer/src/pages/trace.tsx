@@ -1,6 +1,6 @@
 import { skipToken, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowRight, Check, ChevronRight, ExternalLink, Info, Minus, Play } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useAccount, useZones } from '../lib/account';
 import { bridge, call, useAction } from '../lib/api';
 import { num } from '../lib/format';
@@ -34,12 +34,15 @@ function useKept() {
 export function Trace() {
   const account = useAccount();
   const zones = useZones();
-  const [{ form, done }, keep] = useKept();
+  const [{ form: kept, done }, keep] = useKept();
+  // Fields need their new value at once. The cache tells its readers a moment later, and then the cursor jumps to the end.
+  const [form, setForm] = useState(kept);
+  useEffect(() => { keep({ form }); }, [form]);
   const [problem, setProblem] = useState<string>();
   const [attempt, setAttempt] = useState(0);
   const results = useRef<HTMLDivElement>(null);
   const [more] = useState(() => !!(form.headers || form.cookies || form.bot));
-  const set = (change: Partial<TraceForm>) => keep({ form: { ...form, ...change } });
+  const set = (change: Partial<TraceForm>) => setForm((old) => ({ ...old, ...change }));
 
   const run = useAction(async ({ body, form, zone }: { body: Record<string, unknown>; form: TraceForm; zone?: Zone }) => {
     const { result } = await call<TraceResult>({ method: 'POST', path: `/accounts/${account.id}/request-tracer/trace`, body });
@@ -100,7 +103,7 @@ export function Trace() {
   );
 }
 
-const OUTCOMES: Record<Outcome['kind'], { status: string; label: string; text: (by?: string) => string }> = {
+const OUTCOMES: Record<Exclude<Outcome['kind'], 'unexplained'>, { status: string; label: string; text: (by?: string) => string }> = {
   blocked: { status: 'blocked', label: 'Blocked', text: (by) => `The rule “${by}” blocks this request.` },
   challenged: { status: 'pending', label: 'Checked first', text: (by) => `The rule “${by}” shows the visitor a check first.` },
   redirected: { status: 'pending', label: 'Redirected', text: (by) => `The rule “${by}” sends the visitor to another address.` },
@@ -111,8 +114,10 @@ function Result({ result, form, zone, old }: NonNullable<Kept['done']> & { old: 
   const [all, setAll] = useState<'matched' | 'all'>('matched');
   const nodes = readTrace(result.trace);
   const { matched, all: total } = countRules(nodes);
-  const end = outcome(nodes, form.skipChallenge);
-  const words = OUTCOMES[end.kind];
+  const end = outcome(nodes, form.skipChallenge, result.status_code);
+  const words = end.kind === 'unexplained'
+    ? { status: 'unknown', label: `Answer ${result.status_code}`, text: () => `No rule in this trace explains it.${form.send ? ' The answer may come from your server.' : ''}` }
+    : OUTCOMES[end.kind];
   const shown = all === 'all' ? nodes : onlyHits(nodes);
   const url = withScheme(form.url);
   if (!nodes.length) return <Card><Empty title="Cloudflare returned no steps">The address may not be on Cloudflare, or no rule of the domain is turned on.</Empty></Card>;
@@ -140,7 +145,7 @@ function Result({ result, form, zone, old }: NonNullable<Kept['done']> & { old: 
 const openTarget = (target: Target, zone?: Zone) => ('page' in target ? () => go(...target.page) : zone && (() => go('zones', zone.id, ...target.zone)));
 
 function StepRow({ node, zone, top }: { node: TraceNode; zone?: Zone; top?: boolean }) {
-  const more = !!(node.steps.length || node.expression || node.parameters);
+  const more = !!(node.steps.length || node.expression || node.parameters || node.cacheKey || node.cache);
   const link = node.target && openTarget(node.target.to, zone);
   const state = node.matched ? 'Matches' : node.hit ? 'Contains a match' : 'No match';
   const line = (
@@ -160,6 +165,8 @@ function StepRow({ node, zone, top }: { node: TraceNode; zone?: Zone; top?: bool
           <div className="trace-inside">
             {node.expression && <div><span className="small muted">Condition</span><code>{node.expression}</code></div>}
             {node.parameters && <div><span className="small muted">What it does</span><pre>{node.parameters}</pre></div>}
+            {node.cacheKey && <div><span className="small muted">Cache key</span><code>{node.cacheKey}</code></div>}
+            {node.cache && <div><span className="small muted">Parts of the cache key</span><pre>{node.cache}</pre></div>}
             {node.steps.length > 0 && <ol className="trace-tree">{node.steps.map((n) => <StepRow key={n.id} node={n} zone={zone} />)}</ol>}
           </div>
         </details>

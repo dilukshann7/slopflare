@@ -5,12 +5,12 @@ import { ACTION_NAME, actionName, actionsOf, hiddenPath, isOld, kindOf, KINDS, n
 import { ask, Button, Card, Dialog, Empty, Field, FormError, IconButton, Switch } from '../ui/kit';
 import { toast } from '../ui/toast';
 import type { PartProps } from './zaraz';
-import { dashboard, saveLabel, useSave, type Setup } from './zaraz-use';
+import { dashboard, saveLabel, useBusy, useSave, type Setup } from './zaraz-use';
 
 export function Tools({ zone, setup }: PartProps) {
   const { config } = setup.doc;
   const [open, setOpen] = useState<{ id?: string; seen: Setup } | null>(null);
-  const save = useSave(zone);
+  const save = useSave(zone), busy = useBusy(zone);
   const tools = Object.entries(config.tools ?? {});
   const purposes = Object.fromEntries(purposesOf(config.consent).map((p) => [p.id, p.name]));
   const consent = !!config.consent?.enabled;
@@ -26,7 +26,7 @@ export function Tools({ zone, setup }: PartProps) {
   const remove = async (id: string, tool: Tool) => {
     if (await ask({ title: `Delete the tool ${tool.name}?`, body: `Its settings and actions are deleted${setup.live ? ', and it stops for all visitors at once' : ' from the draft'}. To only stop it for a while, turn it off instead.`, action: 'Delete tool' })) save.mutate({ seen: setup, change: (c) => { delete c.tools[id]; }, done: 'Tool deleted' });
   };
-  const add = <Button kind="primary" onClick={() => setOpen({ seen: setup })}><Plus size={15} /> Add tool</Button>;
+  const add = <Button kind="primary" disabled={busy} onClick={() => setOpen({ seen: setup })}><Plus size={15} /> Add tool</Button>;
 
   return (
     <Card title={<><h2>Tools</h2>{tools.length > 0 && <span className="count">{tools.length}</span>}</>} actions={tools.length > 0 && add}>
@@ -42,15 +42,15 @@ export function Tools({ zone, setup }: PartProps) {
                 return (
                   <tr key={id} data-off={!tool.enabled || undefined}>
                     <td>
-                      <div className="cell"><button className="link" onClick={() => setOpen({ id, seen: setup })}>{tool.name}</button></div>
+                      <div className="cell"><button className="link" disabled={busy} onClick={() => setOpen({ id, seen: setup })}>{tool.name}</button></div>
                       {productOf(tool) !== tool.name && <div className="small faint cell">{productOf(tool)}</div>}
                     </td>
                     <td><div className="cell" title={names.join('\n')}>{names.length ? names.join(', ') : <span className="muted">Nothing yet</span>}</div></td>
                     {consent && <td><div className="cell">{tool.defaultPurpose ? purposes[tool.defaultPurpose] ?? 'A deleted purpose' : <span className="muted">Runs without asking</span>}</div></td>}
-                    <td><Switch label={`Run ${tool.name}`} checked={!!tool.enabled} disabled={save.isPending} onChange={(on) => toggle(id, tool, on)} /></td>
+                    <td><Switch label={`Run ${tool.name}`} checked={!!tool.enabled} disabled={busy} onChange={(on) => toggle(id, tool, on)} /></td>
                     <td className="end">
-                      <IconButton label={`Edit ${tool.name}`} onClick={() => setOpen({ id, seen: setup })}><Pencil size={15} /></IconButton>
-                      <IconButton label={`Delete ${tool.name}`} danger disabled={save.isPending} onClick={() => remove(id, tool)}><Trash2 size={15} /></IconButton>
+                      <IconButton label={`Edit ${tool.name}`} disabled={busy} onClick={() => setOpen({ id, seen: setup })}><Pencil size={15} /></IconButton>
+                      <IconButton label={`Delete ${tool.name}`} danger disabled={busy} onClick={() => remove(id, tool)}><Trash2 size={15} /></IconButton>
                     </td>
                   </tr>
                 );

@@ -1,10 +1,10 @@
 import { CalendarClock, ChevronLeft, ExternalLink, Laptop, LoaderCircle, Play, Smartphone, Trash2 } from 'lucide-react';
-import { useRef, useState, type ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { bridge, call, enc, get, getAll, useAction, useApi } from '../lib/api';
 import { ago, dateTime, num } from '../lib/format';
 import { leave } from '../lib/leave';
 import { go, useRoute } from '../lib/route';
-import { allowance, duration, failureText, GRADES, gradeMetric, gradeScore, history, isRunning, METRICS, metricText, newest, pageAddress, pointNames, regionsFor, reportOf, samePage, scoreText, sortTests, type Availability, type Device, type Frequency, type MetricId, type Report, type SpeedTest, type TestedPage } from '../lib/speed';
+import { allowance, changeSchedule, duration, failureText, GRADES, gradeMetric, gradeScore, history, isRunning, METRICS, metricText, newest, pageAddress, pointNames, regionsFor, reportOf, samePage, scoreText, sortTests, type Availability, type Device, type Frequency, type MetricId, type Report, type SpeedTest, type TestedPage } from '../lib/speed';
 import type { Zone } from '../lib/types';
 import { LineChart } from '../ui/chart';
 import { Figures, Tile } from '../ui/figures';
@@ -239,6 +239,8 @@ function TestDialog({ zone, pages, again, onClose }: { zone: Zone; pages: Tested
     ? call({ method: 'POST', path: `${base(zone)}/schedule/${enc(url)}`, query: { region, frequency: repeat } })
     : call({ method: 'POST', path: `${base(zone)}/pages/${enc(url)}/tests`, body: { region } }), {
     success: 'Test started. It takes about a minute.', refresh: [keyOf(zone)], needs: NEEDS, inline: true, onDone: onClose });
+  /** Not while it is being sent: the dialog is the only place that shows a refusal. */
+  const close = () => { if (!run.isPending) onClose(); };
   const submit = () => {
     setAttempt(attempt + 1);
     const page = again ? { url: again.url } : pageAddress(address, zone.name);
@@ -250,7 +252,7 @@ function TestDialog({ zone, pages, again, onClose }: { zone: Zone; pages: Tested
     run.mutate(listed?.url ?? page.url);
   };
   return (
-    <Dialog title={again ? 'Test this page again' : 'Test a page'} onClose={onClose} onSubmit={() => region && !none && !run.isPending && submit()} footer={<><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={run.isPending} disabled={!region || none}>Start test</Button></>}>
+    <Dialog title={again ? 'Test this page again' : 'Test a page'} onClose={close} onSubmit={() => region && !none && !run.isPending && submit()} footer={<><Button disabled={run.isPending} onClick={close}>Cancel</Button><Button type="submit" kind="primary" busy={run.isPending} disabled={!region || none}>Start test</Button></>}>
       {again ? <p className="mono break">{again.url}</p> : <Field label="Address of the page" hint={`A page of ${zone.name} or of one of its subdomains`}><input value={address} spellCheck={false} autoComplete="off" onChange={(e) => setAddress(e.target.value)} /></Field>}
       <Async query={available} rows={2} bare needs={`${NEEDS} Read`}>
         {() => !regions.length ? <p className="muted">Cloudflare offers no place to test from on this plan. Look in the dashboard for more.</p> : (
@@ -267,24 +269,19 @@ function TestDialog({ zone, pages, again, onClose }: { zone: Zone; pages: Tested
 }
 
 function ScheduleDialog({ zone, page, left, onClose }: { zone: Zone; page: TestedPage; left?: number; onClose: () => void }) {
-  const before = page.scheduleFrequency ?? '';
+  /** The schedule at Cloudflare. A change that fails halfway leaves none. */
+  const [before, setBefore] = useState<Frequency | ''>(page.scheduleFrequency ?? '');
   const [repeat, setRepeat] = useState<Frequency | ''>(before);
-  /** The old schedule is gone already, if only the second step failed. */
-  const stopped = useRef(false);
-  const save = useAction(async () => {
-    const path = `${base(zone)}/schedule/${enc(page.url)}`, region = page.region?.value;
-    // Cloudflare has no request to change a schedule, only to create and to delete one.
-    if (before && !stopped.current) await call({ method: 'DELETE', path, query: { region } });
-    stopped.current = true;
-    if (!repeat) return;
-    await call({ method: 'POST', path, query: { region, frequency: repeat } }).catch((error) => {
-      if (before && error instanceof Error) error.message = `The old schedule was removed, but the new one could not be set. ${error.message}`;
-      throw error;
-    });
-  }, { success: repeat ? 'Schedule saved' : 'Schedule stopped', refresh: [keyOf(zone)], needs: NEEDS, inline: true, onDone: onClose });
+  const path = `${base(zone)}/schedule/${enc(page.url)}`, region = page.region?.value;
+  const save = useAction(() => changeSchedule(before, repeat, {
+    stop: () => call({ method: 'DELETE', path, query: { region } }),
+    start: (frequency) => call({ method: 'POST', path, query: { region, frequency } }),
+    onGone: () => setBefore(''),
+  }), { success: repeat ? 'Schedule saved' : 'Schedule stopped', refresh: [keyOf(zone)], needs: NEEDS, inline: true, onDone: onClose });
   const none = !before && !!repeat && left === 0;
+  const close = () => { if (!save.isPending) onClose(); };
   return (
-    <Dialog title="Repeat the test" onClose={onClose} onSubmit={() => repeat !== before && !none && !save.isPending && save.mutate()} footer={<><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={save.isPending} disabled={repeat === before || none}>{repeat ? 'Save schedule' : before ? 'Stop schedule' : 'Save schedule'}</Button></>}>
+    <Dialog title="Repeat the test" onClose={close} onSubmit={() => repeat !== before && !none && !save.isPending && save.mutate()} footer={<><Button disabled={save.isPending} onClick={close}>Cancel</Button><Button type="submit" kind="primary" busy={save.isPending} disabled={repeat === before || none}>{repeat ? 'Save schedule' : before ? 'Stop schedule' : 'Save schedule'}</Button></>}>
       <p><span className="mono break">{page.url}</span>{page.region && <><br /><span className="muted small">Tested from {page.region.label}</span></>}</p>
       <Field label="Test this page" hint={none ? undefined : repeat && repeat !== before ? 'A test starts as soon as you save.' : undefined}>
         <select value={repeat} onChange={(e) => setRepeat(e.target.value as Frequency | '')}><option value="">Only when I start a test</option><option value="WEEKLY">Every week</option><option value="DAILY">Every day</option></select>

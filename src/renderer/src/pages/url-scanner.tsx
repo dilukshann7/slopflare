@@ -5,7 +5,7 @@ import { useAccount } from '../lib/account';
 import { bridge, CfError, copy, enc, saveAs, useAction, useApi } from '../lib/api';
 import { ago, bytes, country, dateTime, num, visible } from '../lib/format';
 import { go } from '../lib/route';
-import { readScan, readSearch, scanErrors, scanProgress, scanQuery, scanTarget, SCREENS, type FoundScan, type Scan, type ScanRequest, type Screen, type Visibility } from '../lib/scan';
+import { cutNote, MOST_SCANS, readScan, readSearch, scanErrors, scanProgress, scanQuery, scanTarget, SCREENS, type FoundScan, type Scan, type ScanRequest, type Screen, type Visibility } from '../lib/scan';
 import { ask, Async, Badge, Button, Card, CopyButton, Empty, Field, FormError, Page, SearchBox, Segmented } from '../ui/kit';
 import { toast } from '../ui/toast';
 import { OpenInCloudflare, usePolling } from './compute-parts';
@@ -45,7 +45,7 @@ function Scans() {
   const base = `/accounts/${account.id}/urlscanner/v2`;
   const q = scanQuery(search);
   // Without a filter, Cloudflare would list what strangers scan.
-  const query = useApi(['url-scans', account.id, q], () => scanner<unknown>({ path: `${base}/search`, query: { q, size: 100 } }).then(readSearch), { enabled: !!q, keep: true });
+  const query = useApi(['url-scans', account.id, q], () => scanner<unknown>({ path: `${base}/search`, query: { q, size: MOST_SCANS } }).then(readSearch), { enabled: !!q, keep: true });
   const change = (next: Partial<Search>) => setSearch({ ...search, text: typed, ...next });
   const find = (host: string) => {
     setTyped(host);
@@ -54,7 +54,7 @@ function Scans() {
   return (
     <Page title="URL Scanner" sub="Look into a web address without opening it yourself." actions={<OpenInCloudflare path="security-center/investigate" />}>
       <NewScan base={base} onFind={find} />
-      <Card title={<><h2>Earlier scans</h2>{!!q && !!query.data?.length && <span className="count">{num(query.data.length)}</span>}</>} actions={(
+      <Card title={<><h2>Earlier scans</h2>{!!q && !!query.data?.length && <span className="count">{num(query.data.length)}{query.data.length >= MOST_SCANS && '+'}</span>}</>} actions={(
         <form className="row wrap" onSubmit={(e) => { e.preventDefault(); change({}); }}>
           <Segmented label="Whose scans" value={search.mine ? 'mine' : 'all'} onChange={(v) => change({ mine: v === 'mine' })} options={[['mine', 'Yours'], ['all', 'Everybody’s']]} />
           <SearchBox value={typed} onChange={(text) => { setTyped(text); if (!text) change({ text: '' }); }} placeholder="Domain or address" />
@@ -66,7 +66,7 @@ function Scans() {
           <Async query={query} needs={`${NEEDS} Read`}>
             {(scans) => !scans.length ? (
               search.mine && !search.text && !search.malicious ? <Empty title="You have not scanned anything yet">Scan an address above. The report stays here for later.</Empty> : <Empty title="No scan was found" action={<Button onClick={() => { setTyped(''); setSearch({ mine: true, text: '', malicious: false }); }}>Show your scans</Button>}>{search.mine ? 'You have not scanned this. Look at everybody’s scans, or scan it yourself.' : 'Nobody has made a public scan of this lately.'}</Empty>
-            ) : <Found scans={scans} />}
+            ) : <><Found scans={scans} />{cutNote(scans) && <p className="table-foot">{cutNote(scans)}</p>}</>}
           </Async>
         )}
       </Card>
@@ -197,7 +197,7 @@ function Details({ scan, base }: { scan: Scan; base: string }) {
   const moved = scan.finalUrl && scan.finalUrl !== scan.url;
   const target = scan.finalUrl ?? scan.url;
   const openPage = async () => {
-    if (await ask({ title: 'Open this page in your browser?', body: <><Address url={target} /><br />{scan.verdict === 'malicious' ? 'Cloudflare found this page harmful. It can steal passwords or put programs on your computer.' : 'It is a page that somebody scanned, perhaps because it looked suspicious. A scan cannot promise that it is safe.'}</>, action: scan.verdict === 'malicious' ? 'Open harmful page' : 'Open page' })) void bridge.openExternal(target);
+    if (await ask({ title: 'Open this page in your browser?', body: <><Address url={target} /><br />This opens <b>{new URL(target).hostname}</b>. {scan.verdict === 'malicious' ? 'Cloudflare found this page harmful. It can steal passwords or put programs on your computer.' : 'It is a page that somebody scanned, perhaps because it looked suspicious. A scan cannot promise that it is safe.'}</>, action: scan.verdict === 'malicious' ? 'Open harmful page' : 'Open page' })) void bridge.openExternal(target);
   };
   const rows: [string, ReactNode][] = [
     ['Scanned address', <><Address url={scan.url} /> <CopyButton text={scan.url} label="Copy scanned address" /></>],
@@ -217,7 +217,7 @@ function Details({ scan, base }: { scan: Scan; base: string }) {
       {!scan.loaded && <div className="warn-box tools-warn"><TriangleAlert size={16} /><div>The page could not be opened during the scan, so parts of this report are missing.</div></div>}
       <div className="tools-report">
         <Picture scan={scan} base={base} />
-        <Card title="Page" actions={target.startsWith('https://') && <Button onClick={openPage}><ExternalLink size={14} /> Open page</Button>} pad>
+        <Card title="Page" actions={target.startsWith('https://') && URL.canParse(target) && <Button onClick={openPage}><ExternalLink size={14} /> Open page</Button>} pad>
           <dl className="kv-list">{rows.filter(([, value]) => value).map(([label, value]) => <div key={label} style={{ display: 'contents' }}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
         </Card>
       </div>

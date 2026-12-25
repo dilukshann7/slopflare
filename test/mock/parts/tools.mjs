@@ -5,6 +5,8 @@ import { crc32, deflateSync } from 'node:zlib';
 const REGIONS = [['us-central1', 'Iowa, USA'], ['us-east4', 'North Virginia, USA'], ['europe-west2', 'London, England'], ['europe-west3', 'Frankfurt, Germany'], ['asia-south1', 'Mumbai, India'], ['asia-southeast1', 'Jurong West, Singapore'], ['australia-southeast1', 'Sydney, Australia']].map(([value, label]) => ({ value, label }));
 const uuid = (hex, seed) => hex(seed).replace(/(.{8})(.{4})(.{4})(.{4})(.{12})/, '$1-$2-4$3-8$4-$5').replace(/-4(.{3}).-8(.{3}).-/, '-4$1-8$2-');
 const round = (n, digits = 0) => Number(n.toFixed(digits));
+/** Cloudflare lists zones by their readable name, such as münchen.de, but an address has the form xn--mnchen-3ya.de. */
+const inZone = (host, name) => { const own = new URL(`https://${name}`).hostname, asked = new URL(`https://${host}`).hostname; return asked === own || asked.endsWith(`.${own}`); };
 
 /** One Lighthouse run. `slow` makes everything take longer. */
 function report(deviceType, i, slow) {
@@ -35,6 +37,8 @@ function trace(hex, { url, method, context = {}, skip_response, headers = {} }) 
     phase('http_request_sanitize', [ruleset(hex, 2, 'zone', 'default', [rule(hex, 2, 'Normalize the address', 'rewrite', 'true', true)])]),
   ];
   if (old) return { status_code: 301, trace: steps };
+  // What a page rule does is only in the status code.
+  if (pathname.startsWith('/moved')) return { status_code: 301, trace: [...steps, { step_name: 'page_rules', type: 'page_rules', matched: true, trace: [{ step_name: 'example.com/moved*', type: 'page_rule', matched: true, action_parameters: { forwarding_url: 'https://example.com/shop' } }] }] };
   steps.push(phase('http_config_settings', [ruleset(hex, 3, 'zone', 'default', [rule(hex, 3, 'No Rocket Loader for the shop', 'set_config', 'starts_with(http.request.uri.path, "/shop")', pathname.startsWith('/shop'), { action_parameters: { rocket_loader: false } })])]));
   steps.push(phase('http_request_firewall_custom', [
     ruleset(hex, 4, 'root', 'Rules of the whole company', [rule(hex, 4, 'Block programs that copy the site', 'block', 'http.user_agent contains "curl"', curl)]),
@@ -50,6 +54,8 @@ function trace(hex, { url, method, context = {}, skip_response, headers = {} }) 
     phase('http_request_firewall_managed', [ruleset(hex, 7, 'zone', 'default', [rule(hex, 8, 'Execute the Cloudflare Managed Ruleset', 'execute', 'true', true, { action_parameters: { id: 'efb7b8c949ac4650a09736fc376e9aee' }, trace: [ruleset(hex, 8, 'managed', 'Cloudflare Managed Ruleset', [rule(hex, 9, 'Common attack: file inclusion', 'block', '', false)])] })])]),
     phase('http_request_cache_settings', [ruleset(hex, 9, 'zone', 'default', [rule(hex, 10, 'Keep pictures for a month', 'set_cache_settings', 'http.request.uri.path.extension in {"jpg" "png" "webp"}', /\.(jpg|png|webp)$/.test(pathname), { action_parameters: { cache: true, edge_ttl: { mode: 'override_origin', default: 2_592_000 } } })])]),
     { step_name: 'page_rules', type: 'page_rules', matched: pathname.startsWith('/static'), trace: [{ step_name: 'example.com/static/*', type: 'page_rule', matched: pathname.startsWith('/static'), action_parameters: { cache_level: 'cache_everything' } }] },
+    // As in Cloudflare's changelog of 2025-11-07.
+    { step_name: 'request', type: 'cache', matched: true, public_name: 'Cache Parameters', cache: { key: { zone_id: hex(3), scheme: 'https', host: new URL(url).host, uri: pathname }, key_string: `${hex(3)}::::https://${new URL(url).host}${pathname}:::::` } },
     { step_name: 'workers', type: 'workers', matched: pathname.startsWith('/api/'), trace: [{ step_name: 'api-gateway', name: 'api-gateway', type: 'worker', matched: pathname.startsWith('/api/') }] },
   );
   return { ...(skip_response ? {} : { status_code: method === 'POST' ? 201 : 200 }), trace: steps };
@@ -128,7 +134,7 @@ export default async function ({ is, A, Z, q, body, db, ok, fail, bytes, send, h
       page.tests.unshift(test);
       return test;
     };
-    const belongs = (url) => { const host = url.split('/')[0], { name } = db.zones.find((z) => z.id === zone); return host === name || host.endsWith(`.${name}`); };
+    const belongs = (url) => inZone(url.split('/')[0], db.zones.find((z) => z.id === zone).name);
     if (is(`GET ${Z}/speed_api/availabilities`)) {
       ok({ quota: { plan, quotasPerPlan: { value: { free: 5, pro: 50, business: 100, enterprise: 150 } }, scheduleQuotasPerPlan: { value: { free: 1, pro: 5, business: 10, enterprise: 15 } }, remainingTests: state.left, remainingSchedules: state.schedules }, regions: REGIONS, regionsPerPlan: { free: REGIONS.slice(0, 2), pro: REGIONS, business: REGIONS, enterprise: REGIONS } });
       return true;
@@ -164,7 +170,7 @@ export default async function ({ is, A, Z, q, body, db, ok, fail, bytes, send, h
   if (is(`POST ${A}/request-tracer/trace`)) {
     if (mode.trace === 'refused') return fail(403, 10_000, 'Authentication error'), true;
     if (!body.url || !body.method) return fail(400, 1001, 'url and method are required'), true;
-    if (!db.zones.some((z) => new URL(body.url).hostname.endsWith(z.name))) return fail(400, 1002, 'The hostname does not belong to this account'), true;
+    if (!db.zones.some((z) => inZone(new URL(body.url).hostname, z.name))) return fail(400, 1002, 'The hostname does not belong to this account'), true;
     return ok(trace(hex, body)), true;
   }
 

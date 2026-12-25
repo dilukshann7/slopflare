@@ -2,8 +2,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { CloudflareClient } from '../../src/main/client';
 import { country } from '../../src/renderer/src/lib/format';
 import type { Row } from '../../src/renderer/src/lib/resource';
-import { ownReport, readScan, readSearch, scanErrors, scanProgress, scanQuery, scanTarget } from '../../src/renderer/src/lib/scan';
-import { allowance, duration, failureText, gradeMetric, gradeScore, history, isRunning, METRICS, metricText, newest, pageAddress, pointNames, regionsFor, samePage, type SpeedTest } from '../../src/renderer/src/lib/speed';
+import { cutNote, MOST_SCANS, ownReport, readScan, readSearch, scanErrors, scanProgress, scanQuery, scanTarget } from '../../src/renderer/src/lib/scan';
+import { allowance, changeSchedule, duration, failureText, gradeMetric, gradeScore, history, isRunning, METRICS, metricText, newest, pageAddress, pointNames, regionsFor, samePage, type SpeedTest } from '../../src/renderer/src/lib/speed';
 import { canChange, countRules, EMPTY, onlyHits, outcome, readTrace, traceBody, zoneOf, type Step, type TraceForm, type TraceNode } from '../../src/renderer/src/lib/trace';
 import { startMock, TOKEN } from '../mock/server.mjs';
 
@@ -55,6 +55,40 @@ describe('speed tests', () => {
     expect(pointNames(['2026-12-01T12:00:00Z', '2026-12-02T12:00:00Z'])).toEqual(['Dec 1', 'Dec 2']);
   });
   it('takes the start page with and without a slash as the same', () => expect([samePage('example.com/', 'example.com'), samePage('example.com/a', 'example.com')]).toEqual([true, false]));
+  it('knows the pages of a domain with special characters in both forms', () => {
+    for (const zone of ['münchen.de', 'xn--mnchen-3ya.de']) {
+      expect(pageAddress('münchen.de', zone)).toEqual({ url: 'xn--mnchen-3ya.de' });
+      expect(pageAddress('https://www.münchen.de/x', zone)).toEqual({ url: 'www.xn--mnchen-3ya.de/x' });
+      expect(pageAddress('xn--mnchen-3ya.de', zone)).toEqual({ url: 'xn--mnchen-3ya.de' });
+      expect(pageAddress('munchen.de', zone)).toEqual({ problem: `Only pages of ${zone} can be tested here.` });
+    }
+    expect([samePage('münchen.de/x', 'xn--mnchen-3ya.de/x'), samePage('münchen.de', 'munchen.de')]).toEqual([true, false]);
+  });
+
+  describe('changing a schedule', () => {
+    /** Cloudflare's side: at most one schedule, and frequencies that it refuses. */
+    const run = async (old: 'WEEKLY' | 'DAILY' | '', next: 'WEEKLY' | 'DAILY' | '', refused: string[]) => {
+      let now: string = old, gone = false;
+      const error = await changeSchedule(old, next, {
+        stop: async () => { now = ''; },
+        start: async (frequency) => { if (now || refused.includes(frequency)) throw new Error('Not on this plan'); now = frequency; },
+        onGone: () => { gone = true; },
+      }).then(() => undefined, (e: Error) => e.message);
+      return { now, gone, error };
+    };
+    it('replaces, sets and stops it', async () => {
+      expect(await run('WEEKLY', 'DAILY', [])).toEqual({ now: 'DAILY', gone: false, error: undefined });
+      expect(await run('', 'DAILY', [])).toMatchObject({ now: 'DAILY', error: undefined });
+      expect(await run('WEEKLY', '', [])).toMatchObject({ now: '', gone: false, error: undefined });
+    });
+    it('sets the old one again if the new one is refused', async () => {
+      expect(await run('WEEKLY', 'DAILY', ['DAILY'])).toEqual({ now: 'WEEKLY', gone: false, error: 'The new schedule was refused, so the old one stays. Not on this plan' });
+      expect(await run('', 'DAILY', ['DAILY'])).toEqual({ now: '', gone: false, error: 'Not on this plan' });
+    });
+    it('says when there is none left', async () => {
+      expect(await run('WEEKLY', 'DAILY', ['DAILY', 'WEEKLY'])).toEqual({ now: '', gone: true, error: 'The old schedule was removed, but the new one could not be set. Not on this plan' });
+    });
+  });
 });
 
 describe('trace', () => {
@@ -77,6 +111,11 @@ describe('trace', () => {
     expect(zoneOf('https://a.shop.example.com/x', zones)?.name).toBe('shop.example.com');
     expect(zoneOf('https://notexample.com', zones)).toBeUndefined();
     expect(zoneOf('nothing', zones)).toBeUndefined();
+  });
+  it('finds a domain with special characters, whichever way it is written', () => {
+    for (const name of ['münchen.de', 'xn--mnchen-3ya.de']) for (const url of ['https://münchen.de/login', 'https://shop.xn--mnchen-3ya.de']) expect(zoneOf(url, [{ name: 'example.com' }, { name }])?.name).toBe(name);
+    expect(zoneOf('https://a.shop.münchen.de', [{ name: 'xn--mnchen-3ya.de' }, { name: 'shop.münchen.de' }])?.name).toBe('shop.münchen.de');
+    expect(zoneOf('https://munchen.de', [{ name: 'münchen.de' }])).toBeUndefined();
   });
   it('asks before methods that can change something', () => expect(['GET', 'HEAD', 'OPTIONS', 'POST', 'DELETE'].filter(canChange)).toEqual(['POST', 'DELETE']));
 
@@ -111,6 +150,21 @@ describe('trace', () => {
     expect(end(rule('managed_challenge', true)).kind).toBe('challenged');
     expect(outcome(readTrace([rule('managed_challenge', true), rule('block', true)]), true).kind).toBe('blocked');
   });
+  it('does not say that a request gets through if the status code says otherwise', () => {
+    const end = (status: number | undefined, ...steps: Step[]) => outcome(readTrace(steps), false, status).kind;
+    const page: Step = { step_name: 'page_rules', type: 'page_rules', matched: true, trace: [{ type: 'page_rule', matched: true }] };
+    expect([301, 401, 403, 429].map((status) => end(status, page))).toEqual(Array(4).fill('unexplained'));
+    expect([undefined, 200, 201, 404, 500].map((status) => end(status, page))).toEqual(Array(5).fill('through'));
+    expect([end(403, rule('block', true)), end(301, { trace: [rule('redirect', true)] })]).toEqual(['blocked', 'redirected']);
+  });
+  it('shows the cache key under the name that Cloudflare gives the step', () => {
+    // From the changelog of 2025-11-07.
+    const key = { zone_id: '023', scheme: 'https', host: 'example.com', uri: '/images/hero.jpg' }, key_string = '023::::https://example.com/images/hero.jpg:::::';
+    expect(readTrace([{ step_name: 'request', type: 'cache', matched: true, public_name: 'Cache Parameters', cache: { key, key_string } }])[0]).toMatchObject({ title: 'Cache Parameters', matched: true, cacheKey: key_string, cache: JSON.stringify(key, null, 2) });
+    expect(readTrace([{ step_name: 'request', type: 'cache', cache: { ttl: 60 } as Step['cache'] }])[0]).toMatchObject({ title: 'Request', cacheKey: undefined, cache: '{\n  "ttl": 60\n}' });
+    expect(readTrace([rule('block', true, { public_name: 'Custom rule' }), rule('log', true, { description: '', public_name: 'Custom rule' })]).map((n) => n.title)).toEqual(['block rule', 'Custom rule']);
+    expect(readTrace([{ step_name: 'request', type: 'cache', cache: null }, rule('block', true)]).map((n) => [n.cacheKey, n.cache])).toEqual([[undefined, undefined], [undefined, undefined]]);
+  });
 });
 
 describe('URL Scanner', () => {
@@ -131,6 +185,12 @@ describe('URL Scanner', () => {
   it('opens only reports at Cloudflare', () => {
     expect(ownReport('https://radar.cloudflare.com/scan/1')).toBeTruthy();
     for (const url of ['https://radar.cloudflare.com.evil.example/scan', 'https://evilcloudflare.com/', 'http://radar.cloudflare.com/', 'javascript:1', undefined]) expect(ownReport(url)).toBeUndefined();
+  });
+  it('says when a list of scans may be cut, and which ones it shows', () => {
+    const scans = (n: number, time = (i: number) => new Date(Date.UTC(2026, 0, 1) - i * 1000).toISOString()) => Array.from({ length: n }, (_, i) => ({ id: String(i), url: '', time: time(i) }));
+    expect(cutNote(scans(MOST_SCANS - 1))).toBeUndefined();
+    expect(cutNote(scans(MOST_SCANS))).toBe('Only the newest 100 are shown. Search for a domain to find others.');
+    for (const time of [(i: number) => new Date(i * 1000).toISOString(), () => undefined as never]) expect(cutNote(scans(MOST_SCANS, time))).toBe('Only 100 are shown. Search for a domain to find others.');
   });
   it('survives a report with almost nothing in it', () => {
     expect(readScan({})).toMatchObject({ verdict: 'none', loaded: true, requests: [], domains: [], certificates: [], technologies: [], screens: ['desktop'] });

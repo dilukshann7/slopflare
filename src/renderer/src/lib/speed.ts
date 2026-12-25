@@ -1,3 +1,5 @@
+import { ascii } from './tunnel.ts';
+
 /** Speed tests of Cloudflare's Observatory: Lighthouse runs a page once as a computer and once as a phone. */
 export interface Region {
   label: string;
@@ -140,12 +142,33 @@ export function pageAddress(text: string, zone: string): { url: string } | { pro
   const { protocol, hostname, host, pathname, search, username } = new URL(full);
   if (protocol !== 'https:' && protocol !== 'http:') return { problem: 'Enter an address that starts with https://.' };
   if (username) return { problem: 'Leave out the name and password.' };
-  if (hostname !== zone && !hostname.endsWith(`.${zone}`)) return { problem: `Only pages of ${zone} can be tested here.` };
+  if (hostname !== ascii(zone) && !hostname.endsWith(`.${ascii(zone)}`)) return { problem: `Only pages of ${zone} can be tested here.` };
   return { url: `${host}${pathname === '/' && !search ? '' : pathname}${search}` };
 }
 
-/** Cloudflare may list the start page with or without the slash at the end. */
-export const samePage = (a: string, b: string) => a.replace(/\/$/, '') === b.replace(/\/$/, '');
+/** Cloudflare may list the start page with or without the slash at the end, and a name such as münchen.de in both forms. */
+export function samePage(...pages: [string, string]): boolean {
+  const [a, b] = pages.map((page) => (URL.canParse(`https://${page}`) ? new URL(`https://${page}`).href : page).replace(/\/$/, ''));
+  return a === b;
+}
+
+/**
+ * Cloudflare has no request to change a schedule, only to delete one and to create one. If it refuses the new one, the old one is set again.
+ * Tells `onGone` if that fails too, because then the page has no schedule at all.
+ */
+export async function changeSchedule(old: Frequency | '', next: Frequency | '', { stop, start, onGone }: { stop: () => Promise<unknown>; start: (frequency: Frequency) => Promise<unknown>; onGone: () => void }): Promise<void> {
+  if (old) await stop();
+  if (!next) return;
+  try {
+    await start(next);
+  } catch (error) {
+    if (!old) throw error;
+    const back = await start(old).then(() => true, () => false);
+    if (!back) onGone();
+    // No longer Cloudflare's own error: the token was allowed to delete, so no permission is missing, whatever the status is.
+    throw new Error(`${back ? 'The new schedule was refused, so the old one stays.' : 'The old schedule was removed, but the new one could not be set.'} ${(error as Error).message}`, { cause: error });
+  }
+}
 
 /** Names for the points of the chart, which have to differ: the day, or the time as well if a day has several tests. */
 export function pointNames(dates: string[]): string[] {
