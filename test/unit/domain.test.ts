@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { acls, checkPeer, newSecret, rangeProblem, tsigs } from '../../src/renderer/src/data/domain';
+import { acls, checkPeer, detections, newSecret, peers, rangeProblem, tsigs } from '../../src/renderer/src/data/domain';
 import { changeRules, expiry, fromRname, hasSecurityFile, peersProblem, readApo, readSnippet, sameFile, securityBody, SNIPPET_STARTERS, snippetNameProblem, snippetUpload, soaBody, toRname, toSecurityForm, toSoaForm, zoneName, type SnippetRule } from '../../src/renderer/src/lib/domain';
+import { formProblem, toForm } from '../../src/renderer/src/lib/resource';
+
+describe('sign-in forms', () => {
+  it('say in a whole sentence what is missing', () => {
+    expect(formProblem(detections.fields!, toForm(detections.fields!), 'create')).toBe('Place of the user name is required.');
+    for (const { fields } of [detections, acls, tsigs, peers]) for (const { label } of fields!) expect(label).not.toMatch(/ is$/);
+  });
+});
 
 const module = (name: string, text?: string) => ({ name, type: 'application/javascript+module', text });
 

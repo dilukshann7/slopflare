@@ -99,8 +99,8 @@ export const detections: Resource = {
   about: 'Cloudflare finds the user name and password of common software and forms by itself. For other forms, say where they are. This is part of the Enterprise plan.',
   columns: [{ label: 'User name', path: 'username', as: 'mono' }, { label: 'Password', path: 'password', as: 'mono' }],
   fields: [
-    { path: 'username', label: 'Where the user name is', placeholder: 'lookup_json_string(http.request.body.raw, "user")', hint: 'An expression in Cloudflare’s Rules language. The example reads “user” from a JSON body.' },
-    { path: 'password', label: 'Where the password is', optional: true, placeholder: 'lookup_json_string(http.request.body.raw, "secret")', hint: 'For a normal web form: url_decode(http.request.body.form["secret"][0])' },
+    { path: 'username', label: 'Place of the user name', placeholder: 'lookup_json_string(http.request.body.raw, "user")', hint: 'An expression in Cloudflare’s Rules language. The example reads “user” from a JSON body.' },
+    { path: 'password', label: 'Place of the password', optional: true, placeholder: 'lookup_json_string(http.request.body.raw, "secret")', hint: 'For a normal web form: url_decode(http.request.body.form["secret"][0])' },
   ],
   create: { label: 'Add sign-in form' },
   edit: { method: 'PUT', keep: ['username', 'password'] },

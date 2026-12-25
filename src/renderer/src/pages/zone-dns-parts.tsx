@@ -47,6 +47,9 @@ function Settings({ zone }: { zone: Zone }) {
   const flatten = async (on: boolean) => {
     if (!on || (await ask({ title: 'Flatten all CNAME records?', body: 'Services that find your domain by a CNAME record, for example to check that it is yours, no longer see that record.', action: 'Flatten all' }))) save.mutate({ flatten_all_cnames: on });
   };
+  const override = async (on: boolean) => {
+    if (on || (await ask({ title: 'Stop changing transferred records here?', body: `Transferred records may then no longer go through Cloudflare. Visitors would reach your servers directly, everyone could see their addresses, and caching and security rules would no longer apply. A CNAME at ${zone.name} itself may stop working.`, action: 'Turn off' }))) save.mutate({ secondary_overrides: on });
+  };
   const several = async (on: boolean) => {
     if (await ask(on
       ? { title: 'Use another DNS provider as well?', body: `Cloudflare then also names the nameservers in the NS records of ${zone.name}. They have to know the same records, or some visitors do not find your site. If DNSSEC is on, both providers have to be set up for it first.`, action: 'Use another provider' }
@@ -65,7 +68,7 @@ function Settings({ zone }: { zone: Zone }) {
                   Answers with the IP address behind a CNAME record, instead of the other name. For {zone.name} itself and proxied records, it is always so. Needs a paid plan.
                 </Line>
                 {secondary ? (
-                  <Line title="Change transferred records here" control={<Switch label="Change transferred records here" checked={now.secondary_overrides === true} disabled={busy} onChange={(on) => save.mutate({ secondary_overrides: on })} />}>
+                  <Line title="Change transferred records here" control={<Switch label="Change transferred records here" checked={now.secondary_overrides === true} disabled={busy} onChange={override} />}>
                     Lets you send the traffic of transferred records through Cloudflare. This is an extra of the Enterprise plan.
                   </Line>
                 ) : (

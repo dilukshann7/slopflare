@@ -302,7 +302,10 @@ function Chat({ model, input, about, toJson }: FormProps) {
   const [chat, change] = useKept('chat', model, NEW);
   const [text, setText] = useState('');
   const end = useRef<HTMLDivElement>(null);
-  const { turns, busy, error, failed, system, temperature, limit } = chat;
+  const { turns, busy, error, failed } = chat;
+  // Fields need their new value at once. The cache tells its readers a moment later, and then the cursor jumps to the end.
+  const [{ system, temperature, limit }, setOptions] = useState(() => ({ system: chat.system, temperature: chat.temperature, limit: chat.limit }));
+  useEffect(() => { change((c) => ({ ...c, system, temperature, limit })); }, [system, temperature, limit]);
   const limitName = property(input, 'max_completion_tokens') ? 'max_completion_tokens' : 'max_tokens';
 
   useEffect(() => {
@@ -369,9 +372,9 @@ function Chat({ model, input, about, toJson }: FormProps) {
       <div className="ai-side">
         <section className="card pad stack">
           <h2>Settings</h2>
-          <Field label="System prompt" hint="Tells the model how to behave"><textarea className="ai-text" rows={3} style={{ minHeight: 84 }} value={system} placeholder="You are a helpful assistant" onChange={(e) => { const { value } = e.target; change((c) => ({ ...c, system: value })); }} /></Field>
-          <Setting label="Temperature" schema={property(input, 'temperature')} value={temperature} hint="Higher values give more surprising answers" onChange={(value) => change((c) => ({ ...c, temperature: value }))} />
-          <Setting label="Maximum tokens" schema={property(input, limitName)} value={limit} hint="The longest answer. 1,000 tokens are about 750 words." onChange={(value) => change((c) => ({ ...c, limit: value }))} />
+          <Field label="System prompt" hint="Tells the model how to behave"><textarea className="ai-text" rows={3} style={{ minHeight: 84 }} value={system} placeholder="You are a helpful assistant" onChange={(e) => { const { value } = e.target; setOptions((o) => ({ ...o, system: value })); }} /></Field>
+          <Setting label="Temperature" schema={property(input, 'temperature')} value={temperature} hint="Higher values give more surprising answers" onChange={(value) => setOptions((o) => ({ ...o, temperature: value }))} />
+          <Setting label="Maximum tokens" schema={property(input, limitName)} value={limit} hint="The longest answer. 1,000 tokens are about 750 words." onChange={(value) => setOptions((o) => ({ ...o, limit: value }))} />
           {sum('output') !== undefined && <div className="inset ai-sum"><span>Tokens in</span><span>Tokens out</span><b>{num(sum('input'))}</b><b>{num(sum('output'))}</b></div>}
         </section>
         {about}

@@ -115,8 +115,10 @@ function All() {
   );
 }
 
-function PolicyForm({ policy, rows, onClose }: { policy?: Policy; rows: Policy[]; onClose: () => void }) {
+function PolicyForm({ policy: given, rows, onClose }: { policy?: Policy; rows: Policy[]; onClose: () => void }) {
   const { base, refresh, fresh } = usePolicies();
+  // As it was when the form opened. The list is loaded again meanwhile, and the entered values belong to the old version.
+  const [policy] = useState(given);
   const [start] = useState(() => draftOf(policy));
   const [draft, setDraft] = useState(start);
   const [problem, setProblem] = useState<string | null>(null), [attempt, setAttempt] = useState(0);

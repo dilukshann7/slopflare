@@ -1,6 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { Check, ChevronRight, CircleStop, Hourglass, Info, LoaderCircle, Moon, Pause, Play, RotateCcw, Send, Trash2, Undo2, X, type LucideIcon } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { SECTIONS } from '../data/resources';
 import { useAccount } from '../lib/account';
 import { call, copy, enc, get, saveAs, useAction, useApi, type CfError } from '../lib/api';
@@ -92,9 +92,11 @@ function RunPage({ name, id }: { name: string; id: string }) {
   const quiet = !!last && (last.steps.length > 500 || ['waiting', 'queued'].includes(last.status) || last.steps.at(-1)?.type === 'sleep');
   const query = useApi(key, () => get<Run>(path), { poll: last && isActive(last.status) ? (quiet ? 10_000 : 3000) : undefined });
   const [dialog, setDialog] = useState<{ kind: 'event'; type: string } | { kind: 'stop' } | null>(null);
+  const showing = useRef(dialog);
+  showing.current = dialog;
   const run = query.data;
 
-  const change = useAction(({ body }: { body: Row; done: string }) => call({ method: 'PATCH', path: `${path}/status`, body }), { success: (v) => v.done, refresh: [key, list], needs: NEEDS, inline: (v) => v.body.status === 'terminate', onDone: () => setDialog(null) });
+  const change = useAction(({ body }: { body: Row; done: string }) => call({ method: 'PATCH', path: `${path}/status`, body }), { success: (v) => v.done, refresh: [key, list], needs: NEEDS, inline: (v) => v.body.status === 'terminate' && showing.current?.kind === 'stop', onDone: (v) => { if (v.body.status === 'terminate') setDialog((now) => (now?.kind === 'stop' ? null : now)); } });
   const remove = useAction(() => call({ method: 'DELETE', path }), { success: 'Run deleted', refresh: [list], needs: NEEDS, onDone: () => leave(['workflows', workflows.id, name, id], 'workflows', workflows.id, name) });
   const failed = run?.steps.filter((s) => stepState(s, run.status) === 'failed').length ?? 0;
   const open = !!run && !isOver(run.status);

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { SECTIONS } from '../../src/renderer/src/data/resources';
-import { canPause, canStop, consumerBody, containerPatch, eventProblem, isActive, isOver, messageBody, pretty, readMessage, registryProblem, registrySecret, RUN_STATUS, runningIn, sizeText, spent, startBody, stepState, tagProblem, type RunStep } from '../../src/renderer/src/lib/compute';
+import { canPause, canStop, consumerBody, containerPatch, eventProblem, hasLogShare, isActive, isOver, logsPatch, messageBody, pretty, readMessage, registryProblem, registrySecret, RUN_STATUS, runningIn, sizeText, spent, startBody, stepState, tagProblem, type RunStep } from '../../src/renderer/src/lib/compute';
 import { createBody, editBody, toForm, visible, type Row } from '../../src/renderer/src/lib/resource';
 
 const base64 = (text: string) => Buffer.from(text).toString('base64');
@@ -51,8 +51,9 @@ describe('runs of a workflow', () => {
     expect([pretty('words'), pretty(12), pretty(null), pretty(undefined), pretty('12345678901234567890')]).toEqual(['words', '12', '', '', '12345678901234567890']);
   });
 
-  it('start with parameters as text, so that long numbers stay as they are', () => {
-    expect(startBody({ params: ' {"order": 12345678901234567890} ' })).toEqual({ params: '{"order": 12345678901234567890}' });
+  it('start with parameters as a value, so that the code gets an object and not text', () => {
+    expect(startBody({ params: ' {"order": 42} ' })).toEqual({ params: { order: 42 } });
+    expect(SECTIONS.workflows[0].actions![0].prepare!({ params: '[1]' }, { picked: {} })).toEqual({ params: [1] });
     expect(startBody({ params: '  ', instance_id: undefined })).toEqual({});
     expect(startBody({ instance_id: 'order-42' })).toEqual({ instance_id: 'order-42' });
     expect(() => startBody({ params: '{"order": 42' })).toThrow('is not valid JSON');
@@ -92,10 +93,20 @@ describe('queues', () => {
   });
 
   const def = SECTIONS.queues[0].child!({ queue_id: 'q' });
-  const change = (row: Row, form: Row) => consumerBody(editBody(def.fields!, { ...toForm(def.fields!, row), ...form }, row, def.edit!));
-  const worker = { consumer_id: 'c', created_on: 'x', queue_name: 'emails', type: 'worker', script_name: 'mailer', dead_letter_queue: 'failed', settings: { batch_size: 10, max_retries: 3, max_concurrency: 5, max_wait_time_ms: 5000, retry_delay: 0, something_new: 1 } };
+  const change = (row: Row, form: Row) => def.edit!.prepare!(editBody(def.fields!, { ...toForm(def.fields!, row), ...form }, row, def.edit!), { row, picked: {} }) as Row;
+  // As Cloudflare answers. Its schema says script_name.
+  const worker = { consumer_id: 'c', created_on: 'x', queue_name: 'emails', type: 'worker', script: 'mailer', dead_letter_queue: 'failed', settings: { batch_size: 10, max_retries: 3, max_concurrency: 5, max_wait_time_ms: 5000, retry_delay: 0, something_new: 1 } };
   it('keep everything of a consumer that the form does not change', () => {
     expect(change(worker, { 'settings.batch_size': '50' })).toEqual({ type: 'worker', script_name: 'mailer', dead_letter_queue: 'failed', settings: { ...worker.settings, batch_size: 50 } });
+  });
+  it('name the Worker in a request, whatever an answer calls it', () => {
+    const { script: _script, ...plain } = worker;
+    for (const name of ['script', 'script_name', 'service']) {
+      const body = change({ ...plain, [name]: 'mailer' }, { 'settings.max_retries': '5' });
+      expect(body, name).toMatchObject({ type: 'worker', script_name: 'mailer', settings: { max_retries: 5 } });
+      expect(body, name).not.toHaveProperty('script');
+    }
+    expect(change({ ...plain, type: 'http_pull' }, {})).not.toHaveProperty('script_name');
   });
   it('can go back to no queue for failed messages, and to automatic scaling', () => {
     expect(change(worker, { dead_letter_queue: '' })).not.toHaveProperty('dead_letter_queue');
@@ -105,7 +116,7 @@ describe('queues', () => {
   it('do not offer to turn a consumer into another kind', () => {
     const shown = (row: Row) => visible(def.fields!, toForm(def.fields!, row), 'edit').map((f) => f.path);
     expect(shown(worker)).toEqual(['settings.batch_size', 'settings.max_retries', 'dead_letter_queue', 'settings.retry_delay', 'settings.max_wait_time_ms', 'settings.max_concurrency']);
-    expect(shown({ ...worker, type: 'http_pull', script_name: undefined })).toEqual(['settings.batch_size', 'settings.max_retries', 'dead_letter_queue', 'settings.retry_delay', 'settings.visibility_timeout_ms']);
+    expect(shown({ ...worker, type: 'http_pull', script: undefined })).toEqual(['settings.batch_size', 'settings.max_retries', 'dead_letter_queue', 'settings.retry_delay', 'settings.visibility_timeout_ms']);
   });
   it('refuse numbers outside of the limits', () => {
     const wrong: Row[] = [{ batch_size: 0 }, { batch_size: 101 }, { batch_size: 1.5 }, { max_retries: 101 }, { retry_delay: 86_401 }, { max_concurrency: 0 }, { max_concurrency: 251 }, { max_wait_time_ms: 60_001 }, { visibility_timeout_ms: 43_200_001 }];
@@ -149,6 +160,14 @@ describe('containers', () => {
     expect(containerPatch({ ...row, rollout_active_grace_period: 60 }, { max: '5', grace: '0' })).toEqual({ rollout_active_grace_period: 0 });
     for (const max of ['', '-1', '1.5', 'x']) expect(() => containerPatch(row, { max, grace: '0' }), max).toThrow('instances must be');
     expect(() => containerPatch(row, { max: '5', grace: '604801' })).toThrow('from 0 to 604,800');
+  });
+  it('keep every other setting when their logs are turned on or off', () => {
+    const shared = { observability: { logs: { enabled: true, note: 1 }, target_instance_percentage: 10, target_instance_count: null, traces: { enabled: true } } };
+    expect(logsPatch(shared, true)).toEqual({ observability: { logs: { enabled: true, note: 1 }, target_instance_percentage: 10, traces: { enabled: true } } });
+    // Cloudflare takes the share only while logs are on.
+    expect(logsPatch(shared, false)).toEqual({ observability: { logs: { enabled: false, note: 1 }, traces: { enabled: true } } });
+    expect(logsPatch({}, true)).toEqual({ observability: { logs: { enabled: true } } });
+    expect([shared, { observability: { target_instance_count: 2 } }, { observability: { logs: { enabled: true }, target_instance_count: null } }, {}, undefined].map(hasLogShare)).toEqual([true, true, false, false, false]);
   });
   it('accept only the registries that Cloudflare supports', () => {
     expect(registryProblem('DockerHub', 'docker.io', 'acme')).toBeNull();

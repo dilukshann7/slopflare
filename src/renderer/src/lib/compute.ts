@@ -104,12 +104,12 @@ const isJson = (text: string) => {
 };
 
 const RUN_ID = /^[a-zA-Z0-9_][a-zA-Z0-9_-]{0,99}$/;
-/** The request for a new run. Cloudflare takes the parameters as JSON text, so long numbers keep all of their digits. */
+/** The request for a new run. The parameters are sent as a value, although the schema calls them text, because the code gets text as text and not as an object. */
 export function startBody({ instance_id, params }: Row): Row {
   if (instance_id && !RUN_ID.test(instance_id)) throw new Error('The ID can have up to 100 letters, numbers, dashes and underscores, and cannot start with a dash.');
   if (instance_id && /^cf_[0-9a-f]{64}$/.test(instance_id)) throw new Error('Cloudflare keeps IDs of this form for itself. Choose another one.');
   if (params?.trim() && !isJson(params)) throw new Error('Parameters as JSON is not valid JSON.');
-  return { ...(instance_id ? { instance_id } : {}), ...(params?.trim() ? { params: params.trim() } : {}) };
+  return { ...(instance_id ? { instance_id } : {}), ...(params?.trim() ? { params: JSON.parse(params) } : {}) };
 }
 
 export function eventProblem(type: string, payload: string): string | null {
@@ -167,8 +167,11 @@ export function messageBody({ content_type, body, delay_seconds }: Row): Row {
   return { content_type, body: content_type === 'json' ? JSON.parse(body) : body, ...(delay_seconds === undefined ? {} : { delay_seconds }) };
 }
 
-/** The request for a consumer. An empty queue for failed messages is what Cloudflare answers for "none", and is no name to send back. */
-export function consumerBody({ dead_letter_queue, ...body }: Row): Row {
+/**
+ * The request for a consumer. An empty queue for failed messages is what Cloudflare answers for "none", and is no name to send back.
+ * Its answers call the Worker `script`, and only requests call it `script_name`.
+ */
+export function consumerBody({ dead_letter_queue, script, ...body }: Row, { row }: { row?: Row } = {}): Row {
   const s: Row = body.settings ?? {};
   whole(s.batch_size, 'Messages per batch', 1, 100);
   whole(s.max_retries, 'Retries', 0, 100);
@@ -176,7 +179,8 @@ export function consumerBody({ dead_letter_queue, ...body }: Row): Row {
   whole(s.max_concurrency, 'Batches at the same time', 1, 250);
   whole(s.max_wait_time_ms, 'The time to wait for a full batch, in milliseconds,', 0, 60_000);
   whole(s.visibility_timeout_ms, 'The time to handle a batch, in milliseconds,', 0, 43_200_000);
-  return dead_letter_queue ? { ...body, dead_letter_queue } : body;
+  const worker = body.script_name ?? script ?? row?.script ?? row?.service;
+  return { ...body, ...(worker && { script_name: worker }), ...(dead_letter_queue && { dead_letter_queue }) };
 }
 
 /* ---------- Workers for Platforms ---------- */
@@ -221,6 +225,13 @@ export function containerPatch(row: Row, form: { max: string; grace: string }): 
   whole(grace, 'The time for a clean end', 0, 604_800);
   return { ...(max === row.max_instances ? {} : { max_instances: max }), ...(grace === (row.rollout_active_grace_period ?? 0) ? {} : { rollout_active_grace_period: grace }) };
 }
+
+/** The share of the instances that write logs. Only Wrangler can set it, and Cloudflare takes it only while logs are on. */
+const LOG_SHARE = ['target_instance_percentage', 'target_instance_count'];
+const observed = (row?: Row) => Object.entries((row?.observability ?? {}) as Row).filter(([, v]) => v !== null && v !== undefined);
+export const hasLogShare = (row?: Row) => observed(row).some(([name]) => LOG_SHARE.includes(name));
+/** Turns the logs of a container on or off. Cloudflare replaces these settings as a whole, so the others are sent back. */
+export const logsPatch = (row: Row, enabled: boolean): Row => ({ observability: { ...Object.fromEntries(observed(row).filter(([name]) => enabled || !LOG_SHARE.includes(name))), logs: { ...row.observability?.logs, enabled } } });
 
 export const REGISTRIES = {
   DockerHub: { label: 'Docker Hub', domain: 'docker.io', user: 'User name', secret: 'Personal access token', hint: 'A token that may only read is enough.' },

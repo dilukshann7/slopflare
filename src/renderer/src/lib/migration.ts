@@ -41,9 +41,11 @@ export function sourceProblem(d: Draft): string | null {
 }
 export function targetProblem(d: Draft): string | null {
   if (!d.target) return 'Choose a bucket.';
-  if (d.from === 'r2' && d.target === d.bucket.trim() && d.targetJurisdiction === d.jurisdiction) return 'The source and the target are the same bucket.';
+  if (sameNames(d) && (usesSame(d) || d.targetKeyId.trim() === d.keyId.trim())) return 'The source and the target are the same bucket.';
   return !usesSame(d) && (!d.targetKeyId.trim() || !d.targetSecret.trim()) ? 'Both parts of the key are required.' : null;
 }
+/** Source and target have the same name. With different keys, these can be buckets of two accounts, or one bucket with two keys. */
+export const sameNames = (d: Draft) => d.from === 'r2' && d.target === d.bucket.trim() && d.targetJurisdiction === d.jurisdiction;
 /** One R2 key can be allowed to use both buckets. */
 export const usesSame = (d: Draft) => d.from === 'r2' && d.same;
 

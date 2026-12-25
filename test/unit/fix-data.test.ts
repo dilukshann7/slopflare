@@ -30,15 +30,19 @@ function untouched(id: string, def: Resource, row: Row): Row {
   if (id === 'members/members') return { roles: row.roles.map((r: Row) => ({ id: r.id })) };
   if (id === 'access/apps') delete body.policies;
   if (id === 'access/groups' && row.is_default.length) body.is_default = true;
-  if (id === 'queues/queues/child' && !row.dead_letter_queue) delete body.dead_letter_queue;
+  if (id === 'queues/queues/child') {
+    if (!row.dead_letter_queue) delete body.dead_letter_queue;
+    // Answers and requests name the Worker differently.
+    if (row.script) { delete body.script; body.script_name = row.script; }
+  }
   if (id === 'dlp/profiles' && row.shared_entries) body.shared_entries = row.shared_entries.map((e: Row) => ({ entry_id: e.id, enabled: e.enabled }));
   if (id === 'ai-gateway/ai-gateway') return { cache_ttl: null, rate_limiting_interval: null, rate_limiting_limit: null, ...body };
   return body;
 }
 /** Properties that belong to one field: the three places of an address, and cache times, which Cloudflare drops with the cache. */
-const TOGETHER: Record<string, string[]> = { 'access/apps domain': ['domain', 'destinations', 'self_hosted_domains'], 'hyperdrive/hyperdrive caching.disabled': ['caching'], 'devices/posture input.checkDisks': ['input'] };
+const TOGETHER: Record<string, string[]> = { 'access/apps domain': ['domain', 'destinations', 'self_hosted_domains'], 'hyperdrive/hyperdrive caching.disabled': ['caching'], 'devices/posture input.checkDisks': ['input'], 'access/login-methods config.idp_public_cert': ['config.idp_public_cert', 'config.idp_public_certs'] };
 /** A change of these needs something else too: a new secret, or the other source of certificates emptied. */
-const along = (id: string, path: string): Form => (path.startsWith('config.') && ['access/login-methods', 'devices/connections'].includes(id) ? { 'config.client_secret': 'new', 'config.access_client_secret': 'new', ...(path === 'config.metadata_url' ? { 'config.idp_public_certs': '' } : {}) } : {});
+const along = (id: string, path: string): Form => (path.startsWith('config.') && ['access/login-methods', 'devices/connections'].includes(id) ? { 'config.client_secret': 'new', 'config.access_client_secret': 'new', ...(path === 'config.metadata_url' ? { 'config.idp_public_certs': '', 'config.idp_public_cert': '' } : {}) } : {});
 function other(f: Field, now: Form[string]): Form[string] {
   if (f.type === 'switch') return !now;
   if (f.type === 'checks') return [...(now as string[]), 'another'];
@@ -48,6 +52,7 @@ function other(f: Field, now: Form[string]): Form[string] {
   if (/^ip(_range)?$/.test(f.path) || /^\d+(\.\d+){3}$/.test(String(now))) return '198.51.100.7';
   if (/_url$|^data\.host$/.test(f.path)) return 'https://another.example.com/';
   if (f.path === 'input.version') return '11.0.1';
+  if (/idp_public_cert/.test(f.path)) return 'MII'.padEnd(240, 'A');
   if (/thumbprint$|sha256$/.test(f.path)) return 'ab'.repeat(32);
   return f.options ? f.options.find(([v]) => v && v !== now)![0] : 'another';
 }

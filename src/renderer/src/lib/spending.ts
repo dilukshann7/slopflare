@@ -86,8 +86,9 @@ export function saveQuestion(next: ReturnType<typeof policyBody>, before?: Polic
     const stricter = !same || !blocks(before) || next.threshold_cents < before.threshold_cents;
     const spent = same ? before.current_state?.balance_cents : undefined;
     if (stricter) {
-      const now = typeof spent === 'number' && spent >= next.threshold_cents ? ` You have already spent ${dollars(spent)} in this billing period, so this can start within minutes.` : '';
-      return { title: `Stop ${product} at ${amount}?`, body: `When ${product} costs ${amount} in one billing period, ${STOPS[next.product_id].stops}${now}`, action: before ? 'Save limit' : 'Add limit', danger: true };
+      const now = typeof spent !== 'number' ? ' What was already spent in this billing period counts too. If that is this much or more, the stop starts within minutes.' : spent >= next.threshold_cents ? ` You have already spent ${dollars(spent)} in this billing period, so this can start within minutes.` : '';
+      const lost = before && !same && blocks(before) ? ` ${offQuestion(before).body}` : '';
+      return { title: `Stop ${product} at ${amount}?`, body: `When ${product} costs ${amount} in one billing period, ${STOPS[next.product_id].stops}${now}${lost}`, action: before ? 'Save limit' : 'Add limit', danger: true };
     }
   }
   if (before && blocks(before) && (!blocks(next) || !same)) return offQuestion(before);

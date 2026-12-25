@@ -2,8 +2,8 @@ import { ArrowUpRight, Info, Pencil, Plus, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { SECTIONS } from '../data/resources';
 import { useAccount } from '../lib/account';
-import { bridge, call, copy, enc, get, getAll, useAction, useApi } from '../lib/api';
-import { CONTAINER_HEALTH, containerPatch, INSTANCE_STATE, mebibytes, REGISTRIES, registryProblem, registrySecret, runningIn, SECRET_NAME, sizeText, type RegistryKind } from '../lib/compute';
+import { bridge, call, copy, enc, explain, get, getAll, useAction, useApi } from '../lib/api';
+import { CONTAINER_HEALTH, containerPatch, hasLogShare, INSTANCE_STATE, logsPatch, mebibytes, REGISTRIES, registryProblem, registrySecret, runningIn, SECRET_NAME, sizeText, type RegistryKind } from '../lib/compute';
 import { ago, bytes, dateTime, num } from '../lib/format';
 import { leave } from '../lib/leave';
 import type { Row } from '../lib/resource';
@@ -55,14 +55,26 @@ const EVENTS: Record<string, string> = { ImagePullError: 'The image could not be
 
 export function ContainerPage({ id }: { id: string }) {
   const account = useAccount();
-  const { query, key } = useResource(containers);
+  const { query, key, reload } = useResource(containers);
   const [dialog, setDialog] = useState<'limits' | 'details' | null>(null);
   const row = query.data?.rows.find((r) => r.id === id);
   const path = `/accounts/${account.id}/containers/applications/${enc(id)}`;
   const own = row?.scheduling_policy === 'durable_object';
   usePolling(`container/${id}`, !!row && (!!row.active_rollout_id || row.health?.summary === 'pending'), 10_000, query.refetch);
 
-  const logs = useAction((enabled: boolean) => call({ method: 'PATCH', path, body: { observability: { logs: { enabled } } } }), { success: 'Saved', refresh: [key], needs: NEEDS });
+  const load = async () => {
+    const now = (await reload()).rows.find((r) => r.id === id);
+    if (!now) throw new Error('This container no longer exists. It may have been deleted elsewhere.');
+    return now;
+  };
+  const logs = useAction(async (enabled: boolean) => {
+    const now = await load();
+    if (!enabled && hasLogShare(now) && !hasLogShare(row)) throw new Error('This container was changed elsewhere. Look at it again, and then try once more.');
+    await call({ method: 'PATCH', path, body: logsPatch(now, enabled) });
+  }, { success: 'Saved', refresh: [key], needs: NEEDS });
+  const keepLogs = async (on: boolean) => {
+    if (on || !hasLogShare(row) || (await ask({ title: `Stop keeping logs of ${row!.name}?`, body: 'Only a share of its instances writes logs now. This setting is lost when you turn logs off. If you turn them on again later, all instances write logs, which can cost more, until you set the share again with Wrangler.', action: 'Turn off logs' }))) logs.mutate(on);
+  };
   const remove = useAction(() => call({ method: 'DELETE', path }), { success: 'Container deleted', refresh: [key], needs: NEEDS, onDone: () => leave(['containers', containers.id, id], 'containers') });
   const running = runningIn(row ?? {});
   const logsOn = row?.observability?.logs?.enabled ?? row?.configuration?.observability?.logs?.enabled ?? false;
@@ -93,7 +105,7 @@ export function ContainerPage({ id }: { id: string }) {
             <Card title="Settings" actions={!own && <Button onClick={() => setDialog('limits')}><Pencil size={14} /> Edit limits</Button>}>
               {!own && <div className="setting"><div className="grow"><h3>Instances at most</h3><p>Cloudflare starts no more than this at the same time</p></div><b>{num(row.max_instances)}</b></div>}
               {!own && <div className="setting"><div className="grow"><h3>Time for a clean end</h3><p>How long a busy instance may go on when a new version is rolled out</p></div><b>{row.rollout_active_grace_period ? plural(row.rollout_active_grace_period, 'second') : 'None'}</b></div>}
-              <div className="setting"><div className="grow"><h3>Keep logs</h3><p>Cloudflare stores what the container writes to its output</p></div><Switch label="Keep logs" checked={logsOn} disabled={logs.isPending} onChange={(on) => logs.mutate(on)} /></div>
+              <div className="setting"><div className="grow"><h3>Keep logs</h3><p>Cloudflare stores what the container writes to its output</p></div><Switch label="Keep logs" checked={logsOn} disabled={logs.isPending} onChange={keepLogs} /></div>
               <div className="setting"><div className="grow"><h3>Image, size and variables</h3><p>These are part of a version. Change them in your project and deploy it with Wrangler</p></div></div>
               <div className="setting"><div className="grow"><h3>Delete this container</h3><p>All of its instances stop. The image and the Worker stay</p></div><Button kind="danger" busy={remove.isPending} onClick={async () => {
                 if (await ask({ title: `Delete ${row.name}?`, body: `${running ? `${plural(running, 'running instance')} stop${running === 1 ? 's' : ''}, and ` : ''}Workers that call this container fail. The image and the Worker stay. This cannot be undone.`.replace(/^./, (c) => c.toUpperCase()), action: 'Delete container', typeToConfirm: row.name.length <= 40 ? row.name : 'delete' })) remove.mutate();
@@ -102,7 +114,7 @@ export function ContainerPage({ id }: { id: string }) {
           </div>
         )}
       </Async>
-      {dialog === 'limits' && row && <LimitsDialog row={row} running={running} path={path} load={async () => (await query.refetch()).data?.rows.find((r) => r.id === id)} refresh={key} onClose={() => setDialog(null)} />}
+      {dialog === 'limits' && row && <LimitsDialog row={row} running={running} path={path} load={load} refresh={key} onClose={() => setDialog(null)} />}
       {dialog === 'details' && row && (
         <Dialog wide title={row.name} onClose={() => setDialog(null)} footer={<><Button className="left" onClick={() => copy(JSON.stringify(row, null, 2), 'JSON copied')}>Copy as JSON</Button><Button kind="primary" onClick={() => setDialog(null)}>Close</Button></>}>
           <p className="muted small">The values of environment variables are left out, because they are often passwords.</p>
@@ -115,14 +127,15 @@ export function ContainerPage({ id }: { id: string }) {
 
 const HEALTH_NOTE: Record<string, string> = { healthy: 'The instances that were checked run well', degraded: 'Some of the checked instances have problems', unhealthy: 'The checked instances have problems', pending: 'No instance of this version has run yet' };
 
-function LimitsDialog({ row, running, path, load, refresh, onClose }: { row: Row; running: number; path: string; load: () => Promise<Row | undefined>; refresh: unknown[]; onClose: () => void }) {
+function LimitsDialog({ row: given, running, path, load, refresh, onClose }: { row: Row; running: number; path: string; load: () => Promise<Row>; refresh: unknown[]; onClose: () => void }) {
+  // As it was when this opened. The page loads it again meanwhile, and the entered values belong to the old limits.
+  const [row] = useState(given);
   const [max, setMax] = useState(String(row.max_instances ?? ''));
   const [grace, setGrace] = useState(String(row.rollout_active_grace_period ?? 0));
   const [problem, setProblem] = useState({ text: '', attempt: 0 });
   const fail = (text: string) => setProblem((old) => ({ text, attempt: old.attempt + 1 }));
   const save = useAction(async (body: Row) => {
     const now = await load();
-    if (!now) throw new Error('This container no longer exists. It may have been deleted elsewhere.');
     if (Object.keys(body).some((name) => now[name] !== row[name])) throw new Error('These limits were changed elsewhere after you opened this window. Close it and open it again.');
     await call({ method: 'PATCH', path, body });
   }, { success: 'Changes saved', refresh: [refresh], needs: NEEDS, inline: true, onDone: onClose });
@@ -282,9 +295,12 @@ function RegistryDialog({ onClose }: { onClose: () => void }) {
     if (list?.some((r) => r.domain === domain)) throw new Error(`${domain} is already in the list. Remove it first to use other credentials.`);
     let secret = usable.find((s) => s.id === picked);
     if (!secret) {
-      const now = await getAll<Secret>(`${base}/secrets_store/stores/${enc(storeId)}/secrets`, {}, 100);
+      const secrets = `${base}/secrets_store/stores/${enc(storeId)}/secrets`;
+      // The Secrets Store has a permission of its own.
+      const refused = (e: unknown): never => { throw new Error(explain(e, 'Secrets Store'), { cause: e }); };
+      const now = await getAll<Secret>(secrets, {}, 100).catch(refused);
       if (now.some((s) => s.name === name)) throw new Error(`The Secrets Store already has a secret called ${name}. Choose another name, or choose that secret above.`);
-      await call({ method: 'POST', path: `${base}/secrets_store/stores/${enc(storeId)}/secrets`, body: [{ name, value: registrySecret(kind, value, user), scopes: ['containers'], comment: `For images from ${domain}` }] });
+      await call({ method: 'POST', path: secrets, body: [{ name, value: registrySecret(kind, value, user), scopes: ['containers'], comment: `For images from ${domain}` }] }).catch(refused);
       secret = { id: '', name, store_id: storeId, scopes: ['containers'], status: 'active', store: '' };
     }
     const auth = { public_credential: user, private_credential: { store_id: secret.store_id, secret_name: secret.name } };
@@ -312,12 +328,12 @@ function RegistryDialog({ onClose }: { onClose: () => void }) {
   };
 
   return (
-    <Dialog title="Add registry" onClose={onClose} onSubmit={submit} footer={<><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={save.isPending} disabled={!choices.data && !choices.error}>Add registry</Button></>}>
+    <Dialog title="Add registry" onClose={onClose} onSubmit={submit} footer={<><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={save.isPending} disabled={!choices.data}>Add registry</Button></>}>
       <p className="muted">Containers can then load private images from it. Public images of Docker Hub need no setup.</p>
       <Field label="Provider"><select value={kind} onChange={(e) => { setKind(e.target.value as RegistryKind); setHost(''); }}>{Object.entries(REGISTRIES).map(([id, r]) => <option key={id} value={id}>{r.label}</option>)}</select></Field>
       {!words.domain && <Field label="Address" hint="Without https:// and without the name of an image"><input className="mono" value={host} placeholder={kind === 'ECR' ? '123456789012.dkr.ecr.us-east-1.amazonaws.com' : 'europe-docker.pkg.dev'} spellCheck={false} onChange={(e) => setHost(e.target.value.trim())} /></Field>}
       <Field label={words.user}><input value={user} autoComplete="off" spellCheck={false} onChange={(e) => setUser(e.target.value.trim())} /></Field>
-      {choices.error ? <FormError error={`The Secrets Store could not be loaded, and the password has to be saved there. ${choices.error.message}`} /> : (
+      {choices.error ? <FormError error={`The Secrets Store could not be loaded, and the password has to be saved there. ${explain(choices.error, 'Secrets Store')}`} /> : (
         <>
           <Field label={words.secret} hint={picked === NEW ? undefined : 'Only secrets that containers may use are listed.'}>
             <select value={picked} disabled={!choices.data} onChange={(e) => setPicked(e.target.value)}>

@@ -1,4 +1,4 @@
-import type { Field, Form, Resource, Row, Source } from '../lib/resource.ts';
+import type { Field, Form, Resource, Row, Source, Write } from '../lib/resource.ts';
 import { fromOrigins, fromRules, toOrigins, toRules } from '../lib/access.ts';
 import { hasClient, loginBody } from '../lib/zerotrust.ts';
 import { labels, schemas, tokenConfigs, tokenRules } from './api-shield.ts';
@@ -59,7 +59,8 @@ const queues: Resource = {
   ],
   child: (queue) => ({
     id: 'consumers', title: 'Consumers', noun: 'consumer', about: 'Nothing takes messages out of this queue yet. Connect a Worker, or let your own service fetch them over HTTP.',
-    path: `queues/${encodeURIComponent(queue.queue_id)}/consumers`, paging: 'none', key: 'consumer_id', name: 'script_name', needs: 'Queues',
+    // Cloudflare's answers name the Worker `script` or `service`, although its schema says script_name, which only requests take.
+    path: `queues/${encodeURIComponent(queue.queue_id)}/consumers`, paging: 'none', key: 'consumer_id', name: 'script_name', needs: 'Queues', tidy: (r) => { r.script_name ??= r.script ?? r.service; },
     columns: [{ label: 'Worker', path: 'script_name', or: 'type', labels: { http_pull: 'Your own service' } }, { label: 'Type', path: 'type' }, { label: 'Messages per batch', path: 'settings.batch_size', as: 'num' }, { label: 'Retries', path: 'settings.max_retries', as: 'num' }, { label: 'Failed messages go to', path: 'dead_letter_queue' }, { label: 'Created', path: 'created_on', as: 'date' }],
     fields: [
       { path: 'type', label: 'Type', type: 'select', on: 'create', options: [['worker', 'Worker'], ['http_pull', 'HTTP pull']], value: 'worker', hint: 'With HTTP pull, your own service asks for the messages.' },
@@ -368,6 +369,8 @@ const accessUsers: Resource = {
 };
 const oauth = (f: Form) => hasClient(f.type);
 const LOGINS = { onetimepin: 'One-time PIN', google: 'Google', 'google-apps': 'Google Workspace', azureAD: 'Microsoft Entra ID', github: 'GitHub', okta: 'Okta', saml: 'SAML', linkedin: 'LinkedIn', oidc: 'OpenID Connect', onelogin: 'OneLogin', pingone: 'PingOne', cloudflare: 'Cloudflare account', passkeys: 'Passkey' };
+/** Only the answer that turns SCIM on has its secret. */
+const SCIM: Write['reveal'] = [['scim_config.scim_base_url', 'SCIM endpoint'], ['scim_config.secret', 'SCIM secret']];
 const identity: Resource = {
   id: 'login-methods', title: 'Login methods', noun: 'login method', about: 'Login methods are the ways people can sign in, such as Google or a one-time PIN.', path: 'access/identity_providers', perPage: 100, key: 'id', name: 'name', needs: 'Access: Organizations, Identity Providers, and Groups',
   columns: [{ label: 'Name', path: 'name', or: 'type', labels: LOGINS }, { label: 'Type', path: 'type', as: 'word', labels: LOGINS }, { label: 'SCIM', path: 'scim_config.enabled', as: 'yesno' }],
@@ -383,9 +386,9 @@ const identity: Resource = {
     ...samlFields,
     { path: 'config.auth_url', label: 'Authorization address', placeholder: 'https://login.example.com/authorize', when: (f) => f.type === 'oidc' }, { path: 'config.token_url', label: 'Token address', placeholder: 'https://login.example.com/token', when: (f) => f.type === 'oidc' }, { path: 'config.certs_url', label: 'Certificate address', placeholder: 'https://login.example.com/keys', when: (f) => f.type === 'oidc' },
   ],
-  create: { prepare: (body) => loginBody({ config: {}, ...body }, {}) },
+  create: { reveal: SCIM, prepare: (body) => loginBody({ config: {}, ...body }, {}) },
   // An update replaces everything. Access keeps the stored client secret if the request has none, and loginBody asks for it where that does not work.
-  edit: { method: 'PUT', keep: ['name', 'type', 'config', 'scim_config', 'saml_certificate_set_id'], prepare: loginBody, confirm: () => LOGIN_RISK, when: (r) => !r.read_only, closed: { text: 'Cloudflare does not let this login method be changed.' } },
+  edit: { method: 'PUT', reveal: SCIM, keep: ['name', 'type', 'config', 'scim_config', 'saml_certificate_set_id'], prepare: loginBody, confirm: () => LOGIN_RISK, when: (r) => !r.read_only, closed: { text: 'Cloudflare does not let this login method be changed.' } },
   remove: { warning: 'Nobody can sign in with this method any more. People without another method are locked out of your applications.', typed: true },
 };
 const signIns: Resource = {

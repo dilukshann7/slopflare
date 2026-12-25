@@ -134,8 +134,8 @@ export function rollingProblem({ seconds, size }: { seconds: string; size: strin
   if (size.trim() && !(whole(size) >= 5)) return 'The size must be a whole number of at least 5 MB.';
   return null;
 }
-/** When a file is finished. `old` holds what the form does not show. */
-export const rollingBody = ({ seconds, size }: { seconds: string; size: string }, old?: Row) => { const { file_size_bytes: _gone, ...rest } = old ?? {}; return { ...rest, interval_seconds: whole(seconds), ...(size.trim() && { file_size_bytes: whole(size) * MB }) }; };
+/** When a file is finished. `old` holds what the form does not show, such as the exact size, which it rounds. */
+export const rollingBody = ({ seconds, size }: { seconds: string; size: string }, old?: Row) => { const { file_size_bytes: bytes, ...rest } = old ?? {}; return { ...rest, interval_seconds: whole(seconds), ...(size.trim() && { file_size_bytes: whole(size) === megabytes(bytes) ? bytes : whole(size) * MB }) }; };
 
 export function sinkProblem(d: SinkDraft): string | null {
   const name = nameProblem(d.name);
@@ -187,4 +187,10 @@ export function mentions(sql: string | undefined, name: string): boolean {
 export function flowOf(tables: Record<string, Table> | Table[] | undefined | null) {
   const list = Object.values(tables ?? {});
   return { reads: list.filter((t) => t.type === 'stream'), writes: list.filter((t) => t.type === 'sink') };
+}
+/** Says that a checked SQL leaves out the stream or the sink that was chosen beside it. It may use more than these. */
+export function otherTables(tables: Record<string, Table>, stream: string, sink: string): string | null {
+  const { reads, writes } = flowOf(tables), names = (list: Table[]) => list.map((t) => t.name).join(' and ');
+  const wrong = [sink && !writes.some((t) => t.name === sink) && `writes to ${names(writes)}, not to ${sink}`, stream && !reads.some((t) => t.name === stream) && `reads from ${names(reads)}, not from ${stream}`].filter(Boolean);
+  return wrong.length ? `The SQL ${wrong.join(', and it ')}. Change the SQL or the choice above.` : null;
 }

@@ -59,6 +59,11 @@ describe('sinks', () => {
     expect(pipe.sinkProblem({ ...draft, size: '4' })).toMatch(/at least 5 MB/);
   });
   it('keep settings of batches that the form does not show', () => expect(pipe.rollingBody({ seconds: '60', size: '' }, { inactivity_seconds: 30, file_size_bytes: 1, interval_seconds: 300 })).toEqual({ inactivity_seconds: 30, interval_seconds: 60 }));
+  it('keep the exact size of a file if only the time was changed', () => {
+    const old = { interval_seconds: 300, file_size_bytes: 100_000_000 }, size = String(pipe.megabytes(old.file_size_bytes));
+    expect(pipe.rollingBody({ seconds: '60', size }, old)).toEqual({ interval_seconds: 60, file_size_bytes: 100_000_000 });
+    expect(pipe.rollingBody({ seconds: '60', size: '96' }, old)).toEqual({ interval_seconds: 60, file_size_bytes: 96 * 1024 * 1024 });
+  });
   it('lose the keys that an answer contains', () => {
     const row = structuredClone(SEEDS['pipelines/sinks'][1]);
     expect(JSON.stringify(row)).toContain('made-up-sink-key');
@@ -77,6 +82,15 @@ describe('pipelines', () => {
     const { reads, writes } = pipe.flowOf({ a: { id: '1', name: 'a', type: 'stream', version: 1 }, b: { id: '2', name: 'b', type: 'sink', version: 1 } });
     expect([reads.map((t) => t.name), writes.map((t) => t.name)]).toEqual([['a'], ['b']]);
     expect(pipe.flowOf(null)).toEqual({ reads: [], writes: [] });
+  });
+  it('says when the SQL uses another stream or sink than the ones that were chosen', () => {
+    const table = (name: string, type: string): pipe.Table => ({ id: name, name, type, version: 1 });
+    const tables = { a: table('clicks', 'stream'), b: table('visits_sink', 'sink'), c: table('archive', 'sink') };
+    expect(pipe.otherTables(tables, 'clicks', 'clicks_iceberg')).toBe('The SQL writes to visits_sink and archive, not to clicks_iceberg. Change the SQL or the choice above.');
+    expect(pipe.otherTables(tables, 'orders', 'archive')).toBe('The SQL reads from clicks, not from orders. Change the SQL or the choice above.');
+    expect(pipe.otherTables(tables, 'orders', 'x')).toBe('The SQL writes to visits_sink and archive, not to x, and it reads from clicks, not from orders. Change the SQL or the choice above.');
+    // More than one sink is allowed, and nothing has to be chosen.
+    expect([pipe.otherTables(tables, 'clicks', 'archive'), pipe.otherTables(tables, '', '')]).toEqual([null, null]);
   });
   it('looks again only while something happens', () => expect(['running', 'failed', 'initializing', 'Restarting', undefined].map(pipe.isSettled)).toEqual([true, true, false, false, true]));
 });
@@ -103,8 +117,15 @@ describe('data migration', () => {
     expect(move.sourceProblem({ ...s3, from: 'like-s3', endpoint: 'https://s3.example.com/photos' })).toMatch(/without the bucket/);
     expect(move.sourceProblem({ ...s3, from: 'like-s3', endpoint: 'http://s3.example.com' })).toMatch(/https/);
     expect(move.sourceProblem({ ...s3, from: 'gcs', keyFile: '{}' })).toMatch(/client_email/);
-    expect(move.targetProblem({ ...s3, from: 'r2', bucket: 'media' })).toMatch(/same bucket/);
-    expect(move.targetProblem({ ...s3, from: 'r2', bucket: 'media', jurisdiction: 'eu' })).toBeNull();
+    expect(move.targetProblem({ ...s3, from: 'r2', secret: 'w', targetSecret: '' })).toMatch(/Both parts/);
+  });
+  it('refuses to copy a bucket onto itself, but not between accounts', () => {
+    const r2: move.Draft = { ...s3, from: 'r2', bucket: ' media ' };
+    for (const key of [{ same: true }, { targetKeyId: ' id ' }]) expect(move.targetProblem({ ...r2, ...key })).toMatch(/same bucket/);
+    // With another key, the bucket can belong to another account, so the app asks.
+    expect([move.targetProblem(r2), move.sameNames(r2)]).toEqual([null, true]);
+    expect([{ jurisdiction: 'eu' }, { bucket: 'photos' }, { from: 's3' as const }].map((change) => move.sameNames({ ...r2, ...change }))).toEqual([false, false, false]);
+    expect(move.targetProblem({ ...r2, jurisdiction: 'eu', same: true })).toBeNull();
   });
   it('counts skipped and failed files as done', () => {
     expect(move.progressOf({ objects: 10, transferredObjects: 5, skippedObjects: 2, failedObjects: 1 })).toMatchObject({ done: 8, share: 0.8 });
@@ -176,6 +197,16 @@ describe('Logpush jobs', () => {
     for (const [change, text] of [[{ sample: '0' }, /share/], [{ sample: '101' }, /share/], [{ seconds: '29' }, /30 to 300/], [{ records: '999' }, /1,000/], [{ megabytes: '1001' }, /5 to/]] as const) expect(log.optionsProblem({ ...log.EMPTY_OPTIONS, ...change })).toMatch(text);
     expect(log.jobNameProblem('a b')).toMatch(/dashes/);
   });
+  it('can have any size of files, so that a job from another tool can be renamed', () => {
+    const job = { ...SEEDS['logpush/logpush'][0], max_upload_bytes: 5_242_880 } as unknown as log.JobRow, options = log.optionsOf(job), fields = job.output_options!.field_names!;
+    expect(options.megabytes).toBe('5.24288');
+    expect(log.optionsProblem(options)).toBeNull();
+    expect(log.changedJob(job, { name: 'other', fields, options })).toEqual({ name: 'other' });
+    // For a computer, 8.000001 * 1e6 is 8000000.999999999.
+    expect(log.changedJob(job, { name: job.name!, fields, options: { ...options, megabytes: '8.000001' } })).toEqual({ max_upload_bytes: 8_000_001 });
+    for (const megabytes of ['4.9', '1000.1', '5,5', '5.', '1e2']) expect(log.optionsProblem({ ...options, megabytes }), megabytes).toMatch(/5 to/);
+    for (const other of ['seconds', 'records']) expect(log.optionsProblem({ ...options, [other]: '60.5' }), other).not.toBeNull();
+  });
   it('starts with the usual fields of requests, and all fields of other logs', () => {
     expect(log.firstFields('http_requests', ['RayID', 'Cookies'])).toEqual(['RayID']);
     expect(log.firstFields('dns_logs', ['QueryName', 'Timestamp'])).toEqual(['QueryName', 'Timestamp']);
@@ -209,6 +240,20 @@ describe('spending limits', () => {
     expect(spend.saveQuestion(body(limit, { amount: '10' }), limit)?.body).toContain('already spent $31.20');
     expect(spend.saveQuestion(body(limit, { action: 'notification' }), limit)?.title).toMatch(/Turn off the limit/);
     expect(spend.offQuestion(reached).body).toContain('starts to run again');
+  });
+  it('say that money already spent counts if nobody knows how much it is', () => {
+    const body = (p: spend.Policy, change = {}) => spend.policyBody({ ...spend.draftOf(p), ...change });
+    for (const [next, before] of [[body(limit)], [body(off, { enabled: true }), off], [body(limit), { ...alert, product_id: 'workers', current_state: undefined }]] as [ReturnType<typeof body>, spend.Policy?][]) expect(spend.saveQuestion(next, before)!.body).toMatch(/already spent in this billing period counts too\. If that is this much or more, the stop starts within minutes\.$/);
+    // It is known, and it is less.
+    expect(spend.saveQuestion(body(limit, { amount: '40' }), limit)!.body).not.toContain('already spent');
+  });
+  it('say that nothing limits the old product any more', () => {
+    const moved = (p: spend.Policy, product: spend.Product) => spend.saveQuestion(spend.policyBody({ ...spend.draftOf(p), product }), p)!;
+    expect(moved(limit, 'durable_objects').title).toBe('Stop Durable Objects at $50.00?');
+    expect(moved(limit, 'durable_objects').body).toMatch(/Nothing stops Workers at \$50\.00 any more, so it can cost more than that\.$/);
+    expect(moved(reached, 'workers').body).toMatch(/Durable Objects starts to run again within a few minutes\.$/);
+    // It stopped nothing before.
+    for (const p of [{ ...limit, enabled: false }, { ...limit, action: 'notification' as const }]) expect(spend.saveQuestion({ ...spend.policyBody(spend.draftOf(limit)), product_id: 'durable_objects' }, p)!.body).not.toContain('Nothing stops');
   });
   it('say what is known', () => {
     expect(rows.map((p) => spend.stateOf(p).label)).toEqual(['Below', 'Nearly reached', 'Off', 'Limit reached']);

@@ -6,7 +6,7 @@ import { useAccount } from '../lib/account';
 import { bridge, call, enc, explain, get, useAction, useApi } from '../lib/api';
 import { dateTime } from '../lib/format';
 import { leave } from '../lib/leave';
-import { basicSql, bindingFor, COMPRESSION, compressionName, curlFor, EMPTY_SINK, exampleEvent, fieldsFrom, FIELD_TYPES, flowOf, httpBody, isSettled, isTable, LEAST_SECONDS, megabytes, mentions, nameProblem, originsOf, originsProblem, PATTERNS, rollingBody, rollingProblem, sinkBody, sinkProblem, SINK_TYPES, STATUS, streamBody, streamProblem, typeName, workerFor, type FieldDraft, type SchemaField, type SinkDraft, type StreamDraft, type Table } from '../lib/pipelines';
+import { basicSql, bindingFor, COMPRESSION, compressionName, curlFor, EMPTY_SINK, exampleEvent, fieldsFrom, FIELD_TYPES, flowOf, httpBody, isSettled, isTable, LEAST_SECONDS, megabytes, mentions, nameProblem, originsOf, originsProblem, otherTables, PATTERNS, rollingBody, rollingProblem, sinkBody, sinkProblem, SINK_TYPES, STATUS, streamBody, streamProblem, typeName, workerFor, type FieldDraft, type SchemaField, type SinkDraft, type StreamDraft, type Table } from '../lib/pipelines';
 import { changedSince, dropPath, type Resource, type Row } from '../lib/resource';
 import { go } from '../lib/route';
 import { ask, Async, Badge, Button, Card, CopyButton, Dialog, Field, FormError, IconButton, Page, Segmented, Switch } from '../ui/kit';
@@ -200,7 +200,9 @@ function StreamPage({ id }: { id: string }) {
   );
 }
 
-function EditStream({ row, path, refresh, load, onClose }: { row: Row; path: string; refresh: unknown[][]; load: () => Promise<Row>; onClose: () => void }) {
+function EditStream({ row: given, path, refresh, load, onClose }: { row: Row; path: string; refresh: unknown[][]; load: () => Promise<Row>; onClose: () => void }) {
+  // As it was when the form opened. The page loads it again meanwhile, and the entered values belong to the old state.
+  const [row] = useState(given);
   const [start] = useState(() => ({ http: !!row.http?.enabled, login: !!row.http?.authentication, origins: (row.http?.cors?.origins ?? []).join('\n'), worker: !!row.worker_binding?.enabled }));
   const [form, setForm] = useState(start), [problem, setProblem] = useState<string | null>(null), [attempt, setAttempt] = useState(0);
   const save = useAction(async (body: Row) => {
@@ -382,7 +384,9 @@ function SinkKey({ row, path, refresh, onClose }: { row: Row; path: string; refr
   );
 }
 
-function SinkRolling({ row, path, refresh, load, onClose }: { row: Row; path: string; refresh: unknown[][]; load: () => Promise<Row>; onClose: () => void }) {
+function SinkRolling({ row: given, path, refresh, load, onClose }: { row: Row; path: string; refresh: unknown[][]; load: () => Promise<Row>; onClose: () => void }) {
+  // As it was when the form opened, like in EditStream.
+  const [row] = useState(given);
   const old = row.config?.rolling_policy as Row | undefined, table = isTable(row.type);
   const [start] = useState(() => ({ seconds: String(old?.interval_seconds ?? 300), size: megabytes(old?.file_size_bytes) ? String(megabytes(old!.file_size_bytes)) : '' }));
   const [form, setForm] = useState(start), [problem, setProblem] = useState<string | null>(null), [attempt, setAttempt] = useState(0);
@@ -425,14 +429,18 @@ function NewPipeline({ onClose }: { onClose: () => void }) {
     const tables = res.result?.tables ?? {}, { reads, writes } = flowOf(tables);
     if (!reads.length || !writes.length) throw new Error('This SQL has to read from a stream and write to a sink: INSERT INTO my_sink SELECT * FROM my_stream');
     setChecked({ sql, tables });
+    return tables;
   };
   const check = useAction(validate, { needs: NEEDS, inline: true });
   const create = useAction(async () => {
-    await validate();
+    const wrong = otherTables(await validate(), stream, sink);
+    if (wrong) throw new Error(wrong);
     const { result } = await call<Row>({ method: 'POST', path: `${base}/pipelines`, body: { name: name.trim(), sql: sql.trim() } });
     if (result?.id) go(PAGE, pipelines.id, result.id);
   }, { success: 'Pipeline added', refresh: [['resource', `/accounts/${account.id}/${pipelines.path}`]], needs: NEEDS, inline: true, onDone: onClose });
+  const forget = () => { setProblem(null); check.reset(); create.reset(); };
   const pick = (a: string, b: string) => {
+    forget();
     // Text that the user wrote stays.
     if (!sql.trim() || sql === basicSql(stream, sink)) setSql(basicSql(a, b));
     setStream(a);
@@ -456,7 +464,7 @@ function NewPipeline({ onClose }: { onClose: () => void }) {
         <Field label="Read from this stream"><select value={stream} onChange={(e) => pick(e.target.value, sink)}><option value="">Choose a stream</option>{choices(from.query.data?.rows)}</select></Field>
         <Field label="Write to this sink"><select value={sink} onChange={(e) => pick(stream, e.target.value)}><option value="">Choose a sink</option>{choices(to.query.data?.rows)}</select></Field>
       </div>
-      <Field label="SQL" hint="Add a WHERE to keep only some events, or name the columns to write. Several INSERT statements can be separated by semicolons. The SQL cannot be changed later."><textarea rows={7} value={sql} placeholder={basicSql('', '')} spellCheck={false} onChange={(e) => { setSql(e.target.value); setProblem(null); check.reset(); create.reset(); }} /></Field>
+      <Field label="SQL" hint="Add a WHERE to keep only some events, or name the columns to write. Several INSERT statements can be separated by semicolons. The SQL cannot be changed later."><textarea rows={7} value={sql} placeholder={basicSql('', '')} spellCheck={false} onChange={(e) => { setSql(e.target.value); forget(); }} /></Field>
       {checked && checked.sql === sql && !check.error && !create.error && <p className="mv-ok" role="status"><Check size={15} /> <span>This SQL works. <Flow tables={checked.tables} /></span></p>}
       <FormError error={problem ?? check.error ?? create.error} attempt={attempt} />
     </Dialog>

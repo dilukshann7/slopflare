@@ -103,7 +103,7 @@ export async function products(open) {
   await press(ui, 'Start');
   await ui.toast('Run started');
   assert.ok(ui.last('POST', '/instances').path.endsWith('/workflows/order-fulfilment/instances'));
-  assert.deepEqual(ui.last('POST', '/instances').body, { params: '{"order": 42}' }, 'Cloudflare takes the parameters as text');
+  assert.deepEqual(ui.last('POST', '/instances').body, { params: { order: 42 } }, 'the code gets an object, not text');
   await ui.btn('order-fulfilment', true).click();
   await page.getByRole('heading', { name: 'order-fulfilment' }).waitFor();
   await row(ui, 'Running').waitFor();

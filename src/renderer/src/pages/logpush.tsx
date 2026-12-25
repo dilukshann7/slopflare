@@ -127,7 +127,7 @@ function OptionFields({ dataset, value: o, onChange }: { dataset: string; value:
           <div className="mv-pair">
             <Field label="Seconds" hint="30 to 300"><input inputMode="numeric" value={o.seconds} onChange={(e) => onChange({ seconds: e.target.value })} /></Field>
             <Field label="Lines" hint="1,000 to 1,000,000"><input inputMode="numeric" value={o.records} onChange={(e) => onChange({ records: e.target.value })} /></Field>
-            <Field label="Megabytes, not compressed" hint="5 to 1,000"><input inputMode="numeric" value={o.megabytes} onChange={(e) => onChange({ megabytes: e.target.value })} /></Field>
+            <Field label="Megabytes, not compressed" hint="5 to 1,000"><input inputMode="decimal" value={o.megabytes} onChange={(e) => onChange({ megabytes: e.target.value })} /></Field>
           </div>
         </div>
       </details>
@@ -345,7 +345,9 @@ function Job({ zone, id }: { zone?: Zone; id: string }) {
 
 interface EditProps { job: JobRow; base: string; path: string; refresh: unknown[]; onClose: () => void }
 
-function EditJob({ job, base, path, refresh, reload, onClose }: EditProps & { reload: () => Promise<{ rows: Row[] }> }) {
+function EditJob({ job: given, base, path, refresh, reload, onClose }: EditProps & { reload: () => Promise<{ rows: Row[] }> }) {
+  // As it was when the form opened. The list is loaded again meanwhile, and the entered values belong to the old state.
+  const [job] = useState(given);
   const known = !!job.output_options?.field_names;
   const [name, setName] = useState(job.name ?? ''), [fields, setFields] = useState(job.output_options?.field_names ?? []), [options, setOptions] = useState(() => optionsOf(job));
   const [problem, setProblem] = useState<string | null>(null), [attempt, setAttempt] = useState(0);

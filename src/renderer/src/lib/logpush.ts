@@ -171,11 +171,12 @@ export function optionsOf(job: JobRow): Options {
 
 export const jobNameProblem = (name: string) => (/^[\w.-]{0,512}$/.test(name.trim()) ? null : 'The name can have letters, numbers, dots, dashes and underscores only.');
 export function optionsProblem(o: Options): string | null {
-  const between = (text: string, least: number, most: number) => !text.trim() || (/^\d+$/.test(text.trim()) && Number(text) >= least && Number(text) <= most);
+  const between = (text: string, least: number, most: number, form = /^\d+$/) => !text.trim() || (form.test(text.trim()) && Number(text) >= least && Number(text) <= most);
   if (!isNumber(o.sample.trim()) || !(Number(o.sample) > 0 && Number(o.sample) <= 100)) return 'The share must be more than 0 and at most 100 percent.';
   if (!between(o.seconds, 30, 300)) return 'The time must be from 30 to 300 seconds.';
   if (!between(o.records, 1000, 1_000_000)) return 'The number of lines must be from 1,000 to 1,000,000.';
-  if (!between(o.megabytes, 5, 1000)) return 'The size must be from 5 to 1,000 MB.';
+  // Cloudflare counts bytes, so other tools make sizes such as 5.24288 MB.
+  if (!between(o.megabytes, 5, 1000, /^\d+(\.\d+)?$/)) return 'The size must be from 5 to 1,000 MB.';
   return null;
 }
 
@@ -187,7 +188,7 @@ export function outputOf(fields: string[], o: Options, old?: JobRow['output_opti
   if (rate < 1 || out.sample_rate !== undefined) out.sample_rate = rate;
   return out;
 }
-const batches = (o: Options) => ({ max_upload_interval_seconds: Number(o.seconds) || 0, max_upload_records: Number(o.records) || 0, max_upload_bytes: Number(o.megabytes) * 1e6 || 0 });
+const batches = (o: Options) => ({ max_upload_interval_seconds: Number(o.seconds) || 0, max_upload_records: Number(o.records) || 0, max_upload_bytes: Math.round(Number(o.megabytes) * 1e6) || 0 });
 
 export interface JobDraft { name: string; dataset: string; fields: string[]; conditions: Condition[]; any: boolean; options: Options; destination: Destination; proof: string; enabled: boolean }
 export function newJob(d: JobDraft, accountId: string) {

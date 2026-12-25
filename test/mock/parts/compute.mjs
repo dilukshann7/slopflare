@@ -56,11 +56,10 @@ function workflows({ is, A, q, body, method, db, ok, fail }) {
     return ok(shown.slice(from, from + per), { per_page: per, count: Math.min(per, shown.length), total_count: shown.length, ...(from + per < shown.length ? { cursor: String(from + per) } : {}) }), true;
   }
   if (!id && method === 'POST') {
-    if (body?.params !== undefined && typeof body.params !== 'string') return fail(400, 10001, 'params: Expected string, received object'), true;
     const made = { id: body?.instance_id ?? `made-in-a-test-${rows.length}`, status: 'queued', trigger_source: 'api', created_on: at(0), started_on: null, ended_on: null, version_id: rows[0]?.version_id };
     if (rows.some((r) => r.id === made.id)) return fail(409, 10405, 'An instance with this ID already exists.'), true;
     rows.unshift(made);
-    db.runs = new Map(db.runs).set(made.id, { ...detail(made), params: body?.params ? JSON.parse(body.params) : {} });
+    db.runs = new Map(db.runs).set(made.id, { ...detail(made), params: body?.params ?? {} }); // As it was sent: the code gets text as text.
     return ok(made), true;
   }
   const row = rows.find((r) => r.id === id);
@@ -100,6 +99,20 @@ function workflows({ is, A, q, body, method, db, ok, fail }) {
 }
 
 const base64 = (text) => Buffer.from(text).toString('base64');
+/** Requests name the Worker of a consumer script_name, and answers name it script. */
+function consumers({ is, A, body, db, ok, fail, hex }) {
+  const m = is(`(POST|PUT) ${A}/queues/(\\w+)/consumers(?:/(\\w+))?`);
+  if (!m) return false;
+  const list = `queues/${m[3]}/consumers`;
+  if (!db.products.has(list)) db.products.set(list, structuredClone(SEEDS['queues/queues/child']));
+  const rows = db.products.get(list), old = rows.find((r) => r.consumer_id === m[4]), { script_name: script, ...rest } = body;
+  if (m[4] && !old) return fail(404, 10003, 'consumer not found'), true;
+  if (body.type === 'worker' && !script) return fail(400, 10026, 'script_name is required for a consumer of the type worker'), true;
+  const row = { consumer_id: old?.consumer_id ?? hex(`consumer new ${rows.length}`), queue_name: old?.queue_name ?? 'emails', created_on: old?.created_on ?? at(0), dead_letter_queue: '', ...rest, ...(script && { script }) };
+  if (old) rows[rows.indexOf(old)] = row; else rows.unshift(row);
+  return ok(row), true;
+}
+
 function queues({ is, A, body, method, db, ok, fail, hex }) {
   const m = is(`(\\w+) ${A}/queues/(\\w+)/(metrics|messages|messages/peek|messages/purge|purge)`);
   if (!m) return false;
@@ -203,6 +216,13 @@ function containers({ is, A, q, body, method, path, db, ok, fail, hex }) {
   }
   let m = is(`PATCH ${A}/containers/applications/([\\w-]+)`);
   if (m && Object.keys(body).some((k) => !['max_instances', 'rollout_active_grace_period', 'observability', 'constraints', 'configuration'].includes(k))) return fail(400, 1000, 'Unknown field'), true;
+  if (m && body.observability) {
+    const shared = ['target_instance_percentage', 'target_instance_count'].some((k) => k in body.observability);
+    if (shared && !body.observability.logs?.enabled) return fail(400, 1000, 'observability: a target needs logs to be enabled'), true;
+    // Replaced as a whole. The rest of the body is merged by resources.mjs.
+    const found = (db.products.get('containers/applications') ?? []).find((r) => r.id === m[2]);
+    if (found) found.observability = {};
+  }
   m = is(`GET ${A}/containers/applications/([\\w-]+)/(versions|instances-v2)`);
   if (!m) return false;
   const app = (db.products.get('containers/applications') ?? SEEDS['containers/containers']).find((r) => r.id === m[2]);
@@ -228,5 +248,5 @@ export default async function (ctx) {
   if (db.refuse?.test(path) || db.down || (db.readOnly && method !== 'GET')) return false;
   const run = workflows(ctx);
   if (run === 'file') { bytes(Buffer.from([0x25, 0x50, 0x44, 0x46, 0x00, 0xff, 0xfe]), 'application/octet-stream'); return true; }
-  return run || queues(ctx) || containers(ctx) || (await platforms(ctx));
+  return run || consumers(ctx) || queues(ctx) || containers(ctx) || (await platforms(ctx));
 }

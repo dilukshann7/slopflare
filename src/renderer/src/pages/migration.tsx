@@ -5,7 +5,7 @@ import { useAccount } from '../lib/account';
 import { bridge, call, enc, explain, get, useAction, useApi } from '../lib/api';
 import { ago, dateTime, num } from '../lib/format';
 import { leave } from '../lib/leave';
-import { EMPTY, isOver, jobBody, logOf, progressOf, serviceAccount, sourceBody, sourceProblem, STATUS, targetBody, targetProblem, usesSame, vendorName, VENDORS, type Draft, type Job, type Log, type Progress } from '../lib/migration';
+import { EMPTY, isOver, jobBody, logOf, progressOf, sameNames, serviceAccount, sourceBody, sourceProblem, STATUS, targetBody, targetProblem, usesSame, vendorName, VENDORS, type Draft, type Job, type Log, type Progress } from '../lib/migration';
 import { go } from '../lib/route';
 import { Tile } from '../ui/figures';
 import { ask, Async, Badge, Button, Card, Empty, Field, IconButton, Page, Segmented, Switch } from '../ui/kit';
@@ -201,7 +201,7 @@ function Logs({ id, status }: { id: string; status: string }) {
 
 /* ---------- A new job ---------- */
 
-const ABOUT: Record<Draft['from'], string> = { s3: 'A bucket in your AWS account', 'like-s3': 'Backblaze B2, DigitalOcean Spaces, Scaleway, Wasabi and others', gcs: 'A bucket in Google Cloud', r2: 'Another bucket, also of another account' };
+const ABOUT: Record<Draft['from'], string> = { s3: 'A bucket in your AWS account', 'like-s3': 'Backblaze B2, DigitalOcean Spaces, Scaleway, Wasabi and others', gcs: 'A bucket in Google Cloud', r2: 'Another R2 bucket' };
 const STEPS = ['Source', 'What to copy', 'Target', 'Start'];
 const policy = (bucket: string) => JSON.stringify({ Version: '2012-10-17', Statement: [{ Effect: 'Allow', Action: ['s3:Get*', 's3:List*'], Resource: [`arn:aws:s3:::${bucket || 'BUCKET'}`, `arn:aws:s3:::${bucket || 'BUCKET'}/*`] }] }, null, 2);
 
@@ -225,6 +225,7 @@ function NewJob({ onClose }: { onClose: () => void }) {
     const problem = step === 0 ? sourceProblem(d) : step === 2 ? targetProblem(d) : null;
     setError(problem);
     if (problem) return;
+    if (step === 2 && sameNames(d) && !(await ask({ title: 'Are these two different buckets?', body: `The source and the target are both called ${d.target}. If both keys belong to the same account, this is one bucket, and there is nothing to copy.`, action: 'They are different', safe: true }))) return;
     setBusy(true);
     try {
       if (step === 0) await check('source');
