@@ -10,6 +10,7 @@ import { go } from '../lib/route';
 import type { Zone } from '../lib/types';
 import { ask, Async, Badge, Button, Card, CopyButton, Dialog, Empty, Field, Page, Switch, Tabs } from '../ui/kit';
 import { toast } from '../ui/toast';
+import { Zaraz } from './zaraz';
 import { Analytics } from './zone-analytics';
 import { Dns } from './zone-dns';
 import { Email } from './zone-email';
@@ -32,6 +33,7 @@ const TABS: [string, string][] = [
   ['email', 'Email'],
   ['balancing', 'Load balancing'],
   ['hostnames', 'Custom hostnames'],
+  ['zaraz', 'Zaraz'],
 ];
 
 /** What GET /zones/{id} returns beyond the list's fields that the app uses everywhere. */
@@ -85,6 +87,7 @@ export function ZonePage({ zoneId, tab = 'analytics', sub }: { zoneId: string; t
               : tab === 'email' ? <EmailTab zone={data} part={sub} onPart={open} />
               : tab === 'balancing' ? <Parts zone={data} list={ZONE.balancing} part={sub} onPart={open} />
               : tab === 'hostnames' ? <Hostnames zone={data} part={sub} onPart={open} />
+              : tab === 'zaraz' ? <Zaraz zone={data} part={sub} onPart={open} />
               : <Analytics zone={data} />}
             {settings && <DomainSettings zone={data} onClose={() => setSettings(false)} />}
           </div>

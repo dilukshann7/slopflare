@@ -38,6 +38,7 @@ const TABS: [id: string, label: string, words: string][] = [
   ['email', 'Email', 'mail addresses forward routing sending'],
   ['balancing', 'Load balancing', ''],
   ['hostnames', 'Custom hostnames', 'saas'],
+  ['zaraz', 'Zaraz', 'tag manager tags google analytics gtm ga4 facebook meta pixel tracking third-party scripts'],
 ];
 const tabName = (tab: string) => TABS.find(([id]) => id === tab)![1];
 /** Other words for a part of a tab. */
@@ -51,6 +52,7 @@ const PLACES: Place[] = [
     ['ssl', 'encryption', 'Encryption'], ['security', 'events', 'Events'], ['security', 'bots', 'Bots'], ['security', 'managed', 'Managed rules'], ['rules', 'routes', 'Worker routes'], ['rules', 'page-rules', 'Page rules'], ['rules', 'managed-headers', 'Managed headers'],
     ['speed', 'tests', 'Speed tests'], ['rules', 'url-normalization', 'URL normalization'], ['security', 'leaked-passwords', 'Leaked passwords'], ['security', 'security-txt', 'security.txt'], ['dns', 'dns-settings', 'DNS settings'], ['dns', 'transfers', 'Zone transfers'],
     ['email', 'routing', 'Email routing'], ['email', 'sending', 'Sending domains'], ['email', 'dmarc', 'DMARC and SPF'],
+    ['zaraz', 'triggers', 'Zaraz triggers'], ['zaraz', 'variables', 'Zaraz variables'], ['zaraz', 'consent', 'Cookie consent'], ['zaraz', 'settings', 'Zaraz settings'], ['zaraz', 'history', 'Zaraz history'],
     ...PHASES.map((p) => [p.where, p.id, p.title]),
     ...([['ssl', ZONE.ssl], ['security', ZONE.security], ['rules', ZONE.snippets], ['balancing', ZONE.balancing], ['hostnames', ZONE.hostnames]] as const).flatMap(([tab, defs]) => defs.map((d) => [tab, d.id, d.title])),
   ]).filter(([tab, , title]) => title !== tabName(tab)).map(([tab, id, label]) => ({ label, group: 'In your domains', to: [tab, id], words: forms(tabName(tab), label, PART_WORDS[id]) })),

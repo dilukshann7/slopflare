@@ -73,7 +73,7 @@ const IN_FORM: Record<string, string> = {
 export const nameInForm = (group: string) => IN_FORM[group] ?? group;
 
 /** Groups whose highest level is not called Edit. */
-const TOP: Record<string, ByHand['access']> = { 'Registrar Domains': 'Admin', 'Cache Purge': 'Purge' };
+const TOP: Record<string, ByHand['access']> = { 'Registrar Domains': 'Admin', Zaraz: 'Admin', 'Cache Purge': 'Purge' };
 const topOf = (group: string) => TOP[group] ?? 'Edit';
 
 /** A permission as the token form shows it. The API says Write where the form says Edit. `level` is for names that come without one. */
@@ -106,6 +106,7 @@ const OTHER: [ByHand['scope'], group: string, use: string, level?: Access][] = [
   ['Zone', 'Managed headers', 'Managed headers'],
   ['Zone', 'Sanitize', 'URL normalization'],
   ['Zone', 'Zone WAF', 'Leaked passwords'],
+  ['Zone', 'Zaraz', 'Zaraz'],
 ];
 
 const writes = (def: Resource) => !!(def.create || def.edit || def.remove || def.toggle || def.actions);
