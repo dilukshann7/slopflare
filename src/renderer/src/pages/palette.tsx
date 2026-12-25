@@ -5,17 +5,18 @@ import { SECTIONS, ZONE } from '../data/resources';
 import { useAccount, useZones } from '../lib/account';
 import { call, get, getAll, useApi } from '../lib/api';
 import { go } from '../lib/route';
-import { recent, remember, search, type Entry, type Place } from '../lib/search';
+import type { Resource } from '../lib/resource';
+import { recent, remember, search, type Domain, type Entry, type Place } from '../lib/search';
 import type { Bucket, D1Database, KvNamespace, PagesProject, Tunnel, WorkerScript } from '../lib/types';
 import { itemOf, NAV } from '../nav';
 import './entry.css';
 
 /** What people call these products besides their name. */
 const WORDS: Record<string, string> = {
-  home: 'dashboard start', zones: 'websites sites add a domain', workers: 'scripts functions serverless code live logs tail', pages: 'static sites deployments upload a folder website', queues: 'messages consumers', workflows: 'runs steps durable jobs', containers: 'docker images registry instances', email: 'mail send test email suppressions bounces complaints unsubscribe reputation limits message id smtp transactional', platforms: 'workers for platforms dispatch namespaces customers tenants', 'worker-domains': 'worker hostname',
-  r2: 'object storage files s3', kv: 'key value namespaces', d1: 'sql sqlite', hyperdrive: 'postgres mysql database pool', secrets: 'keys passwords', pipelines: 'events streams sinks ingest sql iceberg parquet data catalog', migration: 'super slurper copy import bucket amazon s3 google cloud storage gcs', ai: 'models playground llm', vectorize: 'vector embeddings index', 'ai-search': 'autorag rag',
+  home: 'dashboard start', zones: 'websites sites add a domain', workers: 'scripts functions serverless code live logs tail cron triggers', pages: 'static sites deployments upload a folder website', queues: 'messages consumers', workflows: 'runs steps durable jobs', containers: 'docker images registry instances', email: 'mail send test email bounces spam complaints reputation limits message id smtp transactional', platforms: 'workers for platforms dispatch namespaces customers tenants', 'worker-domains': 'worker hostname',
+  r2: 'object storage files s3', kv: 'key value namespaces', d1: 'sql sqlite', hyperdrive: 'postgres mysql database pool', secrets: 'keys passwords', pipelines: 'events streams sinks ingest sql iceberg parquet data catalog', migration: 'super slurper migrate copy move to r2 import bucket amazon s3 google cloud storage gcs', ai: 'models playground llm', vectorize: 'vector embeddings index', 'ai-search': 'autorag rag',
   images: 'pictures photos', stream: 'upload video live', realtime: 'calls webrtc turn', tunnels: 'cloudflared', access: 'zero trust sso sign in login application policy', gateway: 'dns filter', networks: 'routes ip', devices: 'warp posture checks intune crowdstrike', 'device-tests': 'dex digital experience monitoring synthetic traceroute warp connected status', dlp: 'dlp sensitive data leak credit card detection entries datasets regex pattern ocr',
-  turnstile: 'captcha', firewall: 'block ip address waf', members: 'users people team invite', audit: 'history logs changes', trace: 'rules simulator request debug why blocked test', 'url-scanner': 'scan phishing malware suspicious link check investigate', notifications: 'alerts', tokens: 'keys permissions', billing: 'invoices plan subscription usage cost spending limits budget cap alert', registrar: 'domain registration renewal', 'web-analytics': 'rum visitors', logpush: 'logs export send s3 datadog splunk siem jobs', api: 'endpoints requests',
+  turnstile: 'captcha', firewall: 'block ip address country asn waf', members: 'users people team invite', audit: 'history logs changes', trace: 'rules simulator request debug why blocked test', 'url-scanner': 'scan phishing malware suspicious link check investigate', notifications: 'alerts', tokens: 'keys permissions', billing: 'invoices plan subscription usage cost', registrar: 'domain registration renewal', 'web-analytics': 'rum visitors', logpush: 'logs export send s3 datadog splunk siem jobs', api: 'endpoints requests',
 };
 
 /** Adds the plural or singular that is not a part of the other: people search for "access policy", and the page says "Policies". */
@@ -25,7 +26,16 @@ const forms = (...texts: (string | undefined)[]) => {
 };
 
 const SECTION_ENTRIES: Entry[] = NAV.flatMap((g) => g.items.map((n): Entry => ({ label: n.label, detail: g.label === n.label ? undefined : g.label, group: 'Products', to: [n.id], words: forms(WORDS[n.id], n.label, g.label) })));
-const PART_ENTRIES: Entry[] = Object.entries(SECTIONS).flatMap(([page, defs]) => (defs.length < 2 ? [] : defs.filter((d) => d.title !== itemOf(page)?.label).map((d): Entry => ({ label: d.title, detail: itemOf(page)?.label, group: 'Products', to: [page, d.id], words: forms(d.title, itemOf(page)?.label, d.noun) }))));
+/** Other words for a part of a product. */
+const MORE_WORDS: Record<string, string> = {
+  'login-methods': 'identity provider idp okta google github microsoft entra azure ad active directory saml oidc openid scim sign-in sso', spending: 'budget cap maximum cost alert', suppressions: 'unsubscribe bounces spam complaints blocked addresses',
+};
+const part = (page: string, { id, title, noun }: Resource): Entry => ({ label: title, detail: itemOf(page)?.label, group: 'Products', to: [page, id], words: forms(title, itemOf(page)?.label, noun, MORE_WORDS[id]) });
+const PART_ENTRIES: Entry[] = [
+  ...Object.entries(SECTIONS).flatMap(([page, defs]) => (defs.length < 2 ? [] : defs.filter((d) => d.title !== itemOf(page)?.label).map((d) => part(page, d)))),
+  // The only list of this page is not what the page opens with.
+  part('email', SECTIONS.email[0]),
+];
 
 const TABS: [id: string, label: string, words: string][] = [
   ['analytics', 'Traffic', 'analytics requests visitors bandwidth'],
@@ -34,8 +44,8 @@ const TABS: [id: string, label: string, words: string][] = [
   ['security', 'Security', 'waf firewall bots page shield'],
   ['api-shield', 'API Shield', 'api gateway endpoints web assets'],
   ['rules', 'Rules', 'redirects page rules routes'],
-  ['caching', 'Caching', 'cache purge development mode'],
-  ['speed', 'Speed and network', 'performance http/3 compression image resizing transformations challenge passage wordpress apo'],
+  ['caching', 'Caching', 'cache purge development mode tiered cache reserve argo smart routing'],
+  ['speed', 'Speed and network', 'performance http/3 compression image resizing transformations challenge passage wordpress automatic platform optimization apo brotli polish webp early hints rocket loader hotlink protection websockets'],
   ['email', 'Email', 'mail addresses forward routing sending'],
   ['balancing', 'Load balancing', ''],
   ['hostnames', 'Custom hostnames', 'saas'],
@@ -44,7 +54,7 @@ const TABS: [id: string, label: string, words: string][] = [
 ];
 const tabName = (tab: string) => TABS.find(([id]) => id === tab)![1];
 /** Other words for a part of a tab. */
-const PART_WORDS: Record<string, string> = { triggers: 'click form scroll timer page view event', consent: 'banner gdpr privacy purposes cmp', routing: 'forward inbox catch-all', sending: 'subdomains smtp transactional spam reports', dmarc: 'dkim policy reject quarantine spoofing lookups authentication', 'managed-headers': 'security headers x-powered-by transforms visitor location', scripts: 'page shield script monitoring', 'page-rules': 'forwarding url', snippets: 'javascript code', 'url-normalization': 'address spelling rfc 3986', 'leaked-passwords': 'credentials sign-in login detection', 'security-txt': 'vulnerability disclosure contact', tests: 'observatory lighthouse performance score web vitals slow', 'dns-settings': 'soa cname flattening nameservers multi-provider ttl', transfers: 'secondary dns axfr ixfr peers acl tsig keys notify', endpoints: 'operations routes methods requests', discovered: 'discovery new unknown', schemas: 'openapi swagger validation yaml json upload', sessions: 'authorization cookie header jwt claim', tokens: 'json web token validation jwks keys rules', labels: 'tags risks' };
+const PART_WORDS: Record<string, string> = { encryption: 'hsts always use https minimum tls version', client: 'mtls', bots: 'bot fight mode ai crawlers robots.txt', 'ip-rules': 'block country asn', triggers: 'click form scroll timer page view event', consent: 'banner gdpr privacy purposes cmp', routing: 'forward inbox catch-all', sending: 'subdomains smtp transactional spam reports', dmarc: 'dkim policy reject quarantine spoofing lookups authentication', 'managed-headers': 'security headers x-powered-by transforms visitor location', scripts: 'page shield script monitoring', 'page-rules': 'forwarding url', snippets: 'javascript code', 'url-normalization': 'normalize address spelling rfc 3986', 'leaked-passwords': 'breached stolen compromised credentials sign-in login detection', 'security-txt': 'vulnerability disclosure contact', tests: 'observatory lighthouse pagespeed insights performance score web vitals slow', 'dns-settings': 'soa cname flattening nameservers multi-provider ttl', transfers: 'secondary dns axfr ixfr peers acl tsig keys notify', endpoints: 'operations routes methods requests', discovered: 'discovery new unknown', schemas: 'openapi swagger validation yaml json upload', sessions: 'authorization cookie header jwt claim', tokens: 'json web token validation jwks keys rules', labels: 'tags risks' };
 const PLACES: Place[] = [
   ...TABS.map(([id, label, words]) => ({ label, group: 'In your domains', to: [id], words: forms(words, label) })),
   { label: 'Purge the cache of {zone}', group: 'Actions', to: ['caching'], words: 'clear empty delete' },
@@ -60,6 +70,14 @@ const PLACES: Place[] = [
     ...([['ssl', ZONE.ssl], ['security', ZONE.security], ['rules', ZONE.snippets], ['balancing', ZONE.balancing], ['hostnames', ZONE.hostnames]] as const).flatMap(([tab, defs]) => defs.map((d) => [tab, d.id, d.title])),
   ]).filter(([tab, , title]) => title !== tabName(tab)).map(([tab, id, label]) => ({ label, group: 'In your domains', to: [tab, id], words: forms(tabName(tab), label, PART_WORDS[id]) })),
 ];
+
+/** What a search finds. `named` are the user's own items. */
+export function find(text: string, named: Entry[] = [], zones: Domain[] = []): Entry[] {
+  const look = (words: string) => search(words, [...SECTION_ENTRIES, ...PART_ENTRIES, ...named], zones, PLACES);
+  const found = look(text);
+  // "Create tunnel" is done where the tunnels are.
+  return found.length ? found : look(text.replace(/\b(add|create|make|new)\b/gi, ''));
+}
 
 const START: Entry[] = SECTION_ENTRIES.map((e) => ({ ...e, group: 'Everything in Slopflare' }));
 
@@ -102,7 +120,7 @@ export function Palette({ onClose }: { onClose: () => void }) {
     const last = recent(account.id).filter(({ to: [page, id] }) => !id || !known[page] || known[page].includes(id));
     return [...last.map((e) => ({ ...e, group: 'Recent' })), ...START];
   }, [account.id, zones.data, ...loaded]);
-  const entries = useMemo(() => (text.trim() ? search(text, [...SECTION_ENTRIES, ...PART_ENTRIES, ...named], zones.data ?? [], PLACES) : start), [text, named, start, zones.data]);
+  const entries = useMemo(() => (text.trim() ? find(text, named, zones.data) : start), [text, named, start, zones.data]);
 
   const loading = zones.isLoading || lists.some((l) => l.loading);
   const failed = [...(zones.error && !zones.data ? ['Domains'] : []), ...lists.filter((l) => l.failed).map((l) => l.group)];

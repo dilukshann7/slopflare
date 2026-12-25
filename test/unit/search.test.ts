@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { recent, remember, search, type Entry, type Place } from '../../src/renderer/src/lib/search';
 
 const entries: Entry[] = [
@@ -35,6 +35,11 @@ describe('search', () => {
     expect(find('purge example.net')[0]).toMatchObject({ label: 'Purge the cache of example.net', detail: undefined });
   });
   it('offers what is in a domain that is named in full', () => expect(find('example.net').map((e) => e.to.join('/'))).toEqual(expect.arrayContaining(['zones/2/dns', 'zones/2/ssl', 'zones/2/caching'])));
+  it('prefers a word that starts like this to one that only has it inside', () => {
+    const products: Entry[] = [{ label: 'Vectorize', group: 'Products', to: ['vectorize'], words: 'vector index' }, { label: 'Device tests', group: 'Products', to: ['device-tests'], words: 'synthetic dex experience' }];
+    expect(search('dex', products, [], []).map((e) => e.to[0])).toEqual(['device-tests', 'vectorize']);
+    expect(search('index', products, [], []).map((e) => e.to[0])).toEqual(['vectorize']);
+  });
   it('needs every word', () => expect(find('example.com nothing')).toEqual([]));
   it('finds nothing without words', () => expect(find('  ')).toEqual([]));
   it('keeps the entries of a group together and short', () => {
@@ -50,6 +55,25 @@ describe('search', () => {
     for (const text of ['s', 'se', 'shop', 'shop-number-321', 'shop-number-321 setting 7', 'example e s']) search(text, entries, many, lots);
     expect((performance.now() - start) / 6).toBeLessThan(250);
   });
+});
+
+describe('the search of the app', () => {
+  let look: (text: string) => string[];
+  beforeAll(async () => {
+    (globalThis as { window?: unknown }).window = { slopflare: {} };
+    const palette = await import('../../src/renderer/src/pages/palette');
+    look = (text) => palette.find(text, [], [{ id: 'z', name: 'example.com' }]).map((e) => e.to.join('/'));
+  });
+  it.each([
+    ['automatic platform optimization', 'zones/z/speed'], ['pagespeed', 'zones/z/speed/tests'], ['normalize', 'zones/z/rules/url-normalization'], ['breached password', 'zones/z/security/leaked-passwords'],
+    ['identity provider', 'access/login-methods'], ['okta', 'access/login-methods'], ['google login', 'access/login-methods'],
+    ['migrate', 'migration'], ['move to r2', 'migration'], ['r2 migration', 'migration'],
+    ['budget', 'billing/spending'], ['billing alert', 'billing/spending'], ['suppression', 'email/suppressions'], ['unsubscribe', 'email/suppressions'], ['dex', 'device-tests'],
+    ['create stream', 'stream'], ['create tunnel', 'tunnels'], ['add dns record', 'zones/z/dns'],
+    ['hsts', 'zones/z/ssl/encryption'], ['tiered cache', 'zones/z/caching'], ['brotli', 'zones/z/speed'], ['mtls', 'zones/z/ssl/client'],
+  ])('finds "%s"', (text, to) => expect(look(text)[0]).toBe(to));
+  it('offers streams of events for "create stream" too', () => expect(look('create stream')).toContain('pipelines/streams'));
+  it('still finds nothing for what does not exist', () => expect(look('create nonsense')).toEqual([]));
 });
 
 describe('recent entries', () => {

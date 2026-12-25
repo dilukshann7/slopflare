@@ -30,7 +30,10 @@ function fit(word: string, label: string, more = ''): number | null {
   const at = label.indexOf(word);
   if (at === 0) return label.length === word.length ? 0 : 1;
   if (at > 0) return /[a-z0-9]/.test(label[at - 1]) ? 4 : 2;
-  return more.includes(word) ? 5 : null;
+  if (!more.includes(word)) return null;
+  // A word that starts like this says more than one that has it somewhere: "dex" is no index.
+  for (let i = more.indexOf(word); i >= 0; i = more.indexOf(word, i + 1)) if (!/[a-z0-9]/.test(more[i - 1] ?? '')) return 5;
+  return 6;
 }
 
 function rate(words: string[], label: string, more?: string): number | null {
