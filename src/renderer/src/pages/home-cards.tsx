@@ -165,17 +165,17 @@ export function BandwidthCard({ dates, days, before, today }: Traffic) {
       <div className="home-chart" ref={ref}>
         <svg height={PLOT.height} role="img" aria-label={`Bandwidth per day, ${span(dates.days)}. Use the arrow keys to read values.`} {...marker.events}>
           <defs>
-            <linearGradient id={id} gradientUnits="userSpaceOnUse" x1={x(0)} x2={x(last)} y1="0" y2="0"><stop offset="0" stopColor="#b7a3ea" /><stop offset="0.6" stopColor="#7c5fd0" /><stop offset="1" stopColor="#5a3cb4" /></linearGradient>
+            <linearGradient id={id} gradientUnits="userSpaceOnUse" x1={x(0)} x2={x(last)} y1="0" y2="0"><stop offset="0" stopColor="var(--series-2-start)" /><stop offset="0.6" stopColor="var(--series-2)" /><stop offset="1" stopColor="var(--series-2-strong)" /></linearGradient>
           </defs>
           {now.some(Boolean) && <text x={0} y={y(max) + 4}>{bytes(max)}</text>}
           <text x={0} y={base - 8}>0</text>
           <line x1={0} x2={width} y1={base} y2={base} stroke="var(--line-strong)" />
-          <line x1={x(at)} x2={x(at)} y1={32} y2={base} stroke="#b4b9c2" strokeDasharray="3 4" />
-          {then && <path d={line(then)} fill="none" stroke="#c3c8d1" strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />}
+          <line x1={x(at)} x2={x(at)} y1={32} y2={base} stroke="var(--rest-line)" strokeDasharray="3 4" />
+          {then && <path d={line(then)} fill="none" stroke="var(--rest-line)" strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />}
           <path d={line(now.slice(last), last)} fill="none" stroke="var(--series-2)" strokeOpacity={0.55} strokeWidth={2} strokeLinecap="round" strokeDasharray="0.5 5" />
           <path d={line(now.slice(0, -1))} fill="none" stroke={`url(#${CSS.escape(id)})`} strokeWidth={2.2} strokeLinejoin="round" strokeLinecap="round" />
-          {then && at <= last && <circle cx={x(at)} cy={y(then[at])} r={3.5} fill="#a9afb9" stroke="#fff" strokeWidth={1.5} />}
-          <circle cx={x(at)} cy={y(now[at])} r={4.5} fill="#5a3cb4" stroke="#fff" strokeWidth={2} />
+          {then && at <= last && <circle cx={x(at)} cy={y(then[at])} r={3.5} fill="var(--rest-mark)" stroke="var(--panel)" strokeWidth={1.5} />}
+          <circle cx={x(at)} cy={y(now[at])} r={4.5} fill="var(--series-2-strong)" stroke="var(--panel)" strokeWidth={2} />
         </svg>
         <Pin x={x(at)} width={width} tone="purple">
           <span>{at > last ? 'Today so far' : dayLabel(dates.days[at])} <b>{bytes(now[at])}</b></span>

@@ -13,6 +13,7 @@ import { Async, Badge, Button, Card, Empty, ErrorBox, Page, Segmented, StaleNote
 import { useResource } from '../ui/resource';
 import { toast } from '../ui/toast';
 import { BandwidthCard, dayLabel, Frame, RequestsCard, Waiting, WorkersCard } from './home-cards';
+import { Pinned } from './home-pins';
 import './home.css';
 
 /** Cloudflare allows ten domains per analytics query. */
@@ -127,6 +128,7 @@ export function Home() {
         </>
       }
     >
+      <Pinned />
       <StaleNote query={source.now} bare />
       <div className={`home-cards ${source.now.isPlaceholderData ? 'waiting' : ''}`}>
         {traffic ? (
