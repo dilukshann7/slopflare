@@ -5,7 +5,7 @@ import { createBody, dropPath, editBody, formProblem, getPath, setPath, toForm, 
 import { SEEDS } from '../mock/seeds.mjs';
 
 const roots = [...Object.entries(SECTIONS), ...Object.entries(ZONE)].flatMap(([group, defs]) => defs.map((def) => ({ id: `${group}/${def.id}`, def })));
-const all: { id: string; def: Resource; rows: Row[] }[] = roots.flatMap(({ id, def }) => [{ id, def, rows: SEEDS[id] ?? [] }, ...(def.child ? [{ id: `${id}/child`, def: def.child({ id: 'ITEM', name: 'ITEM', queue_id: 'ITEM', uid: 'ITEM', kind: 'ip' }), rows: SEEDS[`${id}/child`] ?? [] }] : [])]);
+const all: { id: string; def: Resource; rows: Row[] }[] = roots.flatMap(({ id, def }) => [{ id, def, rows: SEEDS[id] ?? [] }, ...(def.child ? [{ id: `${id}/child`, def: def.child({ id: 'ITEM', name: 'ITEM', queue_id: 'ITEM', uid: 'ITEM', namespace_name: 'ITEM', kind: 'ip' }), rows: SEEDS[`${id}/child`] ?? [] }] : [])]);
 const editable = all.filter(({ def }) => def.edit && def.fields?.some((f) => f.on !== 'create'));
 const product = (id: string) => all.find((e) => e.id === id)!.def;
 
@@ -21,7 +21,7 @@ function without(value: Row, paths: string[]): Row {
   for (const path of paths) dropPath(copy, path);
   return JSON.parse(JSON.stringify(copy, (_key, v) => (v === null || (typeof v === 'object' && !Array.isArray(v) && !Object.keys(v).length) ? undefined : v)) ?? '{}');
 }
-const NOT_SENT = ['policies', 'destinations', 'self_hosted_domains'];
+const NOT_SENT = ['policies', 'destinations', 'self_hosted_domains', 'shared_entries'];
 /** The item with a marker in every property that is sent back but that the made-up item does not have. */
 const full = (def: Resource, row: Row): Row => ({ ...Object.fromEntries((def.edit!.keep ?? []).filter((k) => !NOT_SENT.includes(k) && !def.fields!.some((f) => f.path.split('.')[0] === k)).map((k) => [k, { kept: k }])), ...Object.fromEntries(Object.entries(row).filter(([, v]) => v !== null && v !== undefined)) });
 /** What an update without any change has to look like. */
@@ -30,17 +30,25 @@ function untouched(id: string, def: Resource, row: Row): Row {
   if (id === 'members/members') return { roles: row.roles.map((r: Row) => ({ id: r.id })) };
   if (id === 'access/apps') delete body.policies;
   if (id === 'access/groups' && row.is_default.length) body.is_default = true;
+  if (id === 'queues/queues/child' && !row.dead_letter_queue) delete body.dead_letter_queue;
+  if (id === 'dlp/profiles' && row.shared_entries) body.shared_entries = row.shared_entries.map((e: Row) => ({ entry_id: e.id, enabled: e.enabled }));
   if (id === 'ai-gateway/ai-gateway') return { cache_ttl: null, rate_limiting_interval: null, rate_limiting_limit: null, ...body };
   return body;
 }
 /** Properties that belong to one field: the three places of an address, and cache times, which Cloudflare drops with the cache. */
-const TOGETHER: Record<string, string[]> = { 'access/apps domain': ['domain', 'destinations', 'self_hosted_domains'], 'hyperdrive/hyperdrive caching.disabled': ['caching'] };
+const TOGETHER: Record<string, string[]> = { 'access/apps domain': ['domain', 'destinations', 'self_hosted_domains'], 'hyperdrive/hyperdrive caching.disabled': ['caching'], 'devices/posture input.checkDisks': ['input'] };
+/** A change of these needs something else too: a new secret, or the other source of certificates emptied. */
+const along = (id: string, path: string): Form => (path.startsWith('config.') && ['access/login-methods', 'devices/connections'].includes(id) ? { 'config.client_secret': 'new', 'config.access_client_secret': 'new', ...(path === 'config.metadata_url' ? { 'config.idp_public_certs': '' } : {}) } : {});
 function other(f: Field, now: Form[string]): Form[string] {
   if (f.type === 'switch') return !now;
   if (f.type === 'checks') return [...(now as string[]), 'another'];
   if (f.type === 'lines') return `${now}\n192.0.2.9/32`;
   if (f.type === 'json') return '{"another":1}';
   if (f.type === 'number') return '7';
+  if (/^ip(_range)?$/.test(f.path) || /^\d+(\.\d+){3}$/.test(String(now))) return '198.51.100.7';
+  if (/_url$|^data\.host$/.test(f.path)) return 'https://another.example.com/';
+  if (f.path === 'input.version') return '11.0.1';
+  if (/thumbprint$|sha256$/.test(f.path)) return 'ab'.repeat(32);
   return f.options ? f.options.find(([v]) => v && v !== now)![0] : 'another';
 }
 
@@ -63,9 +71,9 @@ describe('saving an item', () => {
     for (const seed of rows) {
       const row = full(def, seed), form = toForm(def.fields!, row), before = structuredClone(row);
       for (const f of visible(def.fields!, form, 'edit').filter((f) => form[f.path] !== null)) {
-        const body = prepared(def, editBody(def.fields!, { ...form, [f.path]: other(f, form[f.path]) }, row, def.edit!), row);
+        const body = prepared(def, editBody(def.fields!, { ...form, ...along(id, f.path), [f.path]: other(f, form[f.path]) }, row, def.edit!), row);
         expect(getPath(body, f.path), `${f.path} is sent`).not.toEqual(getPath(row, f.path));
-        const own = TOGETHER[`${id} ${f.path}`] ?? [f.path];
+        const own = [...(TOGETHER[`${id} ${f.path}`] ?? [f.path]), ...Object.keys(along(id, f.path))];
         const rest = { ...Object.fromEntries(Object.keys(body).map((k) => [k, row[k]])), ...untouched(id, def, row) };
         expect(without(body, own), `${f.path} of ${id}`).toEqual(without(rest, own));
         tried++;

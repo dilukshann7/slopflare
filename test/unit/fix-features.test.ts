@@ -138,7 +138,6 @@ describe('new products', () => {
     expect(added(def, { name: 'One-time PIN' })).toEqual({ type: 'onetimepin', name: 'One-time PIN', config: {} });
     expect(added(def, { type: 'okta', name: 'Staff', 'config.client_id': 'abc', 'config.client_secret': ' s ', 'config.okta_account': 'https://example.okta.com' })).toEqual({ type: 'okta', name: 'Staff', config: { client_id: 'abc', client_secret: ' s ', okta_account: 'https://example.okta.com' } });
     expect(formProblem(def.fields!, { ...toForm(def.fields!), type: 'github', name: 'x', 'config.client_id': 'abc' }, 'create')).toBe('Client secret is required.');
-    expect(def.edit).toBeUndefined();
     expect(def.hide).toContain('config.client_secret');
   });
   it('asks before the renewal of a domain changes, and offers only the other state', () => {

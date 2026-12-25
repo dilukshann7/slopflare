@@ -13,6 +13,8 @@ import { AuditLog } from './pages/audit';
 import { Connect } from './pages/connect';
 import { ContainerPage } from './pages/containers';
 import { D1 } from './pages/d1';
+import { DeviceTests } from './pages/device-tests';
+import { DataLossPrevention } from './pages/dlp';
 import { Domains } from './pages/domains';
 import { EmailSending } from './pages/email';
 import { Explorer } from './pages/explorer';
@@ -200,6 +202,8 @@ function Content({ page, rest }: { page: string; rest: string[] }) {
   if (page === 'platforms' && tab) return <PlatformPage namespace={tab} worker={sub} />;
   if (page === 'containers' && id === 'containers' && tab) return <ContainerPage id={tab} />;
   if (page === 'email') return <EmailSending part={id} id={tab} />;
+  if (page === 'device-tests') return <DeviceTests tab={id} id={tab} />;
+  if (page === 'dlp') return <DataLossPrevention tab={id} id={tab} />;
   if (SECTIONS[page]) return <Section page={page} tab={id} child={tab} />;
   switch (page) {
     case 'zones':

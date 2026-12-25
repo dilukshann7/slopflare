@@ -69,6 +69,8 @@ export const NAV: NavGroup[] = [
       { id: 'gateway', label: 'Gateway', icon: RadioTower },
       { id: 'networks', label: 'Private networks', icon: Network },
       { id: 'devices', label: 'Devices', icon: Laptop },
+      { id: 'device-tests', label: 'Device tests', icon: MonitorCheck },
+      { id: 'dlp', label: 'Data loss prevention', icon: ScanSearch },
     ],
   },
   {

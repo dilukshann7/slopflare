@@ -99,6 +99,7 @@ const OTHER: [ByHand['scope'], group: string, use: string, level?: Access][] = [
   ['Account', 'Cloudflare Tunnel', 'Tunnels'],
   ['Account', 'Allow Request Tracer', 'Trace', 'read'],
   ['Account', 'URL Scanner', 'URL Scanner'],
+  ['Account', 'Zero Trust: PII', 'Choosing Zero Trust logs in Logpush', 'read'],
   ['Account', 'Email Routing Addresses', 'Email routing'],
   ['Zone', 'Email Routing Rules', 'Email routing'],
   ['Zone', 'Bot Management', 'Bots'],

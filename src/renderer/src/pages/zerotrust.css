@@ -1,0 +1,13 @@
+/* Data loss prevention and device tests. */
+.zt-pad { padding: 6px 20px 20px; }
+.zt-pad + .zt-pad { padding-top: 0; }
+.zt-good { color: #3f5c08; font-size: 13.5px; }
+.zt-find { display: flex; flex-wrap: wrap; gap: 10px; }
+.zt-find .search { flex: 1; min-width: 200px; }
+.zt-find select { max-width: 200px; }
+.zt-entries { max-height: 300px; overflow-y: auto; }
+.zt-entries label { display: flex; align-items: center; gap: 8px; }
+@media (min-width: 900px) { .grid.two.zt-charts { grid-template-columns: 1fr 1fr; } }
+.zt-place { max-width: 190px; }
+.zt-bars .bar .num { min-width: 34px; }
+.zt-state { max-width: 150px; min-height: 34px; padding: 0 12px; border-radius: 99px; font-size: 13px; }

@@ -7,6 +7,7 @@ import * as shield from './api-shield.mjs';
 import { start as zeroTrust } from './zerotrust.mjs';
 
 const DAY = 86_400_000;
+const ZERO_TRUST = zeroTrust();
 const hex = (seed) => createHash('md5').update(`seed ${seed}`).digest('hex');
 /** The same IDs that server.mjs gives to its domains, tunnels and Workers. */
 const mock = (seed) => createHash('md5').update(`mock ${seed}`).digest('hex');
@@ -359,9 +360,10 @@ export const SEEDS = {
   ],
   'access/login-methods': [
     { id: uuid('idp pin'), name: '', type: 'onetimepin', config: {}, scim_config: { enabled: false } },
-    { id: uuid('idp google'), name: 'Company sign-in', type: 'google-apps', config: { apps_domain: 'example.com' }, scim_config: { enabled: false } },
-    { id: uuid('idp saml'), name: 'Partner directory with certificate rollover', type: 'saml', config: { issuer_url: 'https://sso.example.net' }, scim_config: { enabled: true, user_deprovision: true, seat_deprovision: false } },
-    { id: uuid('idp github'), name: 'Developers', type: 'github', config: {}, scim_config: {} },
+    { id: uuid('idp google'), name: 'Company sign-in', type: 'google-apps', config: { apps_domain: 'example.com', client_id: '402155-example.apps.googleusercontent.com', prompt: 'select_account', redirect_url: 'https://acme.cloudflareaccess.com/cdn-cgi/access/callback' }, scim_config: { enabled: false } },
+    { id: uuid('idp saml'), name: 'Partner directory with certificate rollover', type: 'saml', config: { issuer_url: 'https://sso.example.net', sso_target_url: 'https://sso.example.net/saml', idp_public_certs: ['-----BEGIN CERTIFICATE-----\nTUFERSBVUA==\n-----END CERTIFICATE-----'], attributes: ['department'], sign_request: true }, scim_config: { enabled: true, user_deprovision: true, seat_deprovision: false, scim_base_url: 'https://acme.cloudflareaccess.com/scim' } },
+    { id: uuid('idp oidc'), name: 'Suppliers', type: 'oidc', config: { client_id: 'cloudflare-access', auth_url: 'https://login.example.org/authorize', token_url: 'https://login.example.org/token', certs_url: 'https://login.example.org/keys', claims: ['department'], pkce_enabled: true }, scim_config: { enabled: false } },
+    { id: uuid('idp github'), name: 'Developers', type: 'github', config: { client_id: 'Iv1.0123456789abcdef' }, scim_config: {} },
   ],
   'access/users': [
     person('ana@example.com', 'Ana Example', true, true, 0.1),
@@ -387,6 +389,7 @@ export const SEEDS = {
     rule(4, 'No SSH to production', 'l4', 'block', 'net.dst.port == 22 and net.dst.ip in {10.0.8.0/24}', { schedule: { mon: '08:00-18:00', time_zone: 'Asia/Colombo' } }),
     rule(5, 'Safe search on guest Wi-Fi', 'dns', 'safesearch', '', { enabled: false }),
     rule(6, 'Use the office resolver for internal names', 'dns', 'override', 'any(dns.domains[*] == "corp.example.net")', { rule_settings: { override_ips: ['10.0.0.53'] } }),
+    rule(7, 'Customer data stays here', 'http', 'block', `any(dlp.profiles[*] in {"${ZERO_TRUST.profiles[0].id}"})`, { description: 'Uploads with customer numbers' }),
   ],
   'gateway/lists': [gatewayList('Blocked sites', 'DOMAIN', 1204, 'Reported by the support team'), gatewayList('Finance tools', 'DOMAIN', 6), gatewayList('Office addresses', 'IP', 4, 'Every branch, including the two that open next year'), gatewayList('Company laptops, bought before the change to the new supplier', 'SERIAL', 88), gatewayList('Download links to scan', 'URL', 0), gatewayList('Contractors', 'EMAIL', 17)],
   'gateway/lists/child': ['bad.example.net', 'phishing.example.org', 'a-very-long-subdomain-that-was-reported-by-a-customer.login.example.net', 'tracker.example.com', 'ads.example.net', 'old-portal.example.org'].map((value, i) => ({ value, description: ['', 'Ticket 1042', '', '', 'Reported twice', ''][i], created_at: ago(i * 21 + 0.5) })),
@@ -422,9 +425,17 @@ export const SEEDS = {
     check('Firewall is on', 'firewall', '', '5m', { enabled: true }, 'mac'),
     check('Windows is up to date', 'os_version', 'At least the autumn release', '1h', { operating_system: 'windows', version: '10.0.26100', operator: '>=' }, 'windows'),
     check('Endpoint protection from our own management server is installed and running', 'application', '', '30m', { path: 'C:\\Program Files\\Example\\agent.exe', running: true }, 'windows'),
+    check('Intune says the laptop is fine', 'intune', '', '', { connection_id: uuid('connection intune'), compliance_status: 'compliant' }),
+    check('No active threats', 'sentinelone_s2s', 'From the security team', '', { connection_id: uuid('connection sentinel'), active_threats: 0, operator: '==' }),
     check('Company laptop', 'serial_number', 'Serial number is in our list', '', { id: uuid('list Company laptops, bought before the change to the new supplier') }),
   ],
 
+  'devices/connections': [
+    { id: uuid('connection intune'), name: 'Company Intune', type: 'intune', interval: '1h', config: { client_id: '5c1f0c5e-0000-4000-8000-000000000001', client_secret: 'made-up-intune-secret', customer_id: '9a7b0000-0000-4000-8000-000000000002' } },
+    { id: uuid('connection sentinel'), name: 'SentinelOne of the security team', type: 'sentinelone_s2s', interval: '10m', config: { api_url: 'https://acme.sentinelone.example.net', client_secret: 'made-up-sentinel-token' } },
+    { id: uuid('connection own'), name: 'Laptop score', type: 'custom_s2s', interval: '30m', config: { api_url: 'https://posture.example.com/score', access_client_id: 'made-up.access', access_client_secret: 'made-up-access-secret' } },
+  ],
+  'device-tests/tests': ZERO_TRUST.tests, 'device-tests/rules': ZERO_TRUST.rules, 'dlp/profiles': ZERO_TRUST.profiles, 'dlp/datasets': ZERO_TRUST.datasets,
   'devices/profiles': [
     profile(1, 'Contractors', 'Cannot turn the client off', 'any(identity.groups.name[*] in {"Contractors"})', 10),
     profile(2, 'Office network', '', 'network == "Head office"', 20),

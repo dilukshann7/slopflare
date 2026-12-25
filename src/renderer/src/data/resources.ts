@@ -1,8 +1,10 @@
 import type { Field, Form, Resource, Row, Source } from '../lib/resource.ts';
 import { fromOrigins, fromRules, toOrigins, toRules } from '../lib/access.ts';
+import { hasClient, loginBody } from '../lib/zerotrust.ts';
 import { labels, schemas, tokenConfigs, tokenRules } from './api-shield.ts';
 import { acls, detections, peers, tsigs } from './domain.ts';
 import { suppressions } from './email.ts';
+import { connections, datasets, deviceTests, dlpProfiles, LOGIN_RISK, posture, samlFields, testRules } from './zerotrust.ts';
 import { canPause, canStop, consumerBody, CONTAINER_HEALTH, DEPLOYED_WITH, isOver, messageBody, REGISTRIES, RUN_STATUS, runningIn, startBody, STARTED_BY } from '../lib/compute.ts';
 
 const pick = (...values: string[]): [string, string][] => values.map((v) => [v, v.replace(/[-_]/g, ' ').replace(/^./, (c) => c.toUpperCase())]);
@@ -380,23 +382,27 @@ const accessUsers: Resource = {
   id: 'users', title: 'Users', noun: 'user', about: 'People appear here after they sign in for the first time.', path: 'access/users', perPage: 100, key: 'id', name: 'email', needs: 'Access: Users',
   columns: [{ label: 'Person', path: 'name', or: 'email', sub: 'email' }, { label: 'Access seat', path: 'access_seat', as: 'yesno' }, { label: 'Gateway seat', path: 'gateway_seat', as: 'yesno' }, { label: 'Last sign-in', path: 'last_successful_login', as: 'date' }],
 };
-const oauth = (f: Form) => f.type !== 'onetimepin';
-const LOGINS = { onetimepin: 'One-time PIN', google: 'Google', 'google-apps': 'Google Workspace', azureAD: 'Microsoft Entra ID', github: 'GitHub', okta: 'Okta', saml: 'SAML', linkedin: 'LinkedIn', oidc: 'OpenID Connect', onelogin: 'OneLogin', pingone: 'PingOne' };
+const oauth = (f: Form) => hasClient(f.type);
+const LOGINS = { onetimepin: 'One-time PIN', google: 'Google', 'google-apps': 'Google Workspace', azureAD: 'Microsoft Entra ID', github: 'GitHub', okta: 'Okta', saml: 'SAML', linkedin: 'LinkedIn', oidc: 'OpenID Connect', onelogin: 'OneLogin', pingone: 'PingOne', cloudflare: 'Cloudflare account', passkeys: 'Passkey' };
 const identity: Resource = {
   id: 'login-methods', title: 'Login methods', noun: 'login method', about: 'Login methods are the ways people can sign in, such as Google or a one-time PIN.', path: 'access/identity_providers', perPage: 100, key: 'id', name: 'name', needs: 'Access: Organizations, Identity Providers, and Groups',
   columns: [{ label: 'Name', path: 'name', or: 'type', labels: LOGINS }, { label: 'Type', path: 'type', as: 'word', labels: LOGINS }, { label: 'SCIM', path: 'scim_config.enabled', as: 'yesno' }],
   hide: ['config.client_secret', 'scim_config.secret'],
   fields: [
-    { path: 'type', label: 'Type', type: 'select', options: (['onetimepin', 'google', 'google-apps', 'azureAD', 'github', 'okta', 'oidc'] as const).map((t) => [t, LOGINS[t]]), value: 'onetimepin', hint: 'A one-time PIN comes by email and needs no other service.' },
+    { path: 'type', label: 'Type', type: 'select', on: 'create', options: (['onetimepin', 'google', 'google-apps', 'azureAD', 'github', 'okta', 'oidc', 'saml'] as const).map((t) => [t, LOGINS[t]]), value: 'onetimepin', hint: 'A one-time PIN comes by email and needs no other service.' },
     { path: 'name', label: 'Name', placeholder: 'Company sign-in' },
     { path: 'config.client_id', label: 'Client ID', when: oauth, hint: 'The other service gives you this and the client secret when you register Cloudflare there.' }, { path: 'config.client_secret', label: 'Client secret', type: 'secret', when: oauth },
     { path: 'config.apps_domain', label: 'Google Workspace domain', placeholder: 'example.com', when: (f) => f.type === 'google-apps' },
     { path: 'config.directory_id', label: 'Directory (tenant) ID', when: (f) => f.type === 'azureAD' },
     { path: 'config.okta_account', label: 'Okta address', placeholder: 'https://example.okta.com', when: (f) => f.type === 'okta' },
+    { path: 'config.onelogin_account', label: 'OneLogin address', on: 'edit', when: (f) => f.type === 'onelogin' }, { path: 'config.ping_env_id', label: 'Environment ID', on: 'edit', when: (f) => f.type === 'pingone' },
+    ...samlFields,
     { path: 'config.auth_url', label: 'Authorization address', placeholder: 'https://login.example.com/authorize', when: (f) => f.type === 'oidc' }, { path: 'config.token_url', label: 'Token address', placeholder: 'https://login.example.com/token', when: (f) => f.type === 'oidc' }, { path: 'config.certs_url', label: 'Certificate address', placeholder: 'https://login.example.com/keys', when: (f) => f.type === 'oidc' },
   ],
-  // A change would replace the whole configuration, and Cloudflare never returns the client secret.
-  create: { prepare: (body) => ({ config: {}, ...body }) }, remove: { warning: 'Nobody can sign in with this method any more.', typed: true },
+  create: { prepare: (body) => loginBody({ config: {}, ...body }, {}) },
+  // An update replaces everything. Access keeps the stored client secret if the request has none, and loginBody asks for it where that does not work.
+  edit: { method: 'PUT', keep: ['name', 'type', 'config', 'scim_config', 'saml_certificate_set_id'], prepare: loginBody, confirm: () => LOGIN_RISK, when: (r) => !r.read_only, closed: { text: 'Cloudflare does not let this login method be changed.' } },
+  remove: { warning: 'Nobody can sign in with this method any more. People without another method are locked out of your applications.', typed: true },
 };
 const signIns: Resource = {
   // One request can cause several events with the same ray ID, but nothing here acts on a single event.
@@ -499,11 +505,6 @@ const devices: Resource = {
   columns: [{ label: 'Device', path: 'name', sub: 'last_seen_user.email' }, { label: 'System', path: 'device_type', sub: 'os_version', as: 'word', labels: { mac: 'macOS', macos: 'macOS', ios: 'iOS', chromeos: 'ChromeOS' } }, { label: 'Client', path: 'client_version', as: 'mono' }, { label: 'Active sign-ins', path: 'active_registrations', as: 'num' }, { label: 'Last seen', path: 'last_seen_at', as: 'date' }],
   remove: { warning: 'The device is signed out and has to enrol again.', verb: 'Remove' },
   actions: [{ label: 'Sign out', icon: 'signout', path: '{id}/revoke', confirm: 'Every sign-in on this device ends.', done: 'Device signed out' }],
-};
-const posture: Resource = {
-  id: 'posture', title: 'Posture checks', noun: 'posture check', about: 'Posture checks test whether a device is safe, for example whether its disk is encrypted.', path: 'devices/posture', paging: 'none', key: 'id', name: 'name', needs: 'Zero Trust',
-  columns: [{ label: 'Name', path: 'name', sub: 'description' }, { label: 'Type', path: 'type', as: 'word' }, { label: 'Runs every', path: 'schedule', as: 'span' }],
-  remove: { warning: 'Policies that need this check stop matching.', typed: true },
 };
 const profiles: Resource = {
   id: 'profiles', title: 'Device profiles', noun: 'profile', about: 'A profile gives some devices other settings than the default profile.', path: 'devices/policy', listPath: 'devices/policies', paging: 'none', key: 'policy_id', name: 'name', needs: 'Zero Trust',
@@ -775,7 +776,7 @@ export const SECTIONS: Record<string, Resource[]> = {
   hyperdrive: [hyperdrive], secrets: [secretStores], pipelines: [pipelines, streams, sinks],
   'ai-gateway': [aiGateways], vectorize: [vectorize], 'ai-search': [aiSearch],
   images: [images, variants], stream: [videos, liveInputs, watermarks], realtime: [calls, turnKeys],
-  access: [accessApps, accessPolicies, accessGroups, serviceTokens, identity, accessUsers, signIns], gateway: [gatewayRules, gatewayLists, locations], networks: [routes, hostnameRoutes, virtualNetworks], devices: [devices, posture, profiles],
+  access: [accessApps, accessPolicies, accessGroups, serviceTokens, identity, accessUsers, signIns], gateway: [gatewayRules, gatewayLists, locations], networks: [routes, hostnameRoutes, virtualNetworks], devices: [devices, posture, connections, profiles], 'device-tests': [deviceTests, testRules], dlp: [dlpProfiles, datasets],
   turnstile: [turnstile], firewall: [accessRules('account'), ruleLists], insights: [insights], 'load-balancing': [pools, monitors],
   members: [members, groups], notifications: [alerts, webhooks, history], tokens: [tokens], billing: [subscriptions, usage, bills], registrar: [registrations], 'web-analytics': [webAnalytics], logpush: [logpush],
 };
@@ -792,6 +793,7 @@ export const ZONE = {
   balancing: [balancers, healthchecks, waitingRooms],
   hostnames: [customHostnames, spectrum],
   snippets: [snippets, errorPages],
+  logins: [detections],
   transfers: [peers, acls, tsigs],
   apishield: [labels, schemas, tokenConfigs, tokenRules],
 };
