@@ -10,7 +10,9 @@ import { buildPatch, deploymentState, parseEnv, validVarName, varsPatch, zoneOf,
 import type { PagesDeployment, PagesProject } from '../lib/types';
 import { bindingLabel, BINDINGS, changedElsewhere, lostBindings, PAGES_KINDS, pagesBindingPatch, pagesBindings, type Binding } from '../lib/worker';
 import { ask, Async, Badge, Button, Card, CopyButton, Dialog, Empty, Field, IconButton, Page, SearchBox, Segmented, Switch, Tabs } from '../ui/kit';
+import { PinButton } from '../ui/pin';
 import { toast } from '../ui/toast';
+import { DeleteOld } from './pages-cleanup';
 import './storage.css';
 import { SiteUploads, UploadSite, useSending } from './uploads';
 import { LogText, useEnded } from './worker-builds';
@@ -59,7 +61,7 @@ function List() {
         )}
       </Async>
       {form && (
-        <Dialog title="Create project" onClose={() => setForm(null)} onSubmit={() => create.mutate({ name: form.name, production_branch: form.branch.trim() })} footer={<><Button onClick={() => setForm(null)}>Cancel</Button><Button type="submit" kind="primary" busy={create.isPending} disabled={!/^[a-z0-9]([a-z0-9-]{0,56}[a-z0-9])?$/.test(form.name) || !form.branch.trim()}>Create project</Button></>}>
+        <Dialog title="Create project" stay={create.isPending} onClose={() => { if (!create.isPending) setForm(null); }} onSubmit={() => create.mutate({ name: form.name, production_branch: form.branch.trim() })} footer={<><Button disabled={create.isPending} onClick={() => setForm(null)}>Cancel</Button><Button type="submit" kind="primary" busy={create.isPending} disabled={!/^[a-z0-9]([a-z0-9-]{0,56}[a-z0-9])?$/.test(form.name) || !form.branch.trim()}>Create project</Button></>}>
           <p className="muted">This makes an empty project. Next, you choose the folder with your site. To build from a Git repository instead, create the project <Dashboard>in the Cloudflare dashboard</Dashboard>, because it cannot be connected later.</p>
           <Field label="Name" hint={`Lowercase letters, numbers and hyphens. The site gets the address ${form.name || 'name'}.pages.dev, if it is free.`}><input className="mono" value={form.name} spellCheck={false} onChange={(e) => setForm({ ...form, name: e.target.value })} /></Field>
           <Field label="Production branch" hint="Uploads for this branch become the live site. Others become previews."><input className="mono" value={form.branch} spellCheck={false} onChange={(e) => setForm({ ...form, branch: e.target.value })} /></Field>
@@ -97,13 +99,13 @@ function Project({ name, tab, upload }: { name: string; tab: Tab; upload: boolea
           <span className="break">{repo?.repo_name ? `${repo.owner}/${repo.repo_name}` : 'Direct upload'}</span>
         </div>
       )}
-      actions={p?.subdomain && live && <Button kind="primary" onClick={() => bridge.openExternal(`https://${p.subdomain}`)}>Open site <ExternalLink size={13} /></Button>}
+      actions={<><PinButton name={name} to={['pages', name]} />{p?.subdomain && live && <Button kind="primary" onClick={() => bridge.openExternal(`https://${p.subdomain}`)}>Open site <ExternalLink size={13} /></Button>}</>}
     >
       <Tabs value={tab} onChange={(t) => go('pages', name, t)} tabs={TABS} />
       <SiteUploads project={name} live={p} />
       {tab === 'deployments' ? <Deployments open={open} project={p} upload={upload} />
         : tab === 'domains' ? <ProjectDomains open={open} target={p?.subdomain ?? `${name}.pages.dev`} />
-        : <Async query={project} bare needs={NEEDS}>{(data) => (tab === 'variables' ? <Variables open={open} project={data} /> : <Settings key={JSON.stringify(data.build_config)} open={open} project={data} />)}</Async>}
+        : <Async query={project} bare needs={NEEDS}>{(data) => (tab === 'variables' ? <Variables open={open} project={data} /> : <Settings key={JSON.stringify([data.build_config, data.production_branch])} open={open} project={data} />)}</Async>}
     </Page>
   );
 }
@@ -142,7 +144,7 @@ function Deployments({ open: { path, name, refresh }, project, upload }: { open:
   return (
     <Card
       title={<Segmented label="Environment" value={env} onChange={(v) => { setEnv(v); setCount(1); }} options={[['all', 'All'], ['production', 'Production'], ['preview', 'Preview']]} />}
-      actions={project && (builds ? <Button onClick={() => setBranch(project.production_branch ?? '')}><Rocket size={14} /> Deploy now</Button> : add)}
+      actions={project && <>{!!query.data?.total && <DeleteOld path={path} refresh={refresh} />}{builds ? <Button onClick={() => setBranch(project.production_branch ?? '')}><Rocket size={14} /> Deploy now</Button> : add}</>}
     >
       <Async query={query} rows={6} needs={NEEDS}>
         {({ items, total }) => !items.length ? (
@@ -188,7 +190,7 @@ function Deployments({ open: { path, name, refresh }, project, upload }: { open:
       {project && !builds && uploading && <UploadSite project={project} refresh={() => { for (const queryKey of options.refresh) void client.invalidateQueries({ queryKey }); }} onClose={() => { setUploading(false); if (upload) go('pages', name, 'deployments'); }} />}
       {logs && <Logs path={path} deployment={logs} onClose={() => setLogs(null)} />}
       {branch !== null && (
-        <Dialog title="Deploy now" onClose={() => setBranch(null)} onSubmit={() => start.mutate(branch.trim())} footer={<><Button onClick={() => setBranch(null)}>Cancel</Button><Button type="submit" kind="primary" busy={start.isPending} disabled={!branch.trim()}>Deploy</Button></>}>
+        <Dialog title="Deploy now" stay={start.isPending} onClose={() => { if (!start.isPending) setBranch(null); }} onSubmit={() => start.mutate(branch.trim())} footer={<><Button disabled={start.isPending} onClick={() => setBranch(null)}>Cancel</Button><Button type="submit" kind="primary" busy={start.isPending} disabled={!branch.trim()}>Deploy</Button></>}>
           <Field label="Branch" hint={branch.trim() === project?.production_branch ? 'Builds the newest commit of this branch. When it finishes, it replaces the live site.' : 'Builds the newest commit of this branch as a preview.'}><input className="mono" value={branch} spellCheck={false} onChange={(e) => setBranch(e.target.value)} /></Field>
         </Dialog>
       )}
@@ -274,7 +276,7 @@ function ProjectDomains({ open: { path, refresh }, target }: { open: Open; targe
         })}
       </Async>
       {form && (
-        <Dialog title="Add custom domain" onClose={() => setForm(null)} onSubmit={() => add.mutate(form.domain.trim().toLowerCase())} footer={<><Button onClick={() => setForm(null)}>Cancel</Button><Button type="submit" kind="primary" busy={add.isPending} disabled={!/^[^\s/]+\.[^\s/.]+$/.test(form.domain.trim())}>Add domain</Button></>}>
+        <Dialog title="Add custom domain" stay={add.isPending} onClose={() => { if (!add.isPending) setForm(null); }} onSubmit={() => add.mutate(form.domain.trim().toLowerCase())} footer={<><Button disabled={add.isPending} onClick={() => setForm(null)}>Cancel</Button><Button type="submit" kind="primary" busy={add.isPending} disabled={!/^[^\s/]+\.[^\s/.]+$/.test(form.domain.trim())}>Add domain</Button></>}>
           <Field label="Domain" hint={zone ? `Part of ${zone.name}` : <>Also add a CNAME record that points to <span className="mono">{target}</span> where the domain's DNS is managed.</>}><input value={form.domain} placeholder="www.example.com" spellCheck={false} onChange={(e) => setForm({ ...form, domain: e.target.value })} /></Field>
           {zone && <label className="check"><input type="checkbox" checked={form.record} onChange={(e) => setForm({ ...form, record: e.target.checked })} /> Add the CNAME record to {zone.name} as well</label>}
         </Dialog>
@@ -381,14 +383,14 @@ function Variables({ open: { path, name: projectName, refresh }, project }: { op
       </Card>
       {dialog && <BindingDialog old={dialog.old} taken={taken} busy={change.isPending} kinds={PAGES_KINDS} note="The next deployment uses it." onClose={() => setDialog(null)} onSave={(save) => change.mutate({ old: dialog.old, save })} />}
       {form && (
-        <Dialog title={form.old ? `Edit ${form.name}` : 'Add variable'} onClose={() => setForm(null)} onSubmit={() => ready && save.mutate()} footer={<><Button onClick={() => setForm(null)}>Cancel</Button><Button type="submit" kind="primary" busy={save.isPending} disabled={!ready}>Save variable</Button></>}>
+        <Dialog title={form.old ? `Edit ${form.name}` : 'Add variable'} stay={save.isPending} onClose={() => { if (!save.isPending) setForm(null); }} onSubmit={() => ready && save.mutate()} footer={<><Button disabled={save.isPending} onClick={() => setForm(null)}>Cancel</Button><Button type="submit" kind="primary" busy={save.isPending} disabled={!ready}>Save variable</Button></>}>
           {!form.old && <Field label="Name" hint={clash ? `${target} already exists.` : 'Letters, numbers and underscores.'}><input className="mono" value={form.name} spellCheck={false} onChange={(e) => setForm({ ...form, name: e.target.value })} /></Field>}
           <Field label="Kind"><select value={form.type} onChange={(e) => setForm({ ...form, type: e.target.value as EnvVar['type'] })}><option value="plain_text">Plain text</option><option value="secret_text">Secret, hidden after saving</option></select></Field>
           <Field label={hidden ? 'New value' : 'Value'} hint={!hidden ? undefined : form.type === 'plain_text' ? 'Cloudflare does not show the current value. Type it again to turn the secret into plain text.' : 'Cloudflare does not show the current value. Cancel to keep it.'}><textarea rows={3} value={form.value} spellCheck={false} onChange={(e) => setForm({ ...form, value: e.target.value })} /></Field>
         </Dialog>
       )}
       {file && (
-        <Dialog wide title="Paste a .env file" onClose={() => setFile(null)} onSubmit={() => usable && paste.mutate()} footer={<><Button onClick={() => setFile(null)}>Cancel</Button><Button type="submit" kind="primary" busy={paste.isPending} disabled={!usable}>{names.length ? `Save ${names.length} ${names.length === 1 ? 'variable' : 'variables'}` : 'Save variables'}</Button></>}>
+        <Dialog wide title="Paste a .env file" stay={paste.isPending} onClose={() => { if (!paste.isPending) setFile(null); }} onSubmit={() => usable && paste.mutate()} footer={<><Button disabled={paste.isPending} onClick={() => setFile(null)}>Cancel</Button><Button type="submit" kind="primary" busy={paste.isPending} disabled={!usable}>{names.length ? `Save ${names.length} ${names.length === 1 ? 'variable' : 'variables'}` : 'Save variables'}</Button></>}>
           <Field label="Lines like NAME=value"><textarea rows={10} value={file.text} spellCheck={false} onChange={(e) => setFile({ ...file, text: e.target.value })} /></Field>
           {parsed.bad.length > 0 && <p role="alert" className="s-bad break">These lines are not variables: {parsed.bad.slice(0, 4).join(', ')}</p>}
           {empty.length > 0 && <p role="alert" className="s-bad break">Secrets need a value: {empty.join(', ')}</p>}
