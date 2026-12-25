@@ -1,0 +1,53 @@
+/* Rows, figures and settings of D1, KV, R2, Hyperdrive and Pipelines. */
+.st-tools { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 0 14px 12px 20px; }
+.st-tools > .btn { flex: none; align-self: flex-start; }
+.st-line { padding: 0 20px 12px; }
+.st-rows th button { display: inline-flex; align-items: center; gap: 5px; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
+.st-rows th button:hover, .st-rows th:not([aria-sort='none']) button { color: var(--ink); }
+/* The button of a row stays in sight in a wide table. */
+.st-rows td.end { position: sticky; right: 0; background: linear-gradient(to right, transparent, var(--panel) 14px); }
+.st-sql { margin-top: 10px; }
+
+/* A form with one line per column of a table. */
+.st-fields { display: grid; grid-template-columns: minmax(110px, 210px) minmax(0, 1fr) 124px; gap: 9px 14px; align-items: start; }
+.st-fields > select { width: 100%; }
+.st-name { display: flex; flex-direction: column; min-width: 0; padding-top: 1px; line-height: 1.35; }
+.st-name b { overflow: hidden; font-size: 12.5px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.st-value { position: relative; min-width: 0; }
+.st-value > .icon-btn { position: absolute; top: 4px; right: 5px; width: 28px; height: 28px; }
+.st-value > input:not(:last-child) { padding-right: 38px; }
+.st-value textarea { display: block; field-sizing: content; max-height: 260px; }
+.st-value .hint { display: block; padding-top: 3px; }
+.st-fixed { padding-top: 8px; overflow-wrap: anywhere; }
+.st-columns { display: flex; flex-direction: column; gap: 7px; }
+.st-column { display: grid; grid-template-columns: minmax(110px, 1.2fr) 148px minmax(100px, 1fr) 46px 46px 46px 30px; gap: 8px; align-items: center; }
+.st-column > input[type='checkbox'], .st-column > span:nth-child(n + 4) { justify-self: center; }
+.st-column select { width: 100%; }
+
+/* Figures. */
+.st-meter { display: block; height: 6px; margin: 5px 0 7px; }
+.st-share { width: 64px; height: 6px; }
+.st-query { width: 100%; max-width: 420px; }
+.st-id { display: flex; align-items: center; gap: 4px; }
+.st-id > .icon-btn { flex: none; }
+.st-foot { padding: 12px 20px 16px; }
+.st-quota { display: flex; align-items: center; gap: 14px; padding: 13px 20px; }
+.st-quota .mv-track { flex: 1; max-width: 320px; }
+.st-advice { margin: 0; padding: 0 20px; list-style: none; }
+.st-advice > li { display: flex; flex-direction: column; gap: 9px; padding: 14px 0; border-bottom: 1px solid var(--line); }
+.st-advice details ul { display: flex; flex-direction: column; gap: 9px; margin: 9px 0 0; padding: 0; list-style: none; }
+.st-advice details li { display: flex; flex-direction: column; gap: 2px; }
+.st-advice code { font: 12.5px var(--mono); }
+/* Six figures in two full rows. */
+@media (min-width: 1160px) { .st-six > .trends { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.st-half { display: grid; gap: 16px; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+.st-limit { display: flex; flex-direction: column; gap: 9px; padding: 16px 20px; }
+.st-limit .mv-track { display: block; }
+
+/* Settings. */
+.st-group { margin: 10px 4px -4px; color: var(--ink-2); font-size: 13px; font-weight: 500; }
+.st-facts { align-items: center; padding: 4px 20px 14px; }
+.st-inside { padding: 0 20px 4px; }
+.st-choice { flex: none; width: 190px; }
+.st-checks { display: flex; flex-direction: column; gap: 7px; }
+.st-checks label { display: flex; align-items: center; gap: 9px; }

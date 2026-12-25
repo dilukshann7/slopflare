@@ -3,25 +3,30 @@ import { Clock, Download, Pencil, Plus, Trash2 } from 'lucide-react';
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import { useAccount } from '../lib/account';
 import { call, CfError, enc, get, getAll, saveAs, useAction, useApi } from '../lib/api';
+import { ANALYTICS, figures, FREE, today } from '../lib/data-metrics';
 import { ago, bytes, dateTime, num } from '../lib/format';
 import { leave, useLeaveGuard } from '../lib/leave';
 import { usePins } from '../lib/pins';
-import { go } from '../lib/route';
+import { go, useRoute } from '../lib/route';
 import { asShown, changedParts, expiryQuery, JURISDICTIONS, keepLineEnds, keyExists, noteWrite, prettyJson, settled, withChanges, type ExpiryMode, type KvChange, type KvPart, type KvStored, type KvWrite } from '../lib/storage';
 import type { KvKey, KvNamespace } from '../lib/types';
-import { ask, Async, Button, Card, CopyButton, Dialog, Empty, Field, IconButton, Page, SearchBox } from '../ui/kit';
+import { Figures, RangePicker, useRange } from '../ui/figures';
+import { ask, Async, Button, Card, CopyButton, Dialog, Empty, Field, IconButton, Page, SearchBox, Tabs } from '../ui/kit';
 import { RowPin } from '../ui/pin';
 import { toast } from '../ui/toast';
 import { useKvFiles } from './kv-files';
+import { KvMetrics } from './kv-metrics';
 import { MoveCard, useMoves } from './moves';
 import { Check } from './r2';
+import { Allowance, size } from './stores';
 import './storage.css';
 
 type Namespace = KvNamespace & { jurisdiction?: string };
 const NEEDS = 'Workers KV Storage';
 
 export function KV({ namespaceId }: { namespaceId?: string }) {
-  return namespaceId ? <NamespaceView id={namespaceId} /> : <List />;
+  const [, , tab] = useRoute();
+  return !namespaceId ? <List /> : tab === 'metrics' ? <MetricsView id={namespaceId} /> : <NamespaceView id={namespaceId} />;
 }
 
 function NameDialog({ title, action, initial = '', create, busy, onClose, onSubmit }: { title: string; action: string; initial?: string; create?: boolean; busy: boolean; onClose: () => void; onSubmit: (name: string, jurisdiction: string) => void }) {
@@ -42,12 +47,37 @@ function NameDialog({ title, action, initial = '', create, busy, onClose, onSubm
   );
 }
 
+interface Usage {
+  storage: { max: { keyCount: number; byteCount: number }; dimensions: { namespaceId: string; date: string } }[];
+  month: { sum: { requests: number }; dimensions: { namespaceId: string; actionType: string } }[];
+  day: { sum: { requests: number }; dimensions: { actionType: string } }[];
+}
+/** What every namespace holds and did in 30 days, and what all of them did today. */
+function useUsage() {
+  const account = useAccount();
+  return useApi(['kv-usage', account.id], async () => {
+    const now = Date.now(), data = await figures<Usage>(account.id, `query KvUsage($account: string!, $since: Time!, $today: Time!, $day: Date!) {
+      viewer { accounts(filter: { accountTag: $account }) {
+        storage: kvStorageAdaptiveGroups(limit: 10000, filter: { date_geq: $day }, orderBy: [date_DESC]) { max { keyCount byteCount } dimensions { namespaceId date } }
+        month: kvOperationsAdaptiveGroups(limit: 10000, filter: { datetime_geq: $since }) { sum { requests } dimensions { namespaceId actionType } }
+        day: kvOperationsAdaptiveGroups(limit: 10, filter: { datetime_geq: $today }) { sum { requests } dimensions { actionType } }
+      } }
+    }`, { since: new Date(now - 30 * 86_400_000).toISOString(), today: `${today()}T00:00:00Z`, day: today(now - 3 * 86_400_000) });
+    // The newest reading of each namespace comes first.
+    const held = new Map<string, Usage['storage'][number]['max']>();
+    for (const { max, dimensions } of data?.storage ?? []) if (!held.has(dimensions.namespaceId)) held.set(dimensions.namespaceId, max);
+    const did = new Map((data?.month ?? []).map((g) => [`${g.dimensions.namespaceId} ${g.dimensions.actionType}`, g.sum.requests]));
+    return { held, did: (id: string, what: string) => did.get(`${id} ${what}`) ?? 0, day: (what: string) => data?.day.find((g) => g.dimensions.actionType === what)?.sum.requests ?? 0, bytes: [...held.values()].reduce((n, m) => n + m.byteCount, 0) };
+  });
+}
+
 function List() {
   const account = useAccount();
   const pins = usePins(account.id);
   const path = `/accounts/${account.id}/storage/kv/namespaces`;
   const key = ['kv', account.id];
   const query = useApi(key, () => getAll<Namespace>(path, {}, 100));
+  const usage = useUsage(), used = usage.data;
   const [text, setText] = useState('');
   const [dialog, setDialog] = useState<'new' | Namespace | null>(null);
   const create = useAction((body: { title: string; jurisdiction?: string }) => call({ method: 'POST', path, body }), { success: 'Namespace created', refresh: [key], needs: NEEDS, onDone: () => setDialog((now) => (now === 'new' ? null : now)) });
@@ -58,24 +88,40 @@ function List() {
   const add = <Button kind="primary" onClick={() => setDialog('new')}><Plus size={15} /> Create namespace</Button>;
   return (
     <Page title="KV" actions={add}>
+      {!!query.data?.length && (
+        <Figures query={usage} what="the usage of KV" needs={ANALYTICS}>
+          {(u) => (
+            <div className="tiles">
+              {([['Reads today', 'read'], ['Writes today', 'write'], ['Deletes today', 'delete'], ['Lists today', 'list']] as const).map(([label, id]) => <Allowance key={id} label={label} value={u.day(id)} free={FREE.kv[id]} per="a day" />)}
+              <Allowance label="Storage" value={u.bytes} free={FREE.kv.storage} format={size} />
+            </div>
+          )}
+        </Figures>
+      )}
       <Card title={<><h2>Namespaces</h2>{!!query.data?.length && <span className="count">{num(query.data.length)}</span>}</>} actions={((query.data?.length ?? 0) > 8 || text) && <SearchBox value={text} onChange={setText} placeholder="Filter namespaces" />}>
         <Async query={query} rows={5} needs={NEEDS}>
           {(list) => !list.length ? <Empty title="No namespaces yet" action={add}>A namespace holds keys and values that Workers can read quickly anywhere.</Empty> : !shown.length ? <Empty title={`No namespace is named like “${text}”`} action={<Button onClick={() => setText('')}>Clear filter</Button>} /> : (
-            <div className="table-wrap"><table>
-              <thead><tr><th>Name</th><th>Stored in</th><th>ID</th><th><span className="sr">Actions</span></th></tr></thead>
-              <tbody>{shown.map((n) => (
-                <tr key={n.id}>
-                  <td><div className="cell"><button className="link" onClick={() => go('kv', n.id)}>{n.title}</button></div></td>
-                  <td className="muted">{(n.jurisdiction && JURISDICTIONS[n.jurisdiction]) || 'Anywhere'}</td>
-                  <td className="mono muted">{n.id} <CopyButton text={n.id} label="Copy ID" /></td>
-                  <td className="end">
-                    <RowPin pin={{ name: n.title, to: ['kv', n.id] }} pins={pins} />
-                    <IconButton label={`Rename ${n.title}`} title="Rename" onClick={() => setDialog(n)}><Pencil size={14} /></IconButton>
-                    <IconButton label={`Delete namespace ${n.title}`} title="Delete namespace" danger onClick={async () => { if (await askDelete(n.title)) remove.mutate(n); }}><Trash2 size={14} /></IconButton>
-                  </td>
-                </tr>
-              ))}</tbody>
-            </table></div>
+            <>
+              <div className="table-wrap"><table>
+                <thead><tr><th>Name</th><th className="num">Keys</th><th className="num">Storage</th><th className="num">Reads</th><th className="num">Writes</th><th>Stored in</th><th><span className="sr">Actions</span></th></tr></thead>
+                <tbody>{shown.map((n) => (
+                  <tr key={n.id}>
+                    <td><div className="cell"><button className="link" onClick={() => go('kv', n.id)}>{n.title}</button><div className="st-id small faint mono"><span className="truncate">{n.id}</span><CopyButton text={n.id} label="Copy ID" /></div></div></td>
+                    <td className="num">{num(used?.held.get(n.id)?.keyCount)}</td>
+                    <td className="num">{bytes(used?.held.get(n.id)?.byteCount)}</td>
+                    <td className="num">{num(used?.did(n.id, 'read'))}</td>
+                    <td className="num">{num(used?.did(n.id, 'write'))}</td>
+                    <td className="muted">{(n.jurisdiction && JURISDICTIONS[n.jurisdiction]) || 'Anywhere'}</td>
+                    <td className="end">
+                      <RowPin pin={{ name: n.title, to: ['kv', n.id] }} pins={pins} />
+                      <IconButton label={`Rename ${n.title}`} title="Rename" onClick={() => setDialog(n)}><Pencil size={14} /></IconButton>
+                      <IconButton label={`Delete namespace ${n.title}`} title="Delete namespace" danger onClick={async () => { if (await askDelete(n.title)) remove.mutate(n); }}><Trash2 size={14} /></IconButton>
+                    </td>
+                  </tr>
+                ))}</tbody>
+              </table></div>
+              {used && <div className="table-foot"><span>Reads and writes of the last 30 days. A day starts at midnight in UTC. Keys and storage are measured once a day.</span></div>}
+            </>
           )}
         </Async>
       </Card>
@@ -91,6 +137,23 @@ const PAGE = 500;
 
 /** Keys written or deleted here since the app was opened, by the address of their namespace. */
 const recent = new Map<string, ReadonlyMap<string, KvChange>>();
+
+const TABS: ['keys' | 'metrics', string][] = [['keys', 'Keys'], ['metrics', 'Metrics']];
+const Views = ({ id, value }: { id: string; value: 'keys' | 'metrics' }) => <Tabs value={value} onChange={(tab) => go('kv', id, tab)} tabs={TABS} />;
+const About = ({ id }: { id: string }) => <span className="row" style={{ gap: 2 }}><span className="mono">{id}</span> <CopyButton text={id} label="Copy ID" /></span>;
+const back = { label: 'KV', onClick: () => go('kv') };
+
+/** A page of its own, so that a key with unsaved changes asks before it is left. */
+function MetricsView({ id }: { id: string }) {
+  const account = useAccount(), info = useApi(['kv-namespace', id], () => get<Namespace>(`/accounts/${account.id}/storage/kv/namespaces/${id}`));
+  const [range, setRange] = useRange('kv');
+  return (
+    <Page title={info.data?.title ?? '\u00a0'} back={back} part="Metrics" sub={info.data && <About id={id} />} actions={<RangePicker value={range} onChange={setRange} />}>
+      <Views id={id} value="metrics" />
+      <KvMetrics id={id} range={range} />
+    </Page>
+  );
+}
 
 function NamespaceView({ id }: { id: string }) {
   const account = useAccount();
@@ -153,8 +216,8 @@ function NamespaceView({ id }: { id: string }) {
   return (
     <Page
       title={info.data?.title ?? '\u00a0'}
-      back={{ label: 'KV', onClick: () => go('kv') }}
-      sub={info.data && <span className="row" style={{ gap: 2 }}><span className="mono">{id}</span> <CopyButton text={id} label="Copy ID" /></span>}
+      back={back}
+      sub={info.data && <About id={id} />}
       actions={
         <>
           <Button disabled={!info.data} busy={remove.isPending} onClick={async () => { if (await askDelete(info.data!.title)) remove.mutate(); }}><Trash2 size={14} /> Delete namespace</Button>
@@ -164,6 +227,7 @@ function NamespaceView({ id }: { id: string }) {
         </>
       }
     >
+      <Views id={id} value="keys" />
       <MoveCard list={useMoves(id)} needs={NEEDS} />
       {files.windows}
       <div className="s-panes">

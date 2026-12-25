@@ -56,6 +56,7 @@ td select { min-height: 32px; padding-block: 3px; }
 .s-grid thead th { position: sticky; top: 0; z-index: 1; }
 .s-grid tbody tr { cursor: pointer; }
 .s-grid .cell { max-width: 280px; }
+.s-grid .num .cell { margin-left: auto; }
 .s-row { gap: 11px 26px; }
 .s-row dd { white-space: pre-wrap; }
 .s-sql { position: relative; margin: 0 14px 16px; }

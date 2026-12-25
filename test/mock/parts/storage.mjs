@@ -236,14 +236,10 @@ export function graphql(query, variables, db) {
   const wave = (i, base) => Math.round(base * (1 + i * 0.012 + 0.05 * Math.sin(i / 2)));
   if (query.includes('query BucketStorage')) {
     if (variables.account !== db.accounts[0].id) return { viewer: { accounts: [{ rows: [] }] } };
-    const names = variables.bucket ? [variables.bucket] : db.buckets.map((b) => b.name);
+    const names = variables.bucket ? [variables.bucket] : db.buckets.map((b) => ((b.jurisdiction ?? 'default') === 'default' ? b.name : `${b.jurisdiction}_${b.name}`));
     const days = Math.round((Date.parse(variables.until) - Date.parse(variables.since)) / DAY);
-    const sizes = { media: [38_400_000_000, 121_800], backups: [212_000_000_000, 6200] };
+    const sizes = { media: [38_400_000_000, 121_800], backups: [212_000_000_000, 6200], 'eu_customer-files': [3_400_000_000, 6600] };
     return { viewer: { accounts: [{ rows: names.filter((n) => sizes[n]).flatMap((bucketName) => Array.from({ length: days }, (_, i) => ({ max: { payloadSize: wave(-i, sizes[bucketName][0]), metadataSize: 4_100_000, objectCount: wave(-i, sizes[bucketName][1]), uploadCount: 2 }, dimensions: { bucketName, datetime: new Date(Date.now() - i * DAY).toISOString() } }))) }] } };
-  }
-  if (query.includes('query BucketRequests')) {
-    const types = { GetObject: 1_840_000, HeadObject: 212_000, ListObjects: 46_300, PutObject: 18_900, DeleteObject: 2100, CompleteMultipartUpload: 340 };
-    return { viewer: { accounts: [{ rows: variables.account === db.accounts[0].id && variables.bucket !== 'backups' ? Object.entries(types).map(([actionType, requests]) => ({ sum: { requests }, dimensions: { actionType } })) : [] }] } };
   }
   return undefined;
 }

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { changesData, describeTable, pageOf, readShape } from '../../src/renderer/src/lib/sql';
+import { changesData, describeTable, readShape } from '../../src/renderer/src/lib/sql';
 import {
-  buildPatch, CORS_STARTER, dailyStorage, deploymentState, expiryQuery, isPacked, keepLineEnds, latestUsage, lifecycleEffects, lifecycleRule, lockText, nameInside, parseEnv, prettyJson, publicUrl, readCors, span, usageName, varsPatch, withChanges, zoneOf,
+  buildPatch, CORS_STARTER, deploymentState, expiryQuery, isPacked, keepLineEnds, latestUsage, lifecycleEffects, lifecycleRule, lockText, nameInside, parseEnv, prettyJson, publicUrl, readCors, span, usageName, varsPatch, withChanges, zoneOf,
   type PagesDetail, type StorageRow,
 } from '../../src/renderer/src/lib/storage';
 
@@ -25,10 +25,9 @@ describe('R2', () => {
     expect(zoneOf(' Example.com. ', zones)?.name).toBe('example.com');
     expect(zoneOf('notexample.com', zones)).toBeUndefined();
   });
-  it('takes the newest reading of a bucket and of a day', () => {
+  it('takes the newest reading of a bucket', () => {
     const rows = [row('a', '2026-12-02T01:00:00Z', 20), row('a', '2026-12-01T09:00:00Z', 10), row('a', '2026-12-02T08:00:00Z', 30), row('b', '2026-12-01T00:00:00Z', 7)];
     expect(latestUsage(rows).get('a')?.max.payloadSize).toBe(30);
-    expect(dailyStorage(rows.slice(0, 3))).toEqual([{ day: '2026-12-01', bytes: 15 }, { day: '2026-12-02', bytes: 35 }]);
     expect([usageName('a'), usageName('a', 'default'), usageName('a', 'eu')]).toEqual(['a', 'a', 'eu_a']);
   });
   it('writes and explains lifecycle rules', () => {
@@ -82,8 +81,6 @@ describe('D1', () => {
     expect(changesData(describeTable('it\'s "odd"'))).toBe(false);
   });
   it('quotes names in its own statements', () => {
-    expect(pageOf('a"b', 0, 50)).toBe('SELECT * FROM "a""b" LIMIT 51');
-    expect(pageOf('t', 2, 50)).toBe('SELECT * FROM "t" LIMIT 51 OFFSET 100');
     expect(describeTable("it's")).toContain("tbl_name = 'it''s'");
   });
   it('reads the shape of a table', () => {

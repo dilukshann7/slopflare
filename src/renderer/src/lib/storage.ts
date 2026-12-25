@@ -57,17 +57,6 @@ export function latestUsage(rows: StorageRow[]): Map<string, StorageRow> {
   return out;
 }
 
-/** The last reading of each day, oldest first. Days without a reading are left out. */
-export function dailyStorage(rows: StorageRow[]): { day: string; bytes: number }[] {
-  const days = new Map<string, StorageRow>();
-  for (const row of rows) {
-    const day = row.dimensions.datetime.slice(0, 10);
-    const known = days.get(day);
-    if (!known || row.dimensions.datetime > known.dimensions.datetime) days.set(day, row);
-  }
-  return [...days].sort(([a], [b]) => (a < b ? -1 : 1)).map(([day, { max }]) => ({ day, bytes: max.payloadSize + max.metadataSize }));
-}
-
 /* ---------- R2: lifecycle and lock rules ---------- */
 
 type When = { type: 'Age'; maxAge: number } | { type: 'Date'; date: string };
@@ -264,6 +253,11 @@ export interface PagesConfig {
   env_vars?: Record<string, EnvVar | null> | null;
   compatibility_date?: string;
   compatibility_flags?: string[];
+  always_use_latest_compatibility_date?: boolean;
+  build_image_major_version?: number;
+  fail_open?: boolean;
+  limits?: { cpu_ms?: number } | null;
+  placement?: { mode?: string } | null;
   wrangler_config_hash?: string;
   [binding: string]: unknown;
 }
@@ -276,10 +270,29 @@ export interface PagesBuild {
   [other: string]: unknown;
 }
 
+export interface PagesSource {
+  owner?: string;
+  repo_name?: string;
+  production_branch?: string;
+  production_deployments_enabled?: boolean;
+  preview_deployment_setting?: string;
+  preview_branch_includes?: string[] | null;
+  preview_branch_excludes?: string[] | null;
+  path_includes?: string[] | null;
+  path_excludes?: string[] | null;
+  pr_comments_enabled?: boolean;
+  [other: string]: unknown;
+}
+
 export interface PagesDetail extends PagesProject {
   build_config?: PagesBuild | null;
   deployment_configs?: Partial<Record<PagesEnv, PagesConfig | null>>;
-  source?: { type: string; config: { owner?: string; repo_name?: string; production_branch?: string; preview_deployment_setting?: string; production_deployments_enabled?: boolean } } | null;
+  source?: { type: string; config: PagesSource } | null;
+  /** Null as long as nothing was deployed. */
+  uses_functions?: boolean | null;
+  /** The Workers that run its Functions. Figures know them only by these names. */
+  production_script_name?: string;
+  preview_script_name?: string;
 }
 
 /** "deploy: success" is what makes a deployment finished; other stages also report success. */

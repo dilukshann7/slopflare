@@ -1,34 +1,47 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { Activity, Download, ExternalLink, File, Files, Folder, FolderPlus, FolderUp, Globe, HardDrive, Link2, Plus, Trash2, Upload, type LucideIcon } from 'lucide-react';
+import { Download, ExternalLink, Eye, File, Files, Folder, FolderPlus, FolderUp, Globe, HardDrive, Link2, Pencil, Plus, Trash2, Upload, type LucideIcon } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useAccount, useZones } from '../lib/account';
 import { bridge, call, CfError, copy, enc, get, graphql, saveAs, useAction, useApi } from '../lib/api';
+import { classOf, figures, FREE } from '../lib/data-metrics';
 import { ago, bytes, dash, dateTime, num, visible } from '../lib/format';
 import { leave } from '../lib/leave';
 import { usePins } from '../lib/pins';
 import { go, useRoute } from '../lib/route';
-import { CORS_STARTER, dailyStorage, isPacked, JURISDICTIONS, latestUsage, lifecycleEffects, lifecycleRule, locationName, LOCATIONS, lockText, nameInside, publicUrl, readCors, usageName, zoneOf, type CorsRule, type LifecycleEffect, type LifecycleRule, type LockRule, type StorageRow } from '../lib/storage';
+import { CORS_STARTER, isPacked, JURISDICTIONS, latestUsage, lifecycleEffects, lifecycleRule, locationName, LOCATIONS, lockText, nameInside, publicUrl, readCors, usageName, zoneOf, type CorsRule, type LifecycleEffect, type LifecycleRule, type LockRule, type StorageRow } from '../lib/storage';
 import { same } from '../lib/tunnel';
 import type { Bucket, R2Object } from '../lib/types';
 import { useWanted } from '../lib/wanted';
-import { BarList, LineChart } from '../ui/chart';
-import { ask, Async, Badge, Button, Card, CopyButton, Dialog, Empty, Field, FormError, IconButton, Page, SearchBox, Segmented, StaleNote, Switch, Tabs } from '../ui/kit';
+import { RangePicker, useRange } from '../ui/figures';
+import { ask, Async, Badge, Button, Card, CopyButton, Dialog, Empty, Field, FormError, IconButton, Page, SearchBox, Segmented, Switch, Tabs } from '../ui/kit';
 import { RowPin } from '../ui/pin';
 import { toast } from '../ui/toast';
 import { DataCatalog } from './r2-catalog';
+import { AccountMetrics, BucketMetrics } from './r2-metrics';
+import { Events, LocalUploads, OnDemand, S3Access, StorageClass } from './r2-settings';
 import { DropZone, TransferCards, TransferQuestion, UnfinishedUploads, useTransfers, type Transfers } from './r2-transfers';
+import { Allowance } from './stores';
 import './storage.css';
 
 type Jurisdiction = 'default' | 'eu' | 'us' | 'fedramp' | 'fedramp-high';
 type Tab = 'files' | 'usage' | 'settings';
-const TABS: [Tab, string][] = [['files', 'Files'], ['usage', 'Usage'], ['settings', 'Settings']];
+const TABS: [Tab, string][] = [['files', 'Files'], ['usage', 'Metrics'], ['settings', 'Settings']];
+/** Stands where the name of a bucket does. No bucket can have it. */
+const METRICS = '_metrics';
 const NEEDS = 'Workers R2 Storage';
 /** Lists that a pin can point into. */
 const FOLDERS = 'r2-folders', OBJECTS = 'r2-files';
 const classLabel = (id?: string) => (id === 'InfrequentAccess' ? 'Infrequent access' : (id ?? dash));
 
 export function R2({ bucket, jurisdiction }: { bucket?: string; jurisdiction?: string }) {
-  return bucket ? <BucketView name={bucket} jurisdiction={jurisdiction ?? 'default'} /> : <List />;
+  return bucket === METRICS ? <Overview /> : bucket ? <BucketView name={bucket} jurisdiction={jurisdiction ?? 'default'} /> : <List />;
+}
+
+const Views = ({ value }: { value: 'buckets' | 'metrics' }) => <Tabs value={value} onChange={(tab) => (tab === 'metrics' ? go('r2', METRICS) : go('r2'))} tabs={[['buckets', 'Buckets'], ['metrics', 'Metrics']]} />;
+
+function Overview() {
+  const [range, setRange] = useRange('r2');
+  return <Page title="R2 buckets" name="" actions={<RangePicker value={range} onChange={setRange} />}><Views value="metrics" /><AccountMetrics range={range} /></Page>;
 }
 
 /* ---------- Usage ---------- */
@@ -50,22 +63,19 @@ async function storageRows(account: string, days: number, bucket?: string): Prom
   return data.viewer.accounts[0]?.rows ?? [];
 }
 
-async function requestTypes(account: string, bucket?: string): Promise<{ label: string; value: number }[]> {
-  const data = await graphql<{ viewer: { accounts: { rows: { sum: { requests: number }; dimensions: { actionType: string } }[] }[] } }>(
-    `query BucketRequests($account: string!, $since: Time!, $until: Time!${bucket ? ', $bucket: string!' : ''}) {
-      viewer { accounts(filter: { accountTag: $account }) {
-        rows: r2OperationsAdaptiveGroups(limit: 10000, filter: { datetime_geq: $since, datetime_leq: $until${bucket ? ', bucketName: $bucket' : ''} }) {
-          sum { requests }
-          dimensions { actionType }
-        }
-      } }
-    }`,
-    { account, since: hoursAgo(30), until: new Date().toISOString(), ...(bucket ? { bucket } : {}) },
-  );
-  return (data.viewer.accounts[0]?.rows ?? []).map((r) => ({ label: r.dimensions.actionType, value: r.sum.requests })).sort((a, b) => b.value - a.value);
+interface Requests { kinds: { sum: { requests: number }; dimensions: { actionType: string; storageClass: string } }[]; buckets: { sum: { requests: number }; dimensions: { bucketName: string } }[] }
+/** Requests of the last 30 days: those that are part of the free amount, and those of every bucket. */
+async function requestsOf(account: string) {
+  const data = await figures<Requests>(account, `query R2Requests($account: string!, $since: Time!) {
+    viewer { accounts(filter: { accountTag: $account }) {
+      kinds: r2OperationsAdaptiveGroups(limit: 200, filter: { datetime_geq: $since }) { sum { requests } dimensions { actionType storageClass } }
+      buckets: r2OperationsAdaptiveGroups(limit: 10000, filter: { datetime_geq: $since }, orderBy: [sum_requests_DESC]) { sum { requests } dimensions { bucketName } }
+    } }
+  }`, { since: hoursAgo(30) });
+  // Nothing is free for infrequent access.
+  const free = (kind: 'a' | 'b') => (data?.kinds ?? []).filter((g) => classOf(g.dimensions.actionType) === kind && g.dimensions.storageClass !== 'InfrequentAccess').reduce((n, g) => n + g.sum.requests, 0);
+  return { a: free('a'), b: free('b'), of: new Map((data?.buckets ?? []).map((g) => [g.dimensions.bucketName, g.sum.requests])) };
 }
-
-const total = (rows: { value: number }[]) => rows.reduce((sum, r) => sum + r.value, 0);
 
 /** One large figure. Shows a dash and the reason when Cloudflare does not provide it. */
 function Figure({ icon: Icon, label, value, note, error }: { icon: LucideIcon; label: string; value?: string; note?: ReactNode; error?: Error | null }) {
@@ -87,72 +97,86 @@ interface Metrics {
 const sizeOf = (m?: { published?: { payloadSize?: number; metadataSize?: number } }) => (m?.published?.payloadSize ?? 0) + (m?.published?.metadataSize ?? 0);
 
 const MAX_BUCKETS = 5000;
+const PLACES: Jurisdiction[] = ['default', 'eu', 'us', 'fedramp', 'fedramp-high'];
+const PLACE: Record<string, string> = { default: 'Global', eu: 'EU', us: 'US', fedramp: 'FedRAMP', 'fedramp-high': 'FedRAMP High' };
 
-function List() {
+function useBuckets(jurisdiction: Jurisdiction) {
   const account = useAccount();
-  const pins = usePins(account.id);
-  const path = `/accounts/${account.id}/r2/buckets`;
-  const [jurisdiction, setJurisdiction] = useState<Jurisdiction>('default');
-  const [text, setText] = useState('');
-  const [creating, setCreating] = useState(false);
-  const query = useApi(['r2', account.id, jurisdiction], async () => {
+  return useApi(['r2', account.id, jurisdiction], async () => {
     const list: Bucket[] = [];
     let cursor: string | undefined;
     do {
-      const res = await call<{ buckets: Bucket[] }>({ path, query: { per_page: 1000, cursor }, jurisdiction });
+      const res = await call<{ buckets: Bucket[] }>({ path: `/accounts/${account.id}/r2/buckets`, query: { per_page: 1000, cursor }, jurisdiction });
       list.push(...(res.result?.buckets ?? []));
       cursor = res.resultInfo?.cursor || undefined;
     } while (cursor && list.length < MAX_BUCKETS);
     return list;
   });
-  const metrics = useApi(['r2-metrics', account.id], () => get<Metrics>(`/accounts/${account.id}/r2/metrics`));
+}
+
+function List() {
+  const account = useAccount();
+  const pins = usePins(account.id);
+  const path = `/accounts/${account.id}/r2/buckets`;
+  const [place, setPlace] = useState<'all' | Jurisdiction>('all');
+  const [text, setText] = useState('');
+  const [creating, setCreating] = useState(false);
+  // Cloudflare lists each jurisdiction on its own, and refuses those that an account may not use.
+  const lists = PLACES.map(useBuckets), [query] = lists;
+  const all = lists.flatMap((l, i) => (l.data ?? []).map((b) => ({ ...b, place: PLACES[i] }))), waiting = lists.some((l) => l.isLoading);
+  const used = PLACES.filter((p) => all.some((b) => b.place === p)), at = place !== 'all' && used.includes(place) ? place : 'all';
+  const metrics = useApi(['r2-totals', account.id], () => get<Metrics>(`/accounts/${account.id}/r2/metrics`));
   const usage = useApi(['r2-usage', account.id], async () => latestUsage(await storageRows(account.id, 7)));
-  const requests = useApi(['r2-requests', account.id], () => requestTypes(account.id));
+  const requests = useApi(['r2-requests', account.id], () => requestsOf(account.id));
   const standard = sizeOf(metrics.data?.standard), archived = sizeOf(metrics.data?.infrequentAccess);
-  const shown = query.data?.filter((b) => b.name.includes(text.trim().toLowerCase())) ?? [];
+  const shown = all.filter((b) => (at === 'all' || b.place === at) && b.name.includes(text.trim().toLowerCase())).sort((a, b) => a.name.localeCompare(b.name));
   const create = <Button kind="primary" onClick={() => setCreating(true)}><Plus size={15} /> Create bucket</Button>;
+  const kind = (label: string, icon: LucideIcon, id: 'a' | 'b') => (requests.data ? <Allowance label={label} value={requests.data[id]} free={FREE.r2[id]} per="a month" plan="Free:" /> : <Figure icon={icon} label={label} error={requests.error} />);
   return (
     <Page title="R2 buckets" actions={create}>
+      <Views value="buckets" />
       <div className="tiles">
         <Figure
           icon={HardDrive} label="Storage used" error={metrics.error} value={metrics.data && bytes(standard + archived)}
-          note={archived ? <><span className="s-share" aria-hidden><i style={{ flexGrow: standard }} /><i style={{ flexGrow: archived }} /></span><span className="legend"><span><i style={{ background: 'var(--series-1)' }} />{bytes(standard)} standard</span><span><i style={{ background: 'var(--series-2)' }} />{bytes(archived)} infrequent access</span></span></> : 'In all buckets'}
+          note={archived ? <><span className="s-share" aria-hidden><i style={{ flexGrow: standard }} /><i style={{ flexGrow: archived }} /></span><span className="legend"><span><i style={{ background: 'var(--series-1)' }} />{bytes(standard)} standard</span><span><i style={{ background: 'var(--series-2)' }} />{bytes(archived)} infrequent access</span></span></> : `Free: ${bytes(FREE.r2.storage)}`}
         />
         <Figure icon={Files} label="Files" error={metrics.error} value={metrics.data && num((metrics.data.standard?.published?.objects ?? 0) + (metrics.data.infrequentAccess?.published?.objects ?? 0))} note="In all buckets" />
-        <Figure icon={Activity} label="Requests" error={requests.error} value={requests.data && num(total(requests.data))} note="Last 30 days" />
+        {kind('Writes, 30 days', Pencil, 'a')}
+        {kind('Reads, 30 days', Eye, 'b')}
       </div>
       <Card
-        title={<Segmented label="Where data is stored" value={jurisdiction} onChange={setJurisdiction} options={[['default', 'Global'], ['eu', 'EU'], ['us', 'US'], ['fedramp', 'FedRAMP'], ['fedramp-high', 'FedRAMP High']]} />}
-        actions={((query.data?.length ?? 0) > 8 || text) && <SearchBox value={text} onChange={setText} placeholder="Filter buckets" />}
+        title={<><h2>Buckets</h2>{all.length > 0 && <span className="count">{num(all.length)}</span>}{used.length > 1 && <Segmented label="Where files are stored" value={at} onChange={setPlace} options={[['all', 'All'], ...used.map((p): [Jurisdiction, string] => [p, PLACE[p]])]} />}</>}
+        actions={(all.length > 8 || text) && <SearchBox value={text} onChange={setText} placeholder="Filter buckets" />}
       >
         <Async query={query} rows={5} needs={NEEDS}>
-          {(list) => !list.length ? (
-            <Empty title={jurisdiction === 'default' ? 'No buckets yet' : `No buckets that stay in ${JURISDICTIONS[jurisdiction]}`} action={create}>Buckets store files of any size, without fees for downloads.</Empty>
-          ) : !shown.length ? <Empty title={`No bucket is named like “${text}”`} /> : (
+          {() => !all.length && waiting ? <div className="loading" role="status" aria-label="Loading"><i style={{ width: '30%' }} /><i /></div> : !all.length ? (
+            <Empty title="No buckets yet" action={create}>Buckets store files of any size, without fees for downloads.</Empty>
+          ) : !shown.length ? <Empty title={`No bucket is named like “${text}”`} action={<Button onClick={() => { setText(''); setPlace('all'); }}>Clear filter</Button>} /> : (
             <>
               <div className="table-wrap"><table>
-                <thead><tr><th>Name</th><th className="num">Storage used</th><th className="num">Files</th><th>Location</th><th>Storage class</th><th>Created</th><th><span className="sr">Actions</span></th></tr></thead>
+                <thead><tr><th>Name</th><th className="num">Storage used</th><th className="num">Files</th><th className="num">Requests</th><th>Stored in</th><th>Storage class</th><th>Created</th><th><span className="sr">Actions</span></th></tr></thead>
                 <tbody>{shown.map((b) => {
-                  const u = usage.data?.get(usageName(b.name, jurisdiction))?.max;
+                  const id = usageName(b.name, b.place), u = usage.data?.get(id)?.max;
                   return (
-                    <tr key={b.name}>
-                      <td><div className="cell"><button className="link" onClick={() => go('r2', b.name, jurisdiction)}>{b.name}</button></div></td>
+                    <tr key={id}>
+                      <td><div className="cell"><button className="link" onClick={() => go('r2', b.name, b.place)}>{b.name}</button></div></td>
                       <td className="num">{u ? bytes(u.payloadSize + u.metadataSize) : dash}</td>
                       <td className="num">{num(u?.objectCount)}</td>
-                      <td className="muted">{locationName(b.location) ?? b.location ?? dash}</td>
+                      <td className="num">{num(requests.data && (requests.data.of.get(id) ?? 0))}</td>
+                      <td className="muted">{b.place === 'default' ? (locationName(b.location) ?? b.location ?? dash) : `${JURISDICTIONS[b.place]} only`}</td>
                       <td className="muted">{classLabel(b.storage_class)}</td>
                       <td className="muted" title={dateTime(b.creation_date)}>{ago(b.creation_date)}</td>
-                      <td className="end"><RowPin pin={{ name: b.name, to: ['r2', b.name, jurisdiction] }} pins={pins} /></td>
+                      <td className="end"><RowPin pin={{ name: b.name, to: ['r2', b.name, b.place] }} pins={pins} /></td>
                     </tr>
                   );
                 })}</tbody>
               </table></div>
-              {(usage.error || list.length >= MAX_BUCKETS) && <div className="table-foot"><span className="break">{usage.error ? `Storage per bucket is not available: ${usage.error.message}` : `Only the first ${num(MAX_BUCKETS)} buckets were loaded.`}</span></div>}
+              <div className="table-foot"><span className="break">{usage.error ? `Storage per bucket is not available: ${usage.error.message}` : lists.some((l) => (l.data?.length ?? 0) >= MAX_BUCKETS) ? `Only the first ${num(MAX_BUCKETS)} buckets were loaded.` : `Requests of the last 30 days. Cloudflare counts writes, lists and reads for the bill, and downloads are free.${archived ? ` The first ${bytes(FREE.r2.storage)} of standard storage are free, too.` : ''}`}</span></div>
             </>
           )}
         </Async>
       </Card>
-      {creating && <CreateBucket path={path} account={account.id} onClose={() => setCreating(false)} onCreated={(where) => { setCreating(false); setJurisdiction(where); }} />}
+      {creating && <CreateBucket path={path} account={account.id} onClose={() => setCreating(false)} onCreated={() => { setCreating(false); setPlace('all'); setText(''); }} />}
     </Page>
   );
 }
@@ -169,12 +193,12 @@ export function PlaceOptions({ jurisdictions }: { jurisdictions: string[] }) {
 }
 export const guaranteed = (place: string) => (place.endsWith('!') ? place.slice(0, -1) : undefined);
 
-function CreateBucket({ path, account, onClose, onCreated }: { path: string; account: string; onClose: () => void; onCreated: (where: Jurisdiction) => void }) {
+function CreateBucket({ path, account, onClose, onCreated }: { path: string; account: string; onClose: () => void; onCreated: () => void }) {
   const [form, setForm] = useState({ name: '', place: '', storage: 'Standard' });
   const jurisdiction = (guaranteed(form.place) ?? 'default') as Jurisdiction;
   const create = useAction(
     () => call({ method: 'POST', path, jurisdiction, body: { name: form.name, storageClass: form.storage, ...(form.place && jurisdiction === 'default' ? { locationHint: form.place } : {}) } }),
-    { success: 'Bucket created', refresh: [['r2', account]], needs: NEEDS, onDone: () => onCreated(jurisdiction) },
+    { success: 'Bucket created', refresh: [['r2', account]], needs: NEEDS, onDone: onCreated },
   );
   return (
     <Dialog title="Create bucket" stay={create.isPending} onClose={() => { if (!create.isPending) onClose(); }} onSubmit={() => create.mutate()} footer={<><Button disabled={create.isPending} onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={create.isPending} disabled={!/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/.test(form.name)}>Create bucket</Button></>}>
@@ -266,6 +290,7 @@ function BucketView({ name, jurisdiction }: { name: string; jurisdiction: string
   const path = `/accounts/${account.id}/r2/buckets/${enc(name)}`;
   const target = { path, name, jurisdiction };
   const [, , , at] = useRoute();
+  const [range, setRange] = useRange('r2');
   const tab = TABS.find(([id]) => id === at)?.[0] ?? 'files';
   const info = useApi(['r2-bucket', path, jurisdiction], async () => (await call<Bucket>({ path, jurisdiction })).result!);
   const usage = useApi(['r2-usage', account.id], async () => latestUsage(await storageRows(account.id, 7)));
@@ -290,14 +315,14 @@ function BucketView({ name, jurisdiction }: { name: string; jurisdiction: string
           {info.data && <span>{[JURISDICTIONS[jurisdiction] ?? locationName(info.data.location), classLabel(info.data.storage_class)].filter(Boolean).join(', ')}</span>}
         </div>
       }
-      actions={<><Button disabled={!!transfers.looking} onClick={transfers.uploadFolder}><FolderUp size={15} /> Upload folder</Button><Button kind="primary" busy={transfers.looking === 'up'} onClick={transfers.upload}>{transfers.looking !== 'up' && <Upload size={15} />} Upload files</Button></>}
+      actions={tab === 'usage' ? <RangePicker value={range} onChange={setRange} /> : <><Button disabled={!!transfers.looking} onClick={transfers.uploadFolder}><FolderUp size={15} /> Upload folder</Button><Button kind="primary" busy={transfers.looking === 'up'} onClick={transfers.upload}>{transfers.looking !== 'up' && <Upload size={15} />} Upload files</Button></>}
     >
       <Tabs value={tab} onChange={(t) => go('r2', name, jurisdiction, t)} tabs={TABS} />
       <TransferCards target={target} transfers={transfers} />
       {deletions.active.map((j) => (
         <div className="note-box" key={j.id} role="status"><Trash2 size={15} /><span className="break">Deleting everything {j.prefixDelete?.prefix ? <>in <span className="mono">{j.prefixDelete.prefix}</span></> : 'in this bucket'}. {num(j.prefixDelete?.deletedObjects)} files deleted so far. This continues if you close the app.</span></div>
       ))}
-      {tab === 'usage' ? <Usage name={name} jurisdiction={jurisdiction} /> : tab === 'settings' ? <BucketSettings target={target} addresses={addresses} deletions={deletions} account={account.id} /> : (
+      {tab === 'usage' ? <BucketMetrics bucket={usageName(name, jurisdiction)} range={range} /> : tab === 'settings' ? <BucketSettings target={target} addresses={addresses} deletions={deletions} account={account.id} held={now && { files: now.objectCount, bytes: now.payloadSize + now.metadataSize }} /> : (
         <DropZone to={`${name}/${prefix}`} onDrop={transfers.drop}>
           <FileList target={target} listKey={objectsKey} prefix={prefix} onPrefix={setPrefix} host={addresses.host} deletions={deletions} transfers={transfers} />
         </DropZone>
@@ -513,45 +538,30 @@ function FileDetails({ object: o, target, host, onClose, onDelete }: { object: S
 
 /* ---------- Usage ---------- */
 
-function Usage({ name, jurisdiction }: { name: string; jurisdiction: string }) {
-  const account = useAccount();
-  const bucket = usageName(name, jurisdiction);
-  const storage = useApi(['r2-usage', account.id, bucket], () => storageRows(account.id, 30, bucket));
-  const requests = useApi(['r2-requests', account.id, bucket], () => requestTypes(account.id, bucket));
-  const now = storage.data && [...latestUsage(storage.data).values()][0]?.max;
-  const days = dailyStorage(storage.data ?? []);
-  const figure = (value?: string) => (storage.data ? (value ?? dash) : undefined);
-  return (
-    <>
-      <StaleNote query={storage.error ? storage : requests} bare />
-      <div className="tiles">
-        <Figure icon={HardDrive} label="Storage used" error={storage.error} value={figure(now && bytes(now.payloadSize + now.metadataSize))} note={storage.data && !now ? 'No figures yet' : 'Latest reading'} />
-        <Figure icon={Files} label="Files" error={storage.error} value={figure(now && num(now.objectCount))} note={storage.data && !now ? 'No figures yet' : 'Latest reading'} />
-        <Figure icon={Upload} label="Unfinished uploads" error={storage.error} value={figure(now && num(now.uploadCount))} note="Large files that are still arriving" />
-        <Figure icon={Activity} label="Requests" error={requests.error} value={requests.data && num(total(requests.data))} note="Last 30 days" />
-      </div>
-      {days.length > 1 && <LineChart title="Storage used, last 30 days" format={bytes} labels={days.map((d) => new Date(`${d.day}T00:00:00Z`).toLocaleDateString(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' }))} series={[{ name: 'Storage used', values: days.map((d) => d.bytes) }]} />}
-      {requests.data && <BarList title="Requests by type, last 30 days" items={requests.data.slice(0, 12)} empty="Nothing used this bucket in the last 30 days." />}
-    </>
-  );
-}
-
 /* ---------- Settings ---------- */
 
-function BucketSettings({ target, addresses, deletions, account }: { target: Target; addresses: Addresses; deletions: Deletions; account: string }) {
+function BucketSettings({ target, addresses, deletions, account, held }: { target: Target; addresses: Addresses; deletions: Deletions; account: string; held?: { files: number; bytes: number } }) {
   const { path, name, jurisdiction } = target;
   const removeBucket = useAction(() => call({ method: 'DELETE', path, jurisdiction }), { success: `${name} deleted`, refresh: [['r2', account]], needs: NEEDS, onDone: () => leave(['r2', name, jurisdiction], 'r2') });
   const empty = useAction(() => deletions.start(['']), { needs: NEEDS });
   return (
     <>
+      <h2 className="st-group">Who can reach the files</h2>
       <PublicAccess target={target} addresses={addresses} />
       <Domains target={target} addresses={addresses} />
-      <Lifecycle target={target} />
       <Cors target={target} />
+      <S3Access target={target} />
+      <h2 className="st-group">How files are kept</h2>
+      <StorageClass target={target} held={held} />
+      <Lifecycle target={target} />
       <Locks target={target} />
-      <Events target={target} />
-      <DataCatalog target={target} />
+      <LocalUploads target={target} />
       <UnfinishedUploads target={target} />
+      <h2 className="st-group">What works with this bucket</h2>
+      <Events target={target} />
+      <OnDemand target={target} />
+      <DataCatalog target={target} />
+      <h2 className="st-group">Delete</h2>
       <Card>
         <div className="setting">
           <div className="grow"><h3>Delete every file</h3><p>The bucket and its settings stay.</p></div>
@@ -840,34 +850,6 @@ function Cors({ target: { path, jurisdiction } }: { target: Target }) {
           <FormError error={problem || save.error} attempt={tries} />
         </Dialog>
       )}
-    </Card>
-  );
-}
-
-const EVENTS: Record<string, string> = { PutObject: 'upload', CopyObject: 'copy', CompleteMultipartUpload: 'large upload finished', DeleteObject: 'delete', LifecycleDeletion: 'deleted by a lifecycle rule' };
-interface Notifications {
-  queues?: { queueId: string; queueName?: string; rules: { ruleId?: string; actions: string[]; prefix?: string; suffix?: string; description?: string }[] }[];
-}
-
-function Events({ target: { path, jurisdiction } }: { target: Target }) {
-  const query = useApi(['r2-events', path, jurisdiction], async () => (await optional<Notifications>(path.replace('/r2/buckets/', '/event_notifications/r2/') + '/configuration', jurisdiction))?.queues ?? []);
-  return (
-    <Card title="Event notifications" actions={!!query.data?.length && <Button onClick={() => go('queues')}>Open queues</Button>}>
-      <Async query={query} rows={2} needs={NEEDS}>
-        {(queues) => !queues.length ? <p className="muted s-none">Cloudflare can send a message to a queue when files change. Set it up in the dashboard or with Wrangler, and it is listed here.</p> : (
-          <div className="table-wrap"><table>
-            <thead><tr><th>Queue</th><th>Sends a message on</th><th>Names that start with</th><th>Names that end with</th></tr></thead>
-            <tbody>{queues.flatMap((q) => q.rules.map((r, i) => (
-              <tr key={`${q.queueId}-${r.ruleId ?? i}`}>
-                <td><div className="cell">{q.queueName ?? q.queueId}</div>{r.description && <div className="small faint cell">{r.description}</div>}</td>
-                <td>{r.actions.map((a) => EVENTS[a] ?? a).join(', ').replace(/^./, (c) => c.toUpperCase())}</td>
-                <td className="mono">{r.prefix || dash}</td>
-                <td className="mono">{r.suffix || dash}</td>
-              </tr>
-            )))}</tbody>
-          </table></div>
-        )}
-      </Async>
     </Card>
   );
 }

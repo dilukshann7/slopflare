@@ -32,18 +32,22 @@ export const LIST_TABLES = "SELECT name, type FROM sqlite_master WHERE type IN (
 /** Tables that a module such as FTS5 makes up. Cloudflare cannot export a database that has some. */
 export const VIRTUAL_TABLES = "SELECT name FROM sqlite_master WHERE type = 'table' AND sql LIKE 'CREATE VIRTUAL TABLE%' ORDER BY name";
 
-/** One page of a table. Asks for one row more than it shows, because counting rows is billed per row. */
-export const pageOf = (table: string, page: number, size: number) => `SELECT * FROM ${quoteIdent(table)} LIMIT ${size + 1}${page ? ` OFFSET ${page * size}` : ''}`;
-
-/** Everything about the shape of a table, as one request with four answers. */
+/** Everything about the shape of a table, as one request with five answers. */
 export const describeTable = (table: string) =>
-  [`PRAGMA table_xinfo(${quoteIdent(table)})`, `PRAGMA index_list(${quoteIdent(table)})`, `PRAGMA foreign_key_list(${quoteIdent(table)})`, `SELECT type, name, sql FROM sqlite_master WHERE tbl_name = ${quoteText(table)} ORDER BY type NOT IN ('table', 'view'), name`].join('; ');
+  [`PRAGMA table_xinfo(${quoteIdent(table)})`, `PRAGMA index_list(${quoteIdent(table)})`, `PRAGMA foreign_key_list(${quoteIdent(table)})`, `SELECT type, name, sql FROM sqlite_master WHERE tbl_name = ${quoteText(table)} ORDER BY type NOT IN ('table', 'view'), name`, `PRAGMA table_list(${quoteIdent(table)})`].join('; ');
 
 export interface Answer {
   results: { columns: string[]; rows: unknown[][] };
 }
 
 export interface TableShape {
+  /** "table", "view", "virtual" or "shadow". Empty if Cloudflare did not say. */
+  kind: string;
+  /** Every row has a number that SQLite gave it. Tables made WITHOUT ROWID have none. */
+  rowid: boolean;
+  /** Columns only take values of their type. */
+  strict: boolean;
+  triggers: string[];
   columns: { name: string; type: string; required: boolean; fallback: string | null; key: boolean; generated: boolean }[];
   indexes: { name: string; unique: boolean; from: 'index' | 'unique' | 'key' }[];
   references: { column: string; table: string; target: string; onDelete: string }[];
@@ -53,8 +57,11 @@ export interface TableShape {
 const records = (a?: Answer) => (a?.results.rows ?? []).map((row) => Object.fromEntries(a!.results.columns.map((c, i) => [c, row[i]])));
 const str = (v: unknown) => (v === null || v === undefined ? '' : String(v));
 
-export function readShape([info, indexes, keys, master]: Answer[]): TableShape {
+export function readShape([info, indexes, keys, master, list]: Answer[]): TableShape {
+  const about = records(list).find((r) => r.schema === 'main') ?? {};
   return {
+    kind: str(about.type), rowid: about.type === 'table' && Number(about.wr) === 0, strict: Number(about.strict) === 1,
+    triggers: records(master).filter((r) => r.type === 'trigger').map((r) => str(r.name)),
     // "hidden" is 1 for the internal columns of virtual tables, and 2 or 3 for generated ones.
     columns: records(info).filter((r) => Number(r.hidden) !== 1).map((r) => ({ name: str(r.name), type: str(r.type), required: Number(r.notnull) === 1, fallback: r.dflt_value === null || r.dflt_value === undefined ? null : str(r.dflt_value), key: Number(r.pk) > 0, generated: Number(r.hidden) > 1 })),
     indexes: records(indexes).map((r) => ({ name: str(r.name), unique: Number(r.unique) === 1, from: r.origin === 'pk' ? 'key' : r.origin === 'u' ? 'unique' : 'index' })),

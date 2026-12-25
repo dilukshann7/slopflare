@@ -1,28 +1,29 @@
-import { sql as sqlLanguage, SQLite } from '@codemirror/lang-sql';
-import { Compartment, Prec } from '@codemirror/state';
-import { keymap, placeholder } from '@codemirror/view';
 import { useQueryClient } from '@tanstack/react-query';
-import { basicSetup, EditorView } from 'codemirror';
 import { Database as DatabaseIcon, Download, Eye, History, MapPin, Play, Plus, Table2, Trash2, Undo2 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { useAccount } from '../lib/account';
-import { bridge, call, copy, explain, get, getAll, useAction, useApi } from '../lib/api';
+import { bridge, call, explain, get, getAll, useAction, useApi } from '../lib/api';
+import { FREE, today } from '../lib/data-metrics';
 import { ago, bytes, dash, dateTime, num } from '../lib/format';
 import { leave } from '../lib/leave';
 import { usePins } from '../lib/pins';
 import { toCsv } from '../lib/resource';
 import { go, useRoute } from '../lib/route';
-import { changesData, describeTable, LIST_TABLES, pageOf, quoteIdent, readShape } from '../lib/sql';
+import { changesData, LIST_TABLES, quoteIdent } from '../lib/sql';
 import { JURISDICTIONS, locationName } from '../lib/storage';
 import type { D1Database, D1Raw } from '../lib/types';
 import { useWantedRow } from '../lib/wanted';
-import { codeColours } from '../ui/code';
+import { RangePicker, useRange } from '../ui/figures';
 import { ask, Async, Button, Card, CopyButton, Dialog, Empty, ErrorBox, Field, IconButton, Page, SearchBox, Segmented, Switch, Tabs } from '../ui/kit';
 import { RowPin } from '../ui/pin';
+import { Grid, SqlEditor } from '../ui/sql';
 import { toast } from '../ui/toast';
 import { ExportCard, ImportCard } from './d1-files';
+import { D1Metrics } from './d1-metrics';
+import { DropTable, NewTable, Rows, useShape, type Run, type Tables as Shared } from './d1-rows';
 import { hideMoves, MoveCard, useMoves } from './moves';
 import { guaranteed, PlaceOptions } from './r2';
+import { Allowance, size } from './stores';
 import './storage.css';
 
 interface Detail extends D1Database {
@@ -30,8 +31,8 @@ interface Detail extends D1Database {
   running_in_region?: string | null;
   read_replication?: { mode: string } | null;
 }
-type Tab = 'tables' | 'console' | 'backups' | 'settings';
-const TABS: [Tab, string][] = [['tables', 'Tables'], ['console', 'SQL console'], ['backups', 'Backups'], ['settings', 'Settings']];
+type Tab = 'tables' | 'console' | 'metrics' | 'backups' | 'settings';
+const TABS: [Tab, string][] = [['tables', 'Tables'], ['console', 'SQL console'], ['metrics', 'Metrics'], ['backups', 'Backups'], ['settings', 'Settings']];
 const NEEDS = 'D1';
 /** The list that a pin can point into. */
 const TABLES = 'd1-tables';
@@ -44,10 +45,23 @@ export function D1({ databaseId }: { databaseId?: string }) {
   return databaseId ? <Database id={databaseId} /> : <List />;
 }
 
+interface Used { database_id: string; queries: number; rows_read: number; rows_written: number }
+/** What every database did. Deleted ones count too, because they count for the limits. */
+function useUsage() {
+  const account = useAccount();
+  return useApi(['d1-usage', account.id], async () => {
+    const since = (time: string) => get<Used[]>(`/accounts/${account.id}/d1/insights/databases`, { order_by: 'rows_read', since: time, until: new Date().toISOString(), limit: 1000 });
+    const [month, day] = await Promise.all([since(new Date(Date.now() - 30 * 86_400_000).toISOString()), since(`${today()}T00:00:00Z`)]);
+    const all = (part: 'rows_read' | 'rows_written') => (day ?? []).reduce((n, d) => n + d[part], 0);
+    return { of: new Map((month ?? []).map((d) => [d.database_id, d])), read: all('rows_read'), written: all('rows_written') };
+  });
+}
+
 function List() {
   const account = useAccount();
   const pins = usePins(account.id);
   const path = `/accounts/${account.id}/d1/database`;
+  const usage = useUsage();
   const key = ['d1', account.id];
   const query = useApi(key, () => getAll<Detail>(path, {}, 1000));
   const [text, setText] = useState('');
@@ -68,22 +82,38 @@ function List() {
       {gone.map((d) => (
         <div className="note-box s-note" key={d.id}><Undo2 size={15} /><span className="grow break"><b>{d.name}</b> was deleted. Cloudflare can bring it back for 7 days.</span><Button busy={restore.isPending} onClick={() => restore.mutate(d)}>Bring it back</Button></div>
       ))}
+      {!!query.data?.length && !usage.error && (
+        <div className="tiles">
+          <Allowance label="Rows read today" value={usage.data?.read} free={FREE.d1.rowsRead} per="a day" />
+          <Allowance label="Rows written today" value={usage.data?.written} free={FREE.d1.rowsWritten} per="a day" />
+          <Allowance label="Storage of all databases" value={query.data.reduce((n, d) => n + (d.file_size ?? 0), 0)} free={FREE.d1.storage} format={size} />
+        </div>
+      )}
       <Card title={<><h2>Databases</h2>{!!query.data?.length && <span className="count">{num(query.data.length)}</span>}</>} actions={((query.data?.length ?? 0) > 8 || text) && <SearchBox value={text} onChange={setText} placeholder="Filter databases" />}>
         <Async query={query} rows={5} needs={NEEDS}>
           {(list) => !list.length ? <Empty title="No databases yet" action={add}>D1 is a SQLite database that Workers can query.</Empty> : !shown.length ? <Empty title={`No database is named like “${text}”`} /> : (
-            <div className="table-wrap"><table>
-              <thead><tr><th>Name</th><th className="num">Size</th><th>Jurisdiction</th><th>Created</th><th>ID</th><th><span className="sr">Actions</span></th></tr></thead>
-              <tbody>{shown.map((d) => (
-                <tr key={d.uuid}>
-                  <td><div className="cell"><button className="link" onClick={() => go('d1', d.uuid)}>{d.name}</button></div></td>
-                  <td className="num">{bytes(d.file_size)}</td>
-                  <td className="muted">{d.jurisdiction ? (JURISDICTIONS[d.jurisdiction] ?? d.jurisdiction) : 'Any'}</td>
-                  <td className="muted" title={dateTime(d.created_at)}>{ago(d.created_at)}</td>
-                  <td className="mono muted"><span className="s-id">{d.uuid}</span> <CopyButton text={d.uuid} label="Copy ID" /></td>
-                  <td className="end"><RowPin pin={{ name: d.name, to: ['d1', d.uuid] }} pins={pins} /></td>
-                </tr>
-              ))}</tbody>
-            </table></div>
+            <>
+              <div className="table-wrap"><table>
+                <thead><tr><th>Name</th><th className="num">Size</th><th className="num">Queries</th><th className="num">Rows read</th><th className="num">Rows written</th><th>Stored in</th><th>Created</th><th><span className="sr">Actions</span></th></tr></thead>
+                <tbody>{shown.map((d) => {
+                  // A database that Cloudflare leaves out did nothing.
+                  const used = usage.data && (usage.data.of.get(d.uuid) ?? { queries: 0, rows_read: 0, rows_written: 0 });
+                  return (
+                    <tr key={d.uuid}>
+                      <td><div className="cell"><button className="link" onClick={() => go('d1', d.uuid)}>{d.name}</button><div className="st-id small faint mono"><span className="truncate">{d.uuid}</span><CopyButton text={d.uuid} label="Copy ID" /></div></div></td>
+                      <td className="num">{bytes(d.file_size)}</td>
+                      <td className="num">{num(used?.queries)}</td>
+                      <td className="num">{num(used?.rows_read)}</td>
+                      <td className="num">{num(used?.rows_written)}</td>
+                      <td className="muted">{d.jurisdiction ? (JURISDICTIONS[d.jurisdiction] ?? d.jurisdiction) : 'Anywhere'}</td>
+                      <td className="muted" title={dateTime(d.created_at)}>{ago(d.created_at)}</td>
+                      <td className="end"><RowPin pin={{ name: d.name, to: ['d1', d.uuid] }} pins={pins} /></td>
+                    </tr>
+                  );
+                })}</tbody>
+              </table></div>
+              <div className="table-foot"><span className="break">{usage.error ? `The usage is not available: ${usage.error.message}` : 'Queries and rows of the last 30 days. A day starts at midnight in UTC.'}</span></div>
+            </>
           )}
         </Async>
       </Card>
@@ -99,16 +129,15 @@ function List() {
 
 /* ---------- One database ---------- */
 
-type Run = (sql: string) => Promise<D1Raw[]>;
-
 function Database({ id }: { id: string }) {
   const account = useAccount();
   const path = `/accounts/${account.id}/d1/database/${id}`;
   const [, , at] = useRoute();
   const tab = TABS.find(([t]) => t === at)?.[0] ?? 'tables';
+  const [range, setRange] = useRange('d1');
   const infoKey = ['d1-database', id];
   const info = useApi(infoKey, () => get<Detail>(path));
-  const run: Run = (sql) => call<D1Raw[]>({ method: 'POST', path: `${path}/raw`, body: { sql } }).then((r) => r.result ?? []);
+  const run: Run = (sql, params) => call<D1Raw[]>({ method: 'POST', path: `${path}/raw`, body: { sql, ...(params?.length && { params }) } }).then((r) => r.result ?? []);
   const tables = useApi(['d1-tables', id], async () => {
     const [res] = await run(LIST_TABLES);
     return res.results.rows.map(([name, type]) => ({ name: String(name), type: String(type) }));
@@ -138,6 +167,7 @@ function Database({ id }: { id: string }) {
     <Page
       title={info.data?.name ?? '\u00a0'}
       back={{ label: 'D1 databases', onClick: () => go('d1') }}
+      actions={tab === 'metrics' && <RangePicker value={range} onChange={setRange} />}
       part={TABS.find(([id]) => id === at)?.[1]}
       sub={info.data && (
         <div className="row wrap">
@@ -150,28 +180,32 @@ function Database({ id }: { id: string }) {
       <Tabs value={tab} onChange={show} tabs={TABS} />
       <MoveCard list={moves} needs={NEEDS} onUndo={undoImport} undoing={restoring.restore.isPending} />
       {tab === 'console' ? <Console id={id} run={run} sql={sql} onSql={edit} tables={tables.data?.map((t) => t.name) ?? []} onChanged={changed} />
+        : tab === 'metrics' ? <D1Metrics id={id} size={info.data?.file_size} range={range} onQuery={query} />
         : tab === 'backups' ? <Backups id={id} path={path} info={info.data} tables={tables.data?.filter((t) => t.type === 'table').map((t) => t.name) ?? []} restoring={restoring} />
         : tab === 'settings' ? <Async query={info} bare needs={NEEDS}>{(d) => <Settings id={id} path={path} info={d} infoKey={infoKey} region={region || undefined} />}</Async>
-        : <Tables id={id} run={run} query={tables} onQuery={query} />}
+        : <Tables id={id} run={run} query={tables} travels={travels(info.data)} onQuery={query} onChanged={changed} />}
     </Page>
   );
 }
 
 /* ---------- Tables ---------- */
 
-function Tables({ id, run, query, onQuery }: { id: string; run: Run; query: ReturnType<typeof useApi<{ name: string; type: string }[]>>; onQuery: (sql: string) => void }) {
+function Tables({ id, run, query, travels, onQuery, onChanged }: { id: string; run: Run; query: ReturnType<typeof useApi<{ name: string; type: string }[]>>; travels: boolean; onQuery: (sql: string) => void; onChanged: () => void }) {
   const [text, setText] = useState('');
   const [picked, setPicked] = useState<string | null>(null);
   const [view, setView] = useState<'rows' | 'structure'>('rows');
+  const [creating, setCreating] = useState(false);
   const list = query.data ?? [];
   const shown = list.filter((t) => t.name.toLowerCase().includes(text.trim().toLowerCase()));
   const table = list.find((t) => t.name === picked) ?? list[0];
   const pins = usePins(useAccount().id);
   useWantedRow(TABLES, { rows: query.data, loading: query.isFetching, idOf: (t) => t.name, noun: 'table' }, (t) => { setText(''); setPicked(t.name); });
-  if (query.data && !list.length) return <Card><Empty title="No tables yet" action={<Button onClick={() => onQuery('CREATE TABLE customers (\n  id INTEGER PRIMARY KEY,\n  email TEXT NOT NULL\n)')}>Write a CREATE TABLE statement</Button>}>Create one in the SQL console, or with a Wrangler migration.</Empty></Card>;
+  const shared: Shared = { id, run, travels, onChanged, names: list.filter((t) => t.type === 'table').map((t) => t.name) };
+  const create = creating && <NewTable tables={shared} taken={list.map((t) => t.name)} onClose={() => setCreating(false)} onCreated={(name) => { setCreating(false); setText(''); setView('rows'); setPicked(name); }} />;
+  if (query.data && !list.length) return <Card><Empty title="No tables yet" action={<Button kind="primary" onClick={() => setCreating(true)}><Plus size={15} /> Create table</Button>}>You can also create tables in the SQL console, or with a Wrangler migration.</Empty>{create}</Card>;
   return (
     <div className="s-panes">
-      <Card title={list.length > 8 || text ? <SearchBox value={text} onChange={setText} placeholder="Filter tables" /> : <><h2>Tables</h2>{list.length > 0 && <span className="count">{num(list.length)}</span>}</>}>
+      <Card title={list.length > 8 || text ? <SearchBox value={text} onChange={setText} placeholder="Filter tables" /> : <><h2>Tables</h2>{list.length > 0 && <span className="count">{num(list.length)}</span>}</>} actions={query.data && <IconButton label="Create table" title="Create table" onClick={() => setCreating(true)}><Plus size={16} /></IconButton>}>
         <Async query={query} needs={NEEDS}>
           {() => !shown.length ? <Empty title={`No table is named like “${text}”`} /> : (
             <div className="s-keys">
@@ -195,40 +229,19 @@ function Tables({ id, run, query, onQuery }: { id: string; run: Run; query: Retu
             </>
           }
         >
-          {view === 'rows' ? <Rows key={table.name} id={id} run={run} table={table.name} /> : <Structure key={table.name} id={id} run={run} table={table.name} />}
+          {view === 'rows' ? <Rows key={table.name} table={table.name} {...shared} /> : <Structure key={table.name} table={table.name} onGone={() => { setPicked(null); setView('rows'); }} {...shared} />}
         </Card>
       )}
+      {create}
     </div>
   );
 }
 
-const PAGE = 50;
-
-function Rows({ id, run, table }: { id: string; run: Run; table: string }) {
-  const [page, setPage] = useState(0);
-  const query = useApi(['d1-rows', id, table, page], async () => (await run(pageOf(table, page, PAGE)))[0].results, { keep: true });
+function Structure({ table, onGone, ...shared }: Shared & { table: string; onGone: () => void }) {
+  const query = useShape(shared.id, shared.run, table);
   return (
     <Async query={query} rows={8} needs={NEEDS}>
-      {({ columns, rows }) => (
-        <>
-          {rows.length ? <Grid columns={columns} rows={rows.slice(0, PAGE)} /> : <Empty title={page ? 'No more rows' : 'This table is empty'} />}
-          {(page > 0 || rows.length > PAGE) && (
-            <div className="table-foot">
-              <span>Rows {num(page * PAGE + 1)} to {num(page * PAGE + Math.min(rows.length, PAGE))}</span>
-              <span className="row"><Button disabled={!page} onClick={() => setPage(page - 1)}>Previous</Button><Button disabled={rows.length <= PAGE} onClick={() => setPage(page + 1)}>Next</Button></span>
-            </div>
-          )}
-        </>
-      )}
-    </Async>
-  );
-}
-
-function Structure({ id, run, table }: { id: string; run: Run; table: string }) {
-  const query = useApi(['d1-shape', id, table], async () => readShape(await run(describeTable(table))));
-  return (
-    <Async query={query} rows={8} needs={NEEDS}>
-      {({ columns, indexes, references, sql }) => (
+      {(shape) => { const { columns, indexes, references, sql } = shape; return (
         <div className="stack">
           <div className="table-wrap"><table>
             <thead><tr><th>Column</th><th>Type</th><th>Value needed</th><th>Default</th><th>Refers to</th></tr></thead>
@@ -252,71 +265,14 @@ function Structure({ id, run, table }: { id: string; run: Run; table: string }) 
             </table></div>
           )}
           {sql && <div className="s-sql"><div className="inset s-code"><pre>{sql}</pre></div><CopyButton text={sql} label="Copy SQL" /></div>}
+          <DropTable table={table} shape={shape} onGone={onGone} {...shared} />
         </div>
-      )}
+      ); }}
     </Async>
   );
 }
 
-const cellText = (v: unknown) => (v === null ? 'NULL' : typeof v === 'object' ? JSON.stringify(v) : String(v));
-
-/** Result rows. Long values are cut, so a click shows the whole row. */
-function Grid({ columns, rows }: { columns: string[]; rows: unknown[][] }) {
-  const [open, setOpen] = useState<number | null>(null);
-  const row = open === null ? undefined : rows[open];
-  return (
-    <>
-      <div className="table-wrap s-grid">
-        <table>
-          <thead><tr>{columns.map((c, i) => <th key={i} className={rows.some((r) => typeof r[i] === 'number') ? 'num' : ''}>{c}</th>)}<th><span className="sr">Actions</span></th></tr></thead>
-          <tbody>{rows.map((r, i) => (
-            <tr key={i} onClick={() => { if (!getSelection()?.toString()) setOpen(i); }}>
-              {r.map((v, j) => <td key={j} className={`mono ${v === null ? 'faint' : ''} ${typeof v === 'number' ? 'num' : ''}`}><div className="cell">{cellText(v)}</div></td>)}
-              <td className="end"><IconButton label={`Show row ${i + 1}`} onClick={(e) => { e.stopPropagation(); setOpen(i); }}><Eye size={14} /></IconButton></td>
-            </tr>
-          ))}</tbody>
-        </table>
-      </div>
-      {row && (
-        <Dialog wide title="Row" onClose={() => setOpen(null)} footer={<><Button className="left" onClick={() => copy(JSON.stringify(Object.fromEntries(columns.map((c, i) => [c, row[i]])), null, 2), 'Row copied')}>Copy as JSON</Button><Button kind="primary" onClick={() => setOpen(null)}>Close</Button></>}>
-          <dl className="kv-list s-row">{columns.map((c, i) => <div key={i} style={{ display: 'contents' }}><dt className="mono">{c}</dt><dd className={`mono ${row[i] === null ? 'faint' : ''}`}>{cellText(row[i])}</dd></div>)}</dl>
-        </Dialog>
-      )}
-    </>
-  );
-}
-
 /* ---------- Console ---------- */
-
-function SqlEditor({ value, onChange, onRun, tables }: { value: string; onChange: (value: string) => void; onRun: () => void; tables: string[] }) {
-  const host = useRef<HTMLDivElement>(null);
-  const view = useRef<EditorView | null>(null);
-  const language = useRef(new Compartment());
-  const live = useRef({ onChange, onRun });
-  live.current = { onChange, onRun };
-  const withTables = () => sqlLanguage({ dialect: SQLite, upperCaseKeywords: true, schema: Object.fromEntries(tables.map((t) => [t, []])) });
-  useEffect(() => {
-    const editor = new EditorView({
-      parent: host.current!,
-      doc: value,
-      extensions: [
-        Prec.highest(keymap.of([{ key: 'Mod-Enter', run: () => { live.current.onRun(); return true; } }])),
-        basicSetup, codeColours, language.current.of(withTables()), EditorView.lineWrapping, placeholder('SELECT * FROM users LIMIT 100'),
-        EditorView.contentAttributes.of({ 'aria-label': 'SQL' }),
-        EditorView.updateListener.of((u) => { if (u.docChanged) live.current.onChange(u.state.doc.toString()); }),
-      ],
-    });
-    view.current = editor;
-    editor.focus();
-    return () => editor.destroy();
-  }, []);
-  useEffect(() => {
-    const editor = view.current!;
-    if (editor.state.doc.toString() !== value) editor.dispatch({ changes: { from: 0, to: editor.state.doc.length, insert: value } });
-  }, [value]);
-  useEffect(() => { view.current!.dispatch({ effects: language.current.reconfigure(withTables()) }); }, [tables.join('\n')]);
-  return <div ref={host} className="s-editor-box" />;
-}
 
 const MAX_ROWS = 500;
 
@@ -387,7 +343,7 @@ function Results({ result }: { result: D1Raw }) {
       {rows.length > 0 && <Grid columns={columns} rows={rows.slice(0, MAX_ROWS)} />}
       <div className="table-foot">
         <span>{[rows.length > MAX_ROWS && `Showing the first ${MAX_ROWS}. The CSV file has all of them.`, marked && 'In the CSV file, text that looks like a formula starts with an apostrophe.', !!meta.changes && `${num(meta.changes)} changed`].filter(Boolean).join(' ')}</span>
-        <span>{num(meta.rows_read)} rows read, {num(meta.rows_written)} written, {num(meta.duration)} ms</span>
+        <span>{num(meta.rows_read)} {meta.rows_read === 1 ? 'row' : 'rows'} read, {num(meta.rows_written)} written, {num(meta.duration)} ms</span>
       </div>
     </Card>
   );

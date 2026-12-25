@@ -8,12 +8,15 @@ import { dateTime } from '../lib/format';
 import { leave } from '../lib/leave';
 import { basicSql, bindingFor, COMPRESSION, compressionName, curlFor, EMPTY_SINK, exampleEvent, fieldsFrom, FIELD_TYPES, flowOf, httpBody, isSettled, isTable, LEAST_SECONDS, megabytes, mentions, nameProblem, originsOf, originsProblem, otherTables, PATTERNS, rollingBody, rollingProblem, sinkBody, sinkProblem, SINK_TYPES, STATUS, streamBody, streamProblem, typeName, workerFor, type FieldDraft, type SchemaField, type SinkDraft, type StreamDraft, type Table } from '../lib/pipelines';
 import { changedSince, dropPath, type Resource, type Row } from '../lib/resource';
-import { go } from '../lib/route';
-import { ask, Async, Badge, Button, Card, CopyButton, Dialog, Field, FormError, IconButton, Page, Segmented, Switch } from '../ui/kit';
+import type { RangeId } from '../lib/ranges';
+import { go, useRoute } from '../lib/route';
+import { RangePicker, useRange } from '../ui/figures';
+import { ask, Async, Badge, Button, Card, CopyButton, Dialog, Field, FormError, IconButton, Page, Segmented, Switch, Tabs } from '../ui/kit';
 import { ResourceCard, useResource } from '../ui/resource';
 import { Choices } from '../ui/steps';
 import { toast } from '../ui/toast';
 import { BucketFields, Code, KeyFields, NotKept, placeName, R2KeyHelp, R2_TOKENS, Web } from './moving-parts';
+import { PIPELINE_COLUMNS, PipelineMetrics, PipelinesTotals } from './pipelines-metrics';
 
 const PAGE = 'pipelines';
 const NEEDS = 'Pipelines';
@@ -37,7 +40,8 @@ function Lists({ def }: { def: Resource }) {
   return (
     <Page title="Pipelines" actions={<Button onClick={() => bridge.openExternal('https://dash.cloudflare.com/?to=/:account/pipelines/overview')}><ArrowUpRight size={14} /> Open in Cloudflare</Button>}>
       <Segmented label="Show" value={def.id} onChange={(id) => { close(); go(PAGE, id); }} options={ALL.map((d) => [d.id, d.title])} />
-      <ResourceCard key={def.id} def={def} place={[PAGE, def.id]} toolbar={query.data && add} />
+      <PipelinesTotals />
+      <ResourceCard key={def.id} def={def} place={[PAGE, def.id]} toolbar={query.data && add} more={PIPELINE_COLUMNS[def.id]} />
       <p className="muted small">Events go into a stream, a pipeline reads them with SQL, and a sink says where they are written. Cloudflare charges for data above a monthly amount, and pipelines need the Workers Paid plan. <Web to={PRICES}>See the prices</Web></p>
       {creating && (def === streams ? <NewStream onClose={close} /> : def === sinks ? <NewSink onClose={close} /> : <NewPipeline onClose={close} />)}
     </Page>
@@ -61,6 +65,21 @@ function useItem(def: Resource, id: string, poll?: (row?: Row) => number | undef
 }
 
 /** The pipelines whose SQL names this stream or sink. */
+type View = 'overview' | 'metrics';
+/** The tab in the address, and the period of the figures. */
+function useView(def: Resource, id: string) {
+  const [, , , at] = useRoute(), view: View = at === 'metrics' ? at : 'overview', [range, setRange] = useRange('pipelines');
+  return {
+    view, range, part: view === 'metrics' ? 'Metrics' : undefined, picker: view === 'metrics' && <RangePicker value={range} onChange={setRange} />,
+    tabs: <Tabs<View> value={view} onChange={(v) => go(PAGE, def.id, id, v)} tabs={[['overview', 'Overview'], ['metrics', 'Metrics']]} />,
+  };
+}
+/** The figures of one item, with the names of what it is connected with. */
+function Figures({ def, id, range }: { def: Resource; id: string; range: RangeId }) {
+  const others = useResource(def === pipelines ? sinks : pipelines).query.data?.rows;
+  return <PipelineMetrics kind={def.id as 'pipelines'} id={id} range={range} nameOf={(other) => others?.find((r) => r.id === other)?.name ?? (def === pipelines ? 'A deleted sink' : 'A deleted pipeline')} />;
+}
+
 function useUsers(name?: string) {
   const { query } = useResource(pipelines);
   return { query, users: name && query.data ? query.data.rows.filter((p) => mentions(p.sql, name)) : undefined };
@@ -151,12 +170,13 @@ function NewStream({ onClose }: { onClose: () => void }) {
 function StreamPage({ id }: { id: string }) {
   const { query, path, key, list, load, remove } = useItem(streams, id);
   const row = query.data, { users, query: all } = useUsers(row?.name);
-  const [editing, setEditing] = useState(false), [way, setWay] = useState<'http' | 'worker'>('http');
+  const [editing, setEditing] = useState(false), [way, setWay] = useState<'http' | 'worker'>('http'), { view, range, part, picker, tabs } = useView(streams, id);
   const event = exampleEvent(row?.schema?.fields), http = !!row?.http?.enabled && !!row.endpoint;
   const shown = http ? way : 'worker';
   return (
-    <Page title={row?.name ?? '\u00a0'} back={{ label: 'Streams', onClick: () => go(PAGE, streams.id) }} sub={row && `Stream, added ${dateTime(row.created_at)}`} actions={row && <Button onClick={() => setEditing(true)}><Pencil size={14} /> Change who can send</Button>}>
-      <Async query={query} bare needs={NEEDS}>
+    <Page title={row?.name ?? '\u00a0'} back={{ label: 'Streams', onClick: () => go(PAGE, streams.id) }} sub={row && `Stream, added ${dateTime(row.created_at)}`} part={part} actions={picker || (row && <Button onClick={() => setEditing(true)}><Pencil size={14} /> Change who can send</Button>)}>
+      {tabs}
+      {view === 'metrics' ? <Figures def={streams} id={id} range={range} /> : <Async query={query} bare needs={NEEDS}>
         {(row) => (
           <div className="stack">
             <Card title="Send events" actions={http && <Segmented label="Way to send" value={way} onChange={setWay} options={[['http', 'Over HTTP'], ['worker', 'From a Worker']]} />}>
@@ -195,7 +215,7 @@ function StreamPage({ id }: { id: string }) {
             {editing && <EditStream row={row} path={path} refresh={[key, list]} load={load} onClose={() => setEditing(false)} />}
           </div>
         )}
-      </Async>
+      </Async>}
     </Page>
   );
 }
@@ -318,10 +338,11 @@ function SinkPage({ id }: { id: string }) {
   const { query, path, key, list, load, remove } = useItem(sinks, id);
   const row = query.data, { users } = useUsers(row?.name);
   const [dialog, setDialog] = useState<'key' | 'rolling' | null>(null);
-  const close = () => setDialog(null);
+  const close = () => setDialog(null), { view, range, part, picker, tabs } = useView(sinks, id);
   return (
-    <Page title={row?.name ?? '\u00a0'} back={{ label: 'Sinks', onClick: () => go(PAGE, sinks.id) }} sub={row && `Sink, writes ${(SINK_TYPES[row.type] ?? row.type).replace(/^[FT]/, (c) => (c === 'F' ? 'f' : 'a t'))}`}>
-      <Async query={query} bare needs={NEEDS}>
+    <Page title={row?.name ?? '\u00a0'} back={{ label: 'Sinks', onClick: () => go(PAGE, sinks.id) }} sub={row && `Sink, writes ${(SINK_TYPES[row.type] ?? row.type).replace(/^[FT]/, (c) => (c === 'F' ? 'f' : 'a t'))}`} part={part} actions={picker}>
+      {tabs}
+      {view === 'metrics' ? <Figures def={sinks} id={id} range={range} /> : <Async query={query} bare needs={NEEDS}>
         {(row) => {
           const { config: c = {}, format = {} } = row, table = isTable(row.type), rolling = c.rolling_policy;
           return (
@@ -346,7 +367,7 @@ function SinkPage({ id }: { id: string }) {
             </div>
           );
         }}
-      </Async>
+      </Async>}
     </Page>
   );
 }
@@ -475,13 +496,14 @@ function PipelinePage({ id }: { id: string }) {
   const { query, path, key, list, remove } = useItem(pipelines, id, (row) => (row && !isSettled(row.status) ? 5000 : undefined));
   const row = query.data;
   const update = useAction(() => call({ method: 'POST', path: `${path}/update_tables` }), { success: 'The pipeline is being updated', refresh: [key, list], needs: NEEDS });
-  const failed = row?.status?.toLowerCase() === 'failed';
+  const failed = row?.status?.toLowerCase() === 'failed', { view, range, part, picker, tabs } = useView(pipelines, id);
   const run = async () => {
     if (await ask({ title: failed ? `Try ${row!.name} again?` : `Update ${row!.name}?`, body: 'The pipeline starts again with the newest version of its stream and sinks. Events that arrive meanwhile wait in the stream.', action: failed ? 'Try again' : 'Update pipeline', safe: true })) update.mutate();
   };
   return (
-    <Page title={row?.name ?? '\u00a0'} back={{ label: 'Pipelines', onClick: () => go(PAGE, pipelines.id) }} sub={row && <div className="row wrap" style={{ gap: 8 }}><Badge status={row.status} label={STATUS[row.status]} /><span>Added {dateTime(row.created_at)}</span></div>}>
-      <Async query={query} bare needs={NEEDS}>
+    <Page title={row?.name ?? '\u00a0'} back={{ label: 'Pipelines', onClick: () => go(PAGE, pipelines.id) }} sub={row && <div className="row wrap" style={{ gap: 8 }}><Badge status={row.status} label={STATUS[row.status]} /><span>Added {dateTime(row.created_at)}</span></div>} part={part} actions={picker}>
+      {tabs}
+      {view === 'metrics' ? <Figures def={pipelines} id={id} range={range} /> : <Async query={query} bare needs={NEEDS}>
         {(row) => (
           <div className="stack">
             {failed && <div className="mv-warn mv-bad" role="status"><CircleAlert size={16} /><div className="grow"><b>This pipeline stopped working</b><div>{row.failure_reason || 'Cloudflare gave no reason.'}</div><div className="muted small">If the key of a sink is wrong or has expired, replace it there first. Then try again here.</div></div><Button busy={update.isPending} onClick={run}><RefreshCw size={14} /> Try again</Button></div>}
@@ -500,7 +522,7 @@ function PipelinePage({ id }: { id: string }) {
             </Card>
           </div>
         )}
-      </Async>
+      </Async>}
     </Page>
   );
 }
