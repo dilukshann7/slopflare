@@ -110,6 +110,8 @@ const bridge: Bridge = {
       ipcRenderer.on('background:change', listener);
       return () => ipcRenderer.off('background:change', listener);
     },
+    test: () => invoke('background:test'),
+    openTold: (id) => invoke('background:told', id),
     wantedPage: () => invoke('background:page'),
     wantedSettings: () => invoke('background:section'),
     onWanted: (cb) => {

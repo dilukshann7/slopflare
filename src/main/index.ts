@@ -150,8 +150,9 @@ function quit() {
 /** Tests against another server get what would be shown. They leave Windows alone, because it knows the installed app by the same name. */
 const forTests: Desktop | undefined = base === DEFAULT_BASE ? undefined : {
   autostart: false,
-  show(notice, click) {
+  show(notice, click, shown) {
     app.emit('notice', notice, click);
+    shown?.();
     return () => app.emit('notice-closed', notice);
   },
 };
@@ -562,6 +563,8 @@ if (!app.requestSingleInstanceLock()) {
     handle('updates:auto', (on: boolean) => updates.setAuto(on));
     handle('background:state', () => background!.state);
     handle('background:set', (what: unknown, on: unknown) => background!.set(what, on));
+    handle('background:test', () => background!.test());
+    handle('background:told', (id: unknown) => background!.openTold(id));
     handle('background:page', () => background!.takePage());
     handle('background:section', () => background!.takeSection());
     handle('background:stay', () => { leaving = quitting = false; });

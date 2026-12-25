@@ -3,7 +3,7 @@ import { useEffect, useSyncExternalStore, type ReactNode } from 'react';
 import type { UpdateState } from '../../../shared/types';
 import { bridge } from '../lib/api';
 import { setTheme, THEMES, useTheme, type Theme } from '../lib/theme';
-import { BackgroundSettings } from './background';
+import { BackgroundSettings, NotificationSettings } from './background';
 import { Button, Dialog, IconButton, Tabs } from './kit';
 import { HOME, UpdateAction, UpdateButton, UpdateSettings, useUpdates } from './updates';
 import './settings.css';
@@ -21,7 +21,8 @@ interface Section {
 /** Settings of the app itself. A further section needs only an entry here: the dialog and the search show it. */
 export const SETTINGS: Section[] = [
   { id: 'appearance', title: 'Appearance', words: 'dark light theme mode colors colours night look windows', body: () => <Appearance /> },
-  { id: 'background', title: 'Tray and notifications', words: 'background notify alert message windows autostart start with windows startup close minimize build failed tunnel down certificate expires nameservers', body: () => <BackgroundSettings /> },
+  { id: 'notifications', title: 'Notifications', words: 'notify alert push message windows new deployment live version build failed worker errors website 500 tunnel down certificate expires nameservers domain renewal bell test', body: () => <NotificationSettings /> },
+  { id: 'background', title: 'Tray and start', words: 'background autostart start with windows startup close minimize keep running', body: () => <BackgroundSettings /> },
   { id: 'updates', title: 'Updates', words: 'new version upgrade slopflare download install release', body: (state) => state && <UpdateSettings state={state} />, action: (state) => state && <UpdateAction state={state} /> },
   { id: 'about', title: 'About', words: 'slopflare version license open source github unofficial help', body: (state) => <About version={state?.version} /> },
 ];

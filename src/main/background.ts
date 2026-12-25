@@ -1,7 +1,7 @@
 import { app, Menu, nativeImage, net, Notification, screen, Tray } from 'electron';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import type { BackgroundState, Target, WatchKind } from '../shared/types';
+import type { BackgroundState, Target, Told, WatchKind } from '../shared/types';
 import type { CloudflareClient } from './client';
 import picture from './tray.png?inline';
 import { Watch, WATCHED, type Memory, type Notice } from './watch';
@@ -18,7 +18,7 @@ const KEPT = 20;
 export interface Desktop {
   autostart: boolean;
   /** Shows a notification, and gives back what takes it away. */
-  show(notice: Notice, click: () => void): () => void;
+  show(notice: Pick<Notice, 'title' | 'body'>, click: () => void, shown?: (error?: string) => void): () => void;
 }
 
 /**
@@ -36,9 +36,10 @@ export function desktop(open: () => void): Desktop | undefined {
       return openAtLogin && executableWillLaunchAtLogin;
     },
     set autostart(on) { app.setLoginItemSettings({ openAtLogin: on, args: [IN_TRAY] }); },
-    show({ title, body }, click) {
+    show({ title, body }, click, shown) {
       const notification = new Notification({ title, body });
       notification.on('click', click);
+      if (shown) notification.on('show', () => shown()).on('failed', (_event, error) => shown(error));
       notification.show();
       return () => notification.close();
     },
@@ -65,6 +66,9 @@ export class Background {
   private icon?: Tray;
   private heart?: NodeJS.Timeout;
   private shown: (() => void)[] = [];
+  /** Only in memory, because it is full of names. */
+  private told: (Told & Pick<Notice, 'target'>)[] = [];
+  private count = 0;
   private page?: Target;
   private section?: string;
 
@@ -89,7 +93,7 @@ export class Background {
 
   get state(): BackgroundState {
     const { desktop } = this.tools;
-    return { installed: !!desktop, autostart: desktop?.autostart ?? false, ...this.settings, looks: this.watch.looks };
+    return { installed: !!desktop, autostart: desktop?.autostart ?? false, ...this.settings, looks: this.watch.looks, recent: this.told.map(({ target: _target, ...told }) => told) };
   }
 
   set(what: unknown, on: unknown): BackgroundState {
@@ -114,9 +118,29 @@ export class Background {
   /** Another login is in use now, or none. `logins` are all that are saved. */
   begin(login: string | null, client?: CloudflareClient, logins?: string[]) {
     for (const close of this.shown.splice(0)) close();
+    this.told = [];
     this.page = undefined;
     this.watch.begin(login, client, logins);
     this.changed();
+  }
+
+  /** Shows how a notification looks, and says why Windows does not show it. */
+  test() {
+    const { desktop } = this.tools;
+    if (!desktop) throw new Error('Windows only shows notifications of a copy that was installed.');
+    return new Promise<void>((done, fail) => {
+      const timer = setTimeout(() => fail(new Error('Windows did not say whether it showed the notification.')), 5000);
+      this.keep(desktop.show({ title: 'Notifications work', body: 'This is how Slopflare tells you what happens in your Cloudflare account.' }, () => this.lead({ section: 'notifications' }), (error) => {
+        clearTimeout(timer);
+        if (error === undefined) done();
+        else fail(new Error(`Windows did not show the notification. Allow it in the Windows settings, under System and Notifications. (${error})`));
+      }));
+    });
+  }
+
+  openTold(id: unknown) {
+    const told = this.told.find((t) => t.id === id);
+    if (told) this.lead({ page: told.target });
   }
 
   forget(login: string) { this.watch.forget(login); }
@@ -163,8 +187,15 @@ export class Background {
   }
 
   private show(notice: Notice) {
-    const close = this.tools.desktop?.show(notice, () => this.lead({ page: notice.target }));
-    if (close) this.shown.push(close);
+    const { title, body, target } = notice;
+    this.told = [{ id: ++this.count, at: Date.now(), title, body, target }, ...this.told].slice(0, KEPT);
+    const close = this.tools.desktop?.show(notice, () => this.lead({ page: target }));
+    if (close) this.keep(close);
+    this.changed();
+  }
+
+  private keep(close: () => void) {
+    this.shown.push(close);
     // Electron forgets what a notification leads to as soon as nobody holds on to it.
     this.shown.splice(0, this.shown.length - KEPT);
   }

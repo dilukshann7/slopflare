@@ -4,8 +4,10 @@ import { Refused } from './refused';
 
 const MINUTE = 60_000, HOUR = 60 * MINUTE, DAY = 24 * HOUR;
 
-/** For certificates, this only finds the domains whose day is over. */
-const EVERY: Record<WatchKind, number> = { builds: 5 * MINUTE, tunnels: 5 * MINUTE, nameservers: 30 * MINUTE, certificates: HOUR };
+/** In the order of a message about several of them. For certificates, this only finds the domains whose day is over. */
+const EVERY: Record<WatchKind, number> = {
+  sites: 5 * MINUTE, errors: 5 * MINUTE, tunnels: 5 * MINUTE, builds: 5 * MINUTE, nameservers: 30 * MINUTE, certificates: HOUR, renewals: 12 * HOUR, alerts: 5 * MINUTE, deploys: 5 * MINUTE,
+};
 /** The certificates of one domain. Less than 24 hours, for somebody who starts the app a little earlier every morning. */
 const DAILY = 20 * HOUR;
 export const WATCHED = Object.keys(EVERY) as WatchKind[];
@@ -24,6 +26,13 @@ const GATHER = 15_000;
 const RESTART = 2 * MINUTE;
 /** The same tunnel is told at most once in this time, however often it comes and goes. */
 const CALM = HOUR;
+/** Failed requests are counted over this time. A few of them are normal on the internet. */
+const SPAN = 15 * MINUTE;
+const SHARE = 0.1;
+/** The statistics of so many domains fit into one question. */
+const GROUP = 10;
+/** Domains are renewed, or not, long before their last day. */
+const RENEW = 30 * DAY;
 /** After this many domains whose certificates the token may not read, the others of the account are not tried. */
 const ENOUGH = 3;
 
@@ -56,6 +65,8 @@ interface Tools {
 interface Problem {
   /** Tells two events of the same thing apart, such as two failed builds. Without it, an event is over when the thing is fine again. */
   id?: string;
+  /** It happened, and is nothing that is wrong now. */
+  event?: true;
   title: string;
   body: string;
   page: string[];
@@ -76,6 +87,8 @@ interface Turn {
   /** What the token may not read: a kind, or a kind in an account or domain. */
   closed: Set<string>;
   accounts?: { at: number; list: Promise<Account[]> };
+  /** Lists that several kinds need at the same time. */
+  lists: Map<string, { at: number; list: Promise<unknown> }>;
   rest?: number;
   news: News[];
 }
@@ -89,7 +102,7 @@ class Closed extends Refused {
 const over = (since: number | undefined, wait: number, now: number) => since === undefined || Math.abs(now - since) >= wait;
 
 /**
- * Looks at Cloudflare from time to time, and tells what went wrong since the last look. It only ever
+ * Looks at Cloudflare from time to time, and tells what happened or went wrong since the last look. It only ever
  * reads, for the login in use, and only what the person has turned on.
  */
 export class Watch {
@@ -130,7 +143,7 @@ export class Watch {
     if (!login || !client) return;
     this.#memory = Object.fromEntries(Object.entries(this.#memory).filter(([id]) => id === login || logins.includes(id)));
     this.#save();
-    this.#turn = { login, client, over: new AbortController(), looks: {}, busy: new Set(), last: {}, closed: new Set(), news: [] };
+    this.#turn = { login, client, over: new AbortController(), looks: {}, busy: new Set(), last: {}, closed: new Set(), lists: new Map(), news: [] };
   }
 
   /** What belongs to a login that is not saved any more. */
@@ -208,10 +221,12 @@ export class Watch {
     const seen = ((this.#memory[turn.login] ??= {})[kind] ??= {});
     const before = seen[scope]?.known;
     // Also what is not in the list any more, in case that it comes back.
-    const known: Known = Object.fromEntries(Object.entries(before ?? {}).map(([key, old]) => [key, { ...old, on: false }]));
+    // An alert that is too old for the list does not.
+    const listed = kind === 'alerts' && things.length ? new Set(things.map((t) => t.key)) : undefined;
+    const known: Known = Object.fromEntries(Object.entries(before ?? {}).filter(([key]) => !listed || listed.has(key)).map(([key, old]) => [key, { ...old, on: false }]));
     for (const { key, name, problem } of things) {
       if (!problem) continue;
-      look.wrong.push(name);
+      if (!problem.event) look.wrong.push(name);
       const old = before?.[key];
       if (!before || (problem.id ? old?.id === problem.id : old?.on)) known[key] = { ...old, id: problem.id, on: true };
       // Otherwise it was told a moment ago. If it is still so later, the next look tells it.
@@ -234,12 +249,12 @@ export class Watch {
     });
   }
 
-  async #ask<T>({ client, over: { signal } }: Turn, needs: string, path: string, query?: Query): Promise<ApiResponse<T>> {
+  async #ask<T>({ client, over: { signal } }: Turn, needs: string, path: string, query?: Query, body?: { query: string; variables: object }): Promise<ApiResponse<T>> {
     const before = this.#line;
     this.#line = before.then(() => this.tools.clock.wait(APART));
     await before;
     signal.throwIfAborted();
-    const res = await client.request<T>({ path, query }, undefined, signal);
+    const res = await client.request<T>(body ? { method: 'POST', path, body } : { path, query }, undefined, signal);
     signal.throwIfAborted();
     if (res.ok) return res;
     throw [401, 403].includes(res.status) || res.errors.some((e) => e.code === 10000 || e.code === 9109) ? new Closed(res, needs) : new Refused(res);
@@ -254,7 +269,26 @@ export class Watch {
     }
   }
 
-  #zones = (turn: Turn) => this.#all<Zone>(turn, 'Zone', '/zones', 50);
+  /** Statistics. They are read with a POST request, which changes nothing. Refusals come as an answer that looks fine. */
+  async #figures<T>(turn: Turn, needs: string, query: string, variables: object): Promise<T> {
+    const res = await this.#ask<{ data: T | null }>(turn, needs, '/graphql', undefined, { query, variables });
+    if (!res.errors.length && res.result?.data) return res.result.data;
+    throw res.errors.some((e) => /not authorized|authentication/i.test(e.message)) ? new Closed(res, needs) : new Refused(res);
+  }
+
+  /** The same list for whoever asks within a minute. */
+  #shared<T>(turn: Turn, key: string, load: () => Promise<T>): Promise<T> {
+    const now = this.tools.clock.now(), had = turn.lists.get(key);
+    if (had && !over(had.at, MINUTE, now)) return had.list as Promise<T>;
+    const list = load();
+    turn.lists.set(key, { at: now, list });
+    list.catch(() => { if (turn.lists.get(key)?.list === list) turn.lists.delete(key); });
+    return list;
+  }
+
+  #zones = (turn: Turn) => this.#shared(turn, 'zones', () => this.#all<Zone>(turn, 'Zone', '/zones', 50));
+  #projects = (turn: Turn, path: string) => this.#shared(turn, `${path} pages`, () => this.#all<Project>(turn, 'Pages', `${path}/pages/projects`, 10));
+  #scripts = (turn: Turn, path: string) => this.#shared(turn, `${path} workers`, async () => (await this.#ask<Script[]>(turn, 'Workers Scripts', `${path}/workers/scripts`)).result ?? []);
 
   /** A token that is limited to domains may list no account, so the owners of those domains are used. */
   #accounts(turn: Turn): Promise<Account[]> {
@@ -276,10 +310,9 @@ export class Watch {
     builds: async (turn, look) => {
       for (const { id } of await this.#accounts(turn)) {
         const path = `/accounts/${encodeURIComponent(id)}`;
-        await this.#part(turn, look, 'builds', id, `pages ${id}`, async () => (await this.#all<Project>(turn, 'Pages', `${path}/pages/projects`, 10)).map(ofProject));
+        await this.#part(turn, look, 'builds', id, `pages ${id}`, async () => (await this.#projects(turn, path)).map(ofProject));
         await this.#part(turn, look, 'builds', id, `workers ${id}`, async () => {
-          const { result } = await this.#ask<Script[]>(turn, 'Workers Scripts', `${path}/workers/scripts`);
-          const scripts = (result ?? []).filter((s) => s.tag), things: Thing[] = [];
+          const scripts = (await this.#scripts(turn, path)).filter((s) => s.tag), things: Thing[] = [];
           // More of them are refused.
           for (let i = 0; i < scripts.length; i += 20) {
             const some = scripts.slice(i, i + 20);
@@ -287,6 +320,63 @@ export class Watch {
             things.push(...some.map((s) => ofWorker(s, latest?.builds?.[s.tag])));
           }
           return things;
+        });
+      }
+    },
+    deploys: async (turn, look) => {
+      for (const { id } of await this.#accounts(turn)) {
+        const path = `/accounts/${encodeURIComponent(id)}`;
+        await this.#part(turn, look, 'deploys', id, `pages ${id}`, async () => (await this.#projects(turn, path)).map(ofLive));
+        await this.#part(turn, look, 'deploys', id, `workers ${id}`, async () => (await this.#scripts(turn, path)).map(ofCode));
+      }
+    },
+    errors: async (turn, look) => {
+      const now = this.tools.clock.now();
+      for (const { id } of await this.#accounts(turn)) {
+        await this.#part(turn, look, 'errors', id, id, async () => {
+          const { viewer } = await this.#figures<{ viewer: { accounts: { scripts: Invocations[] }[] } }>(turn, 'Account Analytics', FAILING_WORKERS, { account: id, ...span(now) });
+          return (viewer.accounts[0]?.scripts ?? []).filter((s) => s.dimensions.scriptName).map(ofInvocations);
+        });
+      }
+    },
+    sites: async (turn, look) => {
+      const now = this.tools.clock.now(), zones = (await this.#zones(turn)).filter((z) => z.status === 'active');
+      for (const account of new Set(zones.map((z) => z.account.id))) {
+        const own = zones.filter((z) => z.account.id === account);
+        await this.#part(turn, look, 'sites', account, account, async () => {
+          const things: Thing[] = [];
+          for (let i = 0; i < own.length; i += GROUP) {
+            const { viewer } = await this.#figures<{ viewer: { zones: Answers[] } }>(turn, 'Analytics', FAILING_SITES, { zones: own.slice(i, i + GROUP).map((z) => z.id), ...span(now) });
+            for (const answers of viewer.zones) {
+              const zone = own.find((z) => z.id === answers.zoneTag);
+              if (zone) things.push(ofAnswers(zone, answers));
+            }
+          }
+          return things;
+        });
+      }
+    },
+    alerts: async (turn, look) => {
+      const since = new Date(this.tools.clock.now() - 7 * DAY).toISOString();
+      for (const { id } of await this.#accounts(turn)) {
+        await this.#part(turn, look, 'alerts', id, id, async () => {
+          const { result } = await this.#ask<Alert[]>(turn, 'Notifications', `/accounts/${encodeURIComponent(id)}/alerting/v3/history`, { per_page: 25, since });
+          // The same alert stands there once for every mail address and webhook.
+          return [...new Map((result ?? []).map(ofAlert).map((t) => [t.key, t])).values()];
+        });
+      }
+    },
+    renewals: async (turn, look) => {
+      const now = this.tools.clock.now();
+      for (const { id } of await this.#accounts(turn)) {
+        await this.#part(turn, look, 'renewals', id, id, async () => {
+          const domains: Registration[] = [];
+          for (let cursor: string | undefined, page = 0; page < 20 && (cursor || !page); page++) {
+            const { result, resultInfo } = await this.#ask<Registration[]>(turn, 'Registrar Domains', `/accounts/${encodeURIComponent(id)}/registrar/registrations`, { per_page: 50, cursor });
+            domains.push(...(result ?? []));
+            cursor = resultInfo?.cursor || undefined;
+          }
+          return domains.map((d) => ofRegistration(d, now));
         });
       }
     },
@@ -342,16 +432,70 @@ interface Project {
   id: string;
   name: string;
   latest_deployment?: { id: string; is_skipped?: boolean; latest_stage?: { status: string } | null; deployment_trigger?: { metadata?: Commit } } | null;
+  /** What visitors see. */
+  canonical_deployment?: { id: string; deployment_trigger?: { metadata?: Commit } } | null;
 }
 interface Commit { branch?: string; commit_message?: string }
-interface Script { id: string; tag: string }
+interface Script { id: string; tag: string; /** Changes with the code, but not with the settings. */ etag?: string; last_deployed_from?: string }
+interface Invocations { dimensions: { scriptName: string }; sum: { requests: number; errors: number } }
+interface Answers { zoneTag: string; all: { count: number }[]; failed: { count: number }[] }
+interface Alert { id: string; name?: string; description?: string; policy_id?: string; sent?: string }
+interface Registration { domain_name: string; expires_at?: string; auto_renew?: boolean }
 interface Build { build_uuid: string; build_outcome: string | null; build_trigger_metadata?: Commit | null }
 interface Tunnel { id: string; name: string; status: string; conns_inactive_at?: string | null }
 interface Certificate { id: string; expires_on?: string; signature?: string }
 interface Pack { id: string; type: string; hosts?: string[]; validity_days?: number; certificates?: Certificate[] }
 interface Custom extends Certificate { hosts?: string[]; status: string }
 
-const what = ({ branch, commit_message: message }: Commit = {}) => [message?.split('\n')[0].slice(0, 120), branch && `(branch ${branch})`].filter(Boolean).join(' ') || 'Open it to see the log.';
+const FAILING_WORKERS = `query WatchWorkers($account: string!, $since: Time!, $until: Time!) {
+  viewer { accounts(filter: { accountTag: $account }) {
+    scripts: workersInvocationsAdaptive(limit: 1000, filter: { datetime_geq: $since, datetime_leq: $until }) { dimensions { scriptName } sum { requests errors } }
+  } }
+}`;
+const FAILING_SITES = `query WatchSites($zones: [string!], $since: Time!, $until: Time!) {
+  viewer { zones(filter: { zoneTag_in: $zones }) {
+    zoneTag
+    all: httpRequestsAdaptiveGroups(limit: 1, filter: { datetime_geq: $since, datetime_leq: $until, requestSource: "eyeball" }) { count }
+    failed: httpRequestsAdaptiveGroups(limit: 1, filter: { datetime_geq: $since, datetime_leq: $until, requestSource: "eyeball", edgeResponseStatus_geq: 500 }) { count }
+  } }
+}`;
+const span = (now: number) => ({ since: new Date(now - SPAN).toISOString(), until: new Date(now).toISOString() });
+/** For names, which do not belong into the file. */
+const hash = (text: string) => createHash('sha256').update(text).digest('hex').slice(0, 16);
+
+const what = ({ branch, commit_message: message }: Commit = {}, otherwise = 'Open it to see the log.') => [message?.split('\n')[0].slice(0, 120), branch && `(branch ${branch})`].filter(Boolean).join(' ') || otherwise;
+
+const ofLive = ({ id, name, canonical_deployment: d }: Project): Thing => ({
+  key: id, name, problem: d ? { id: d.id, event: true, title: `New version is live: ${name}`, body: what(d.deployment_trigger?.metadata, 'Uploaded without a commit.'), page: ['pages', name] } : undefined,
+});
+const FROM: Record<string, string> = { wrangler: 'It was deployed with Wrangler.', dash: 'It was deployed in the Cloudflare dashboard.', api: 'It was deployed through the API.', terraform: 'It was deployed with Terraform.' };
+const ofCode = ({ id: name, tag, etag, last_deployed_from: from = '' }: Script): Thing => ({
+  key: tag ?? hash(name), name, problem: etag ? { id: etag, event: true, title: `New code: ${name}`, body: FROM[from] ?? 'The code of this Worker has changed.', page: ['workers', name, 'deployments'] } : undefined,
+});
+
+const failing = (failed: number, all: number, least: number) => failed >= least && failed / all >= SHARE;
+const count = (n: number) => Math.round(n).toLocaleString('en');
+const ofInvocations = ({ dimensions: { scriptName: name }, sum: { requests, errors } }: Invocations): Thing => ({
+  key: hash(name), name, problem: failing(errors, requests, 5) ? { title: `Worker keeps failing: ${name}`, body: `${count(errors)} of ${count(requests)} requests failed in the last 15 minutes.`, page: ['workers', name, 'logs'] } : undefined,
+});
+function ofAnswers({ id, name }: Zone, { all: [{ count: all } = { count: 0 }], failed: [{ count: failed } = { count: 0 }] }: Answers): Thing {
+  return { key: id, name, problem: failing(failed, all, 10) ? { title: `Website has errors: ${name}`, body: `About ${count(failed)} of ${count(all)} requests in the last 15 minutes got a server error.`, page: ['zones', id] } : undefined };
+}
+
+function ofAlert({ id, name, description, policy_id: policy = id, sent }: Alert): Thing {
+  const title = name || 'Alert from Cloudflare';
+  return { key: hash(`${policy} ${sent?.slice(0, 16) ?? id}`), name: title, problem: { id: hash(`${policy} ${sent?.slice(0, 16) ?? id}`), event: true, title: `Cloudflare: ${title}`, body: (description || 'Open it to see the notifications that Cloudflare sent.').slice(0, 200), page: ['notifications', 'history'] } };
+}
+
+function ofRegistration({ domain_name: name, expires_at: end, auto_renew: renews }: Registration, now: number): Thing {
+  const left = Date.parse(end ?? '') - now, days = Math.ceil(left / DAY);
+  return { key: hash(name), name, problem: renews === false && left <= RENEW ? {
+    id: end,
+    title: left <= 0 ? `Domain has expired: ${name}` : `Domain expires in ${days} ${days === 1 ? 'day' : 'days'}: ${name}`,
+    body: 'It is not renewed by itself. Turn on automatic renewal, or renew it in Cloudflare, if you want to keep it.',
+    page: ['registrar'],
+  } : undefined };
+}
 
 function ofProject({ id, name, latest_deployment: d }: Project): Thing {
   const failed = d && !d.is_skipped && d.latest_stage?.status === 'failure';
@@ -395,7 +539,7 @@ function ofPack(pack: Pack, zone: Zone, now: number): Thing {
   const days = Math.ceil((end - now) / DAY);
   const names = hosts.length > 2 ? `${hosts.slice(0, 2).join(', ')} and ${hosts.length - 2} more` : hosts.join(', ') || zone.name;
   return {
-    key: createHash('sha256').update(`${[...hosts].sort().join(' ')} ${end}`).digest('hex').slice(0, 16),
+    key: hash(`${[...hosts].sort().join(' ')} ${end}`),
     name: zone.name,
     problem: end - now <= daysOf(pack) * DAY ? {
       title: `${end <= now ? 'Certificate has expired' : `Certificate expires in ${days} ${days === 1 ? 'day' : 'days'}`}: ${zone.name}`,
@@ -412,6 +556,11 @@ const MANY: Record<WatchKind, (n: number) => string> = {
   tunnels: (n) => `${n} tunnels are down`,
   certificates: (n) => `${n} certificates expire soon`,
   nameservers: (n) => `${n} domains no longer point to Cloudflare`,
+  renewals: (n) => `${n} domains expire soon`,
+  sites: (n) => `${n} websites have errors`,
+  errors: (n) => `${n} Workers keep failing`,
+  alerts: (n) => `${n} alerts from Cloudflare`,
+  deploys: (n) => `${n} new versions`,
 };
 
 const list = (names: string[], most = 4) => {
@@ -429,5 +578,5 @@ export function message(news: News[]): Notice {
   if (news.length === 1) return { title: first.title, body: first.body, target };
   if (same((n) => n.kind)) return { title: MANY[first.kind](news.length), body: list(news.map((n) => n.name)), target };
   const lines = WATCHED.map((kind) => news.filter((n) => n.kind === kind)).filter((some) => some.length).map((some) => (some.length === 1 ? some[0].title : `${MANY[some[0].kind](some.length)}: ${list(some.map((n) => n.name), 2)}`));
-  return { title: `Slopflare found ${news.length} problems`, body: lines.join('\n'), target };
+  return { title: news.some((n) => n.event) ? `${news.length} things happened at Cloudflare` : `Slopflare found ${news.length} problems`, body: lines.join('\n'), target };
 }

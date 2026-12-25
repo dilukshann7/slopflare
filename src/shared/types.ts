@@ -362,7 +362,7 @@ export interface UpdateState {
 }
 
 /** What Slopflare can watch while it runs. */
-export type WatchKind = 'builds' | 'tunnels' | 'certificates' | 'nameservers';
+export type WatchKind = 'deploys' | 'alerts' | 'builds' | 'errors' | 'sites' | 'tunnels' | 'certificates' | 'nameservers' | 'renewals';
 
 /** How the last look at one of them went. */
 export interface WatchLook {
@@ -389,7 +389,11 @@ export interface BackgroundState {
   notify: Record<WatchKind, boolean>;
   /** Only for the login in use, and only after its first look. */
   looks: Partial<Record<WatchKind, WatchLook>>;
+  /** What was told since the app started, newest first. Only for the login in use. */
+  recent: Told[];
 }
+
+export interface Told { id: number; at: number; title: string; body: string }
 
 /** A page of the app that something outside of the window leads to. */
 export interface Target {
@@ -500,6 +504,10 @@ export interface Bridge {
     state(): Promise<BackgroundState>;
     set(what: 'tray' | 'autostart' | WatchKind, on: boolean): Promise<BackgroundState>;
     onChange(cb: (state: BackgroundState) => void): () => void;
+    /** Shows a notification to try it. Rejects if Windows does not show it. */
+    test(): Promise<void>;
+    /** Opens the page of something that was told. */
+    openTold(id: number): Promise<void>;
     /** The page or the section of the settings that a notification or the tray asked for. Gives each of them once. */
     wantedPage(): Promise<Target | undefined>;
     wantedSettings(): Promise<string | undefined>;

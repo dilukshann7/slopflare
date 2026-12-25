@@ -44,8 +44,11 @@ export async function background(open) {
     const first = await open();
     const { mock, profile } = first, settings = join(profile, 'background.json');
     await first.btn('Settings', true).click();
-    await first.dialog().getByRole('tab', { name: 'Tray and notifications' }).click();
-    for (const box of await first.dialog().getByRole('switch').all()) assert.equal(await box.getAttribute('aria-checked'), 'false');
+    const off = async (count) => { await until('the switches', async () => (await first.dialog().getByRole('switch').count()) === count); const all = await first.dialog().getByRole('switch').all(); for (const box of all) assert.equal(await box.getAttribute('aria-checked'), 'false'); };
+    await first.dialog().getByRole('tab', { name: 'Notifications' }).click();
+    await off(9);
+    await first.dialog().getByRole('tab', { name: 'Tray and start' }).click();
+    await off(2);
     assert.ok(await first.dialog().getByRole('switch', { name: 'Start with Windows' }).isDisabled(), 'it starts in the tray, so it needs one');
     await first.shot('80-background-off');
     assert.ok(!existsSync(settings) && !existsSync(join(profile, 'watch.json')) && !first.last('GET', '/cfd_tunnel'));
@@ -64,15 +67,21 @@ export async function background(open) {
       await ui.dialog().getByRole('switch', { name, checked: on }).waitFor();
     };
     await ui.btn('Settings', true).click();
-    await ui.dialog().getByRole('tab', { name: 'Tray and notifications' }).click();
+    await ui.dialog().getByRole('tab', { name: 'Tray and start' }).click();
     await toggle('Keep Slopflare in the tray when the window is closed');
     await toggle('Start with Windows');
-    for (const name of ['A Pages or Workers build failed', 'A tunnel went down', 'A certificate expires within 14 days', 'A domain no longer points to Cloudflare']) await toggle(name);
+    await ui.dialog().getByRole('tab', { name: 'Notifications' }).click();
+    for (const name of ['A new version is live', 'A Worker keeps failing', 'A website has server errors', 'A Pages or Workers build failed', 'A tunnel went down', 'A certificate expires within 14 days', 'A domain no longer points to Cloudflare']) await toggle(name);
     // The first look only remembers, and says here what it found.
     await ui.dialog().getByText('Down: old-laptop').waitFor();
     await ui.dialog().getByText('Failed: api-gateway').waitFor();
     await ui.dialog().getByText('Expires soon: example.com').waitFor();
-    await ui.dialog().getByText('Nothing is wrong').waitFor();
+    await until('all looks', async () => (await ui.dialog().getByText('Last look:').count()) === 7);
+    assert.equal(await ui.dialog().getByText('Nothing is wrong').count(), 3);
+    await press(ui, 'Send a test');
+    await until('the test', async () => (await notices(app)).length === 1);
+    assert.equal((await notices(app))[0].title, 'Notifications work');
+    await app.evaluate(() => { globalThis.notices.length = 0; });
     await ui.shot('81-background-on');
     await quiet();
     assert.deepEqual(await notices(app), []);
@@ -92,6 +101,19 @@ export async function background(open) {
     await until('the window is back', async () => (await visible(app))[0] === true);
     assert.equal(await page.locator('dialog[open]').count(), 0, 'the settings may not stand over the page');
     await ui.shot('82-background-page');
+    await ui.btn('Notifications. There are new ones.', true).click();
+    await page.locator('.bell-menu').getByText('Wrong now').waitFor();
+    await ui.shot('83-bell');
+    await page.locator('.bell-menu').getByRole('button', { name: 'Tunnel down: home-server' }).click();
+    await ui.btn('Notifications', true).waitFor();
+
+    // A new deployment and a Worker with errors, in one message.
+    mock.db.projects[0].canonical_deployment = { ...mock.db.deployments[0], id: 'made-up-new' };
+    mock.db.failing = ['api-gateway'];
+    await later(app, 6 * MINUTE);
+    await until('the second notification', async () => (await notices(app)).length === 2);
+    const { title, body } = (await notices(app))[1];
+    assert.deepEqual({ title, body }, { title: '2 things happened at Cloudflare', body: 'Worker keeps failing: api-gateway\nNew version is live: acme-docs' });
 
     await closeWindow(app);
     await menu(app, 'Look for a new version');
@@ -134,19 +156,19 @@ export async function background(open) {
     // Another login: nothing more of the one before.
     const { logins } = await page.evaluate(() => window.slopflare.auth.status());
     await page.evaluate((token) => { void window.slopflare.auth.connect(token); }, OTHER_TOKEN);
-    await until('the old notification is taken away', () => app.evaluate(() => globalThis.gone === 1));
+    await until('the old notifications are taken away', () => app.evaluate(() => globalThis.gone === 3));
     const from = mock.log.length;
     server.status = 'healthy';
     await later(app, 40 * MINUTE);
     await until('a look with the other login', async () => mock.log.slice(from).some((r) => r.path.endsWith('/cfd_tunnel')));
     assert.ok(mock.log.slice(from).every((r) => r.headers.authorization !== `Bearer ${TOKEN}`), 'the login before is not watched any more');
-    assert.equal((await notices(app)).length, 1);
+    assert.equal((await notices(app)).length, 2);
     await page.waitForFunction(() => document.querySelector('h1'));
     await page.evaluate((id) => { void window.slopflare.auth.use(id); }, logins[0].id);
     await until('a look with the first login', async () => (await page.evaluate(async () => (await window.slopflare.background.state()).looks.tunnels?.wrong).catch(() => null))?.length === 1);
 
-    assert.deepEqual(JSON.parse(readFileSync(settings, 'utf8')), { tray: true, notify: { builds: true, tunnels: true, nameservers: true, certificates: true } });
-    assert.ok(!/example\.com|home-server|api-gateway|mock-/.test(readFileSync(join(profile, 'watch.json'), 'utf8')), 'no names and no tokens in the file');
+    assert.deepEqual(JSON.parse(readFileSync(settings, 'utf8')), { tray: true, notify: { deploys: true, alerts: false, builds: true, errors: true, sites: true, tunnels: true, certificates: true, nameservers: true, renewals: false } });
+    assert.ok(!/example\.com|home-server|api-gateway|acme-docs|mock-/.test(readFileSync(join(profile, 'watch.json'), 'utf8')), 'no names and no tokens in the file');
     assert.deepEqual(ui.problems, []);
     const quit = ended(app);
     await menu(app, 'Quit');

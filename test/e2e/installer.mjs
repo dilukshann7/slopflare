@@ -43,7 +43,7 @@ writeFileSync(join(data, 'marker.txt'), 'kept');
 writeFileSync(join(program, 'resources/app-update.yml'), `provider: generic\nurl: http://127.0.0.1:${server.address().port}\nupdaterCacheDirName: slopflare-updater\n`);
 const { page, ended } = await start(exe);
 await page.getByRole('button', { name: 'Settings', exact: true }).click();
-await page.getByRole('tab', { name: 'Tray and notifications' }).click();
+await page.getByRole('tab', { name: 'Tray and start' }).click();
 await page.getByRole('switch', { name: 'Keep Slopflare in the tray when the window is closed' }).click();
 await page.getByRole('switch', { name: 'Start with Windows' }).click();
 await until('it starts with Windows', () => autostart().includes('--in-tray'), 20);

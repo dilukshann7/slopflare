@@ -17,9 +17,11 @@ function cloudflare(lists: Record<string, unknown>) {
   const asked: { at: number; path: string; query: ApiRequest['query'] }[] = [];
   const request = vi.fn(async (req: ApiRequest, _token?: string, cancel?: AbortSignal) => {
     asked.push({ at: Date.now(), path: req.path, query: req.query });
-    expect(req.method ?? 'GET').toBe('GET');
-    const found = lists[req.path];
-    const answer = typeof found === 'function' ? await found(req.query) : found;
+    // Statistics are asked for with POST. Nothing else may be.
+    if (req.path === '/graphql') expect(req).toMatchObject({ method: 'POST', body: { query: expect.stringMatching(/^query \w+\(/) } });
+    else expect(req.method ?? 'GET').toBe('GET');
+    const found = req.path === '/graphql' ? lists[/^query (\w+)/.exec((req.body as { query: string }).query)![1]] : lists[req.path];
+    const answer = typeof found === 'function' ? await found(req.path === '/graphql' ? (req.body as { variables: object }).variables : req.query) : found;
     cancel?.throwIfAborted();
     if (answer && typeof answer === 'object' && 'ok' in answer) return answer;
     if (!Array.isArray(answer)) return { ok: true, status: 200, ms: 1, errors: [], result: answer };
@@ -209,13 +211,136 @@ describe('what is told', () => {
   });
 });
 
+describe('news and statistics', () => {
+  const ON = { account: 'acc-a' };
+  it('tells once what is live, of Pages and of Workers, and never calls it wrong', async () => {
+    const PAGES = '/accounts/acc-a/pages/projects', SCRIPTS = '/accounts/acc-a/workers/scripts';
+    const project = (id: string, message?: string) => ({ id: 'p1', name: 'docs', canonical_deployment: { id, deployment_trigger: { metadata: { branch: 'main', commit_message: message } } } });
+    const cf = cloudflare({ '/accounts': [A], [PAGES]: [project('d1'), { id: 'p2', name: 'empty', canonical_deployment: null }], [SCRIPTS]: [{ id: 'api', tag: 't1', etag: 'e1', last_deployed_from: 'wrangler' }] });
+    const { watch, told, pass, file } = app();
+    void watch.set(only('deploys'));
+    watch.begin('one', cf.client, ['one']);
+    await pass(5 * MINUTE);
+    expect([told, watch.looks.deploys]).toEqual([[], expect.objectContaining({ wrong: [], some: true })]);
+    cf.lists[PAGES] = [project('d2', 'Shorter menu\n\nMore'), { id: 'p2', name: 'empty', canonical_deployment: null }];
+    await pass(6 * MINUTE);
+    // New settings alone do not change the code.
+    cf.lists[SCRIPTS] = [{ id: 'api', tag: 't1', etag: 'e1', modified_on: 'later' }];
+    await pass(5 * MINUTE);
+    cf.lists[SCRIPTS] = [{ id: 'api', tag: 't1', etag: 'e2', last_deployed_from: 'wrangler' }, { id: 'new', tag: 't2', etag: 'n1' }];
+    await pass(HOUR);
+    expect(told).toEqual([
+      { title: 'New version is live: docs', body: 'Shorter menu (branch main)', target: { ...ON, page: ['pages', 'docs'] } },
+      { title: '2 new versions', body: 'api, new', target: { ...ON, page: ['workers'] } },
+    ]);
+    expect(watch.looks.deploys!.wrong).toEqual([]);
+    expect(JSON.stringify(file.memory)).not.toMatch(/docs|api|menu/);
+  });
+
+  it('asks only once for lists that two kinds need', async () => {
+    const cf = cloudflare({ '/accounts': [A], '/accounts/acc-a/pages/projects': [], '/accounts/acc-a/workers/scripts': [] }), { watch, pass } = app();
+    void watch.set(only('deploys', 'builds'));
+    watch.begin('one', cf.client, ['one']);
+    await pass(MINUTE);
+    expect([cf.count('/accounts/acc-a/pages/projects'), cf.count('/accounts/acc-a/workers/scripts')]).toEqual([1, 1]);
+  });
+
+  it('tells about a Worker that keeps failing, not about a few errors', async () => {
+    const answer = (scripts: [string, number, number][]) => ({ data: { viewer: { accounts: [{ scripts: scripts.map(([scriptName, requests, errors]) => ({ dimensions: { scriptName }, sum: { requests, errors } })) }] } } });
+    const cf = cloudflare({ '/accounts': [A], WatchWorkers: answer([['api', 1000, 60], ['cron', 3, 3]]) }), { watch, told, pass, file } = app();
+    void watch.set(only('errors'));
+    watch.begin('one', cf.client, ['one']);
+    await pass(5 * MINUTE);
+    expect(watch.looks.errors!.wrong).toEqual([]);
+    cf.lists.WatchWorkers = (variables: Record<string, string>) => {
+      expect(variables.account).toBe('acc-a');
+      expect(Date.parse(variables.until) - Date.parse(variables.since)).toBe(15 * MINUTE);
+      return answer([['api', 2000, 1204], ['cron', 3, 3]]);
+    };
+    await pass(6 * MINUTE);
+    expect(told).toEqual([{ title: 'Worker keeps failing: api', body: '1,204 of 2,000 requests failed in the last 15 minutes.', target: { ...ON, page: ['workers', 'api', 'logs'] } }]);
+    expect(watch.looks.errors!.wrong).toEqual(['api']);
+    await pass(5 * HOUR);
+    expect(told).toHaveLength(1);
+    expect(JSON.stringify(file.memory)).not.toContain('api');
+  });
+
+  it('tells about websites with server errors, ten domains at a time', async () => {
+    const zones = Array.from({ length: 12 }, (_, i) => ({ id: `z${i}`, name: `z${i}.example`, status: i === 11 ? 'pending' : 'active', account: A }));
+    let bad: string[] = [];
+    const asked: string[][] = [];
+    const cf = cloudflare({ '/zones': zones, WatchSites: ({ zones: ids }: { zones: string[] }) => {
+      asked.push(ids);
+      return { data: { viewer: { zones: ids.map((zoneTag) => ({ zoneTag, all: [{ count: 80 }], failed: bad.includes(zoneTag) ? [{ count: 20 }] : [] })) } } };
+    } });
+    const { watch, told, pass } = app();
+    void watch.set(only('sites'));
+    watch.begin('one', cf.client, ['one']);
+    await pass(5 * MINUTE);
+    expect(asked[0]).toHaveLength(10);
+    expect(asked[1]).toEqual(['z10']);
+    bad = ['z10'];
+    await pass(6 * MINUTE);
+    expect(told).toEqual([{ title: 'Website has errors: z10.example', body: 'About 20 of 80 requests in the last 15 minutes got a server error.', target: { ...ON, page: ['zones', 'z10'] } }]);
+  });
+
+  it('understands when statistics are refused, although the answer looks fine', async () => {
+    const cf = cloudflare({ '/accounts': [A], WatchWorkers: { ok: true, status: 200, ms: 1, errors: [{ message: 'not authorized for that account' }], result: { data: null } } }), { watch, pass } = app();
+    void watch.set(only('errors'));
+    watch.begin('one', cf.client, ['one']);
+    await pass(HOUR);
+    expect(cf.count('/graphql')).toBe(1);
+    expect(watch.looks.errors).toMatchObject({ some: false, refused: [{ needs: 'Account Analytics' }] });
+  });
+
+  it('passes on alerts from Cloudflare, once for all who got them, and forgets old ones', async () => {
+    const HISTORY = '/accounts/acc-a/alerting/v3/history';
+    const alert = (id: string, sent: string, name = 'Attack') => ({ id, policy_id: 'p1', name, description: 'Somebody attacks example.com', sent, mechanism: id });
+    const cf = cloudflare({ '/accounts': [A], [HISTORY]: [alert('a', '2026-11-30T10:00:05Z')] }), { watch, told, pass, file } = app();
+    void watch.set(only('alerts'));
+    watch.begin('one', cf.client, ['one']);
+    await pass(5 * MINUTE);
+    expect(told).toEqual([]);
+    cf.lists[HISTORY] = [alert('b', '2026-12-01T08:05:01Z'), alert('c', '2026-12-01T08:05:03Z')];
+    await pass(6 * MINUTE);
+    expect(told).toEqual([{ title: 'Cloudflare: Attack', body: 'Somebody attacks example.com', target: { ...ON, page: ['notifications', 'history'] } }]);
+    expect(Object.keys(file.memory.one.alerts!['acc-a'].known)).toHaveLength(1);
+    await pass(HOUR);
+    expect([told.length, watch.looks.alerts!.wrong]).toEqual([1, []]);
+  });
+
+  it('tells about registered domains that end without a renewal', async () => {
+    const domain = (name: string, days: number, auto_renew: boolean) => ({ domain_name: name, expires_at: inDays(days), auto_renew });
+    const cf = cloudflare({ '/accounts': [A], '/accounts/acc-a/registrar/registrations': [domain('kept.example', 5, true), domain('far.example', 200, false), domain('soon.example', 31, false)] }), { watch, told, pass } = app();
+    void watch.set(only('renewals'));
+    watch.begin('one', cf.client, ['one']);
+    await pass(12 * HOUR);
+    expect(told).toEqual([]);
+    await pass(2 * DAY);
+    expect(told.map((n) => n.title)).toEqual(['Domain expires in 30 days: soon.example']);
+    expect(told[0].target.page).toEqual(['registrar']);
+  });
+
+  it('does not call it a problem when something new is live', async () => {
+    const PAGES = '/accounts/acc-a/pages/projects';
+    const cf = cloudflare({ '/accounts': [A], [PAGES]: [{ id: 'p1', name: 'docs', canonical_deployment: { id: 'd1' } }], '/accounts/acc-a/workers/scripts': [], [TUNNELS]: [tunnel('office', 'healthy')] }), { watch, told, pass } = app();
+    void watch.set(only('deploys', 'tunnels'));
+    watch.begin('one', cf.client, ['one']);
+    await pass(5 * MINUTE);
+    Object.assign(cf.lists, { [PAGES]: [{ id: 'p1', name: 'docs', canonical_deployment: { id: 'd2' } }], [TUNNELS]: [tunnel('office', 'down')] });
+    await pass(6 * MINUTE);
+    expect(told.map((n) => [n.title, n.body])).toEqual([['2 things happened at Cloudflare', 'Tunnel down: office\nNew version is live: docs']]);
+  });
+});
+
 describe('how Cloudflare is asked', () => {
   const zones = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `z${i}`, name: `z${i}.example`, status: 'active', account: A, plan: { legacy_id: 'enterprise' } }));
 
   it('stays far below the limit, whatever there is to look at', async () => {
     const lists: Record<string, unknown> = { '/accounts': [A, B], '/zones': zones(300) };
     for (const { id } of zones(300)) Object.assign(lists, { [`/zones/${id}/ssl/certificate_packs`]: [], [`/zones/${id}/custom_certificates`]: [] });
-    for (const { id } of [A, B]) Object.assign(lists, { [`/accounts/${id}/cfd_tunnel`]: [], [`/accounts/${id}/pages/projects`]: Array.from({ length: 400 }, (_, i) => ({ id: `${i}`, name: `${i}` })), [`/accounts/${id}/workers/scripts`]: [] });
+    for (const { id } of [A, B]) Object.assign(lists, { [`/accounts/${id}/cfd_tunnel`]: [], [`/accounts/${id}/pages/projects`]: Array.from({ length: 400 }, (_, i) => ({ id: `${i}`, name: `${i}` })), [`/accounts/${id}/workers/scripts`]: [], [`/accounts/${id}/alerting/v3/history`]: [], [`/accounts/${id}/registrar/registrations`]: [] });
+    Object.assign(lists, { WatchWorkers: { data: { viewer: { accounts: [] } } }, WatchSites: { data: { viewer: { zones: [] } } } });
     const cf = cloudflare(lists), { watch, pass, file } = app();
     void watch.set(only(...WATCHED));
     watch.begin('one', cf.client, ['one']);

@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Background, desktop, IN_TRAY, type Desktop } from '../../src/main/background';
+import { WATCHED } from '../../src/main/watch';
 
 const os = vi.hoisted(() => ({ trays: [] as { menu: { label?: string; click?: () => void }[]; gone: boolean; click: () => void }[], login: { openAtLogin: false } as Record<string, unknown>, notifications: 0, activator: '', packaged: false }));
 vi.mock('electron', () => ({
@@ -30,7 +31,7 @@ beforeEach(() => { folder = mkdtempSync(join(tmpdir(), 'slopflare-background-'))
 afterEach(() => { vi.useRealTimers(); rmSync(folder, { recursive: true, force: true }); });
 
 const file = () => join(folder, 'background.json');
-const OFF = { builds: false, tunnels: false, certificates: false, nameservers: false };
+const OFF = Object.fromEntries(WATCHED.map((kind) => [kind, false]));
 function made(own: Desktop | null = { autostart: false, show: () => () => {} }) {
   const tools = { desktop: own ?? undefined, folder, open: vi.fn(), update: vi.fn(), quit: vi.fn(), send: vi.fn() };
   return { tools, background: new Background(tools) };
@@ -40,7 +41,7 @@ describe('background', () => {
   it('does nothing until something is turned on', () => {
     vi.useFakeTimers();
     const { background } = made();
-    expect(background.state).toEqual({ installed: true, tray: false, autostart: false, notify: OFF, looks: {} });
+    expect(background.state).toEqual({ installed: true, tray: false, autostart: false, notify: OFF, looks: {}, recent: [] });
     expect([os.trays.length, vi.getTimerCount(), os.notifications]).toEqual([0, 0, 0]);
     expect(() => readFileSync(file())).toThrow();
     background.set('builds', true);
@@ -134,6 +135,13 @@ describe('background', () => {
     status = 'down';
     await vi.advanceTimersByTimeAsync(7 * 60_000);
     expect(show).toHaveBeenCalledTimes(1);
+    // The bell has it as well, without the page.
+    const [told] = background.state.recent;
+    expect(background.state.recent).toEqual([{ id: 1, at: expect.any(Number), title: 'Tunnel down: office', body: expect.any(String) }]);
+    background.openTold(told.id);
+    background.openTold('nothing');
+    expect(background.takePage()).toEqual({ account: 'acc', page: ['tunnels', 't1'] });
+    tools.open.mockClear();
     click();
     expect(tools.open).toHaveBeenCalledTimes(1);
     expect(tools.send).toHaveBeenCalledWith('background:wanted');
@@ -145,8 +153,22 @@ describe('background', () => {
     expect(closed).not.toHaveBeenCalled();
     background.begin('two', client, ['one', 'two']);
     expect(closed).toHaveBeenCalledTimes(1);
+    expect(background.state.recent).toEqual([]);
     expect([background.takePage(), background.takeSection(), background.takeSection()]).toEqual([undefined, 'updates', undefined]);
     background.end();
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('shows a notification to try it, and says why Windows does not', async () => {
+    let shown = (_error?: string) => {};
+    const { background } = made({ autostart: false, show: (_notice, _click, done) => { shown = done!; return () => {}; } });
+    const fine = background.test();
+    shown();
+    await expect(fine).resolves.toBeUndefined();
+    const refused = background.test();
+    shown('Settings prevent it');
+    await expect(refused).rejects.toThrow(/Allow it in the Windows settings.*Settings prevent it/);
+    expect(background.state.recent).toEqual([]);
+    expect(() => made(null).background.test()).toThrow('installed');
   });
 });
