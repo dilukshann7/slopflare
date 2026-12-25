@@ -4,6 +4,7 @@ import { createPortal } from 'react-dom';
 import { SECTIONS } from '../data/resources';
 import { useAccount } from '../lib/account';
 import { bridge, CfError, copy, explain } from '../lib/api';
+import { startOf } from '../lib/focus';
 import { dateTime } from '../lib/format';
 import { go, useRoute } from '../lib/route';
 import { permissionName } from '../lib/token';
@@ -246,9 +247,7 @@ export function Dialog({ title, onClose, children, footer, wide, onSubmit, stay 
     const dialog = ref.current!;
     const opener = document.activeElement as HTMLElement | null;
     dialog.showModal();
-    // Start in the first field. Without one, start on Cancel rather than on the action.
-    const field = '.dialog-body :is(input, select, textarea):not(:disabled, [type="checkbox"])';
-    (dialog.querySelector<HTMLElement>(field) ?? dialog.querySelector<HTMLElement>('.dialog-foot button'))?.focus();
+    startOf(dialog)?.focus();
     return () => {
       // The browser gives the focus back only if the dialog is closed before React removes it.
       dialog.close();

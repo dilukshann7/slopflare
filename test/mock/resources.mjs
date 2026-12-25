@@ -20,6 +20,14 @@ function invent(def, n) {
 
 const merge = (target, patch) => { for (const [k, v] of Object.entries(patch ?? {})) target[k] = v && typeof v === 'object' && !Array.isArray(v) && target[k] && typeof target[k] === 'object' ? merge({ ...target[k] }, v) : v; return target; };
 
+/** Access makes a secret when SCIM is turned on for a login method. Only that answer has it, later ones show stars. */
+function withScim(row, before) {
+  if (!row.scim_config?.enabled) return row;
+  const scim_config = { ...row.scim_config, scim_base_url: `https://acme.cloudflareaccess.com/scim/${row.id}`, secret: '*'.repeat(40) };
+  row.scim_config = scim_config;
+  return before?.scim_config?.enabled ? row : { ...row, scim_config: { ...scim_config, secret: 'made-up-scim-secret' } };
+}
+
 export function resourceStore() {
   const store = new Map();
   // IP access rules have the same path in an account and in a domain.
@@ -44,6 +52,7 @@ export function resourceStore() {
       if (def.create && method === (def.create.method ?? 'POST') && rel === (def.create.path ?? def.path)) {
         const made = (def.create.prepare && !Array.isArray(body) && def.create.path ? (body.append ?? []) : Array.isArray(body) ? body : [body ?? {}]).map((b) => { const row = { ...invent(def, rows.length + 5), ...b }; if (getPath(b, def.key) === undefined) setPath(row, def.key, hex(`${def.path} new ${rows.length} ${JSON.stringify(b)}`)); return row; });
         rows.unshift(...made);
+        if (def.id === 'login-methods') { made[0].scim_config = { ...body?.scim_config }; return { result: withScim(made[0]) }; }
         const shown = structuredClone(made[0] ?? {});
         for (const [p] of def.create.reveal ?? []) if (getPath(shown, p) === undefined) setPath(shown, p, `made-up-${p.replace(/\W/g, '-')}-value`);
         return { result: shown };
@@ -60,7 +69,7 @@ export function resourceStore() {
           if (method === 'GET') return { result: row };
           if (method === 'DELETE') { rows.splice(at, 1); return { result: { id: key } }; }
           // PUT replaces the item, so a property that the app forgets to send really disappears.
-          if (method === 'PUT') { const next = structuredClone(body ?? {}); if (getPath(next, def.key) === undefined) setPath(next, def.key, getPath(row, def.key)); rows[at] = next; return { result: next }; }
+          if (method === 'PUT') { const next = structuredClone(body ?? {}); if (getPath(next, def.key) === undefined) setPath(next, def.key, getPath(row, def.key)); rows[at] = next; return { result: def.id === 'login-methods' ? withScim(next, row) : next }; }
           if (method === 'PATCH' || method === 'POST') { merge(row, body); return { result: row }; }
         }
         const action = def.actions?.find((a) => (a.method ?? 'POST') === method && a.path.split('/').slice(1).join('/') === rest.join('/'));

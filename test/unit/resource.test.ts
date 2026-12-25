@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { createBody, editBody, fillPath, formProblem, getPath, setPath, toCsv, toForm, toggleBody, visible, type Field, type Form, type Resource, type Row } from '../../src/renderer/src/lib/resource';
+import { CloudflareClient } from '../../src/main/client';
+import { SECTIONS } from '../../src/renderer/src/data/resources';
+import { createBody, editBody, fillPath, formProblem, getPath, revealed, setPath, toCsv, toForm, toggleBody, visible, type Field, type Form, type Resource, type Row } from '../../src/renderer/src/lib/resource';
+import { startMock, TOKEN } from '../mock/server.mjs';
 
 const field = (path: string, more: Partial<Field> = {}): Field => ({ path, label: path, ...more });
 
@@ -173,6 +176,37 @@ describe('toggleBody', () => {
   it('uses the values of the definition for both directions', () => {
     const d = def({ path: 'state', label: 'On', on: 'enabled', off: 'disabled' }, {});
     expect([toggleBody(row, d, true), toggleBody(row, d, false)]).toEqual([{ state: 'enabled' }, { state: 'disabled' }]);
+  });
+});
+
+describe('values that Cloudflare shows once', () => {
+  const write = { reveal: [['id', 'Key ID'], ['secret', 'Key', 'key.txt']] as [string, string, string?][] };
+  it('are shown with what belongs to them', () => {
+    expect(revealed({ id: 'a', secret: 's' }, write)).toEqual([['Key ID', 'a', undefined], ['Key', 's', 'key.txt']]);
+    expect(revealed({ secret: 's' }, write)).toEqual([['Key', 's', 'key.txt']]);
+  });
+  it('are not shown without the secret itself', () => {
+    for (const answer of [{ id: 'a' }, { id: 'a', secret: null }, { id: 'a', secret: '' }, { id: 'a', secret: '*'.repeat(40) }, null, undefined]) expect(revealed(answer, write)).toEqual([]);
+    expect(revealed({ secret: 's' }, {})).toEqual([]);
+  });
+
+  it('include the SCIM secret of a login method, in the answer that turns SCIM on', async () => {
+    const mock = await startMock();
+    try {
+      const { path, edit, create } = SECTIONS.access.find((r) => r.id === 'login-methods')!;
+      const client = new CloudflareClient(() => TOKEN, mock.base), all = `/accounts/${mock.db.accounts[0].id}/${path}`;
+      const list = async () => (await client.request<Row[]>({ path: all })).result!;
+      const row = (await list()).find((r) => r.name === 'Suppliers')!;
+      const save = async (change: Row) => revealed((await client.request({ method: 'PUT', path: `${all}/${row.id}`, body: { ...row, ...change } })).result, edit!);
+      expect(await save({ name: 'Partners' })).toEqual([]);
+      expect((await save({ scim_config: { enabled: true } })).map(([label, value]) => [label, value.replace(row.id, 'ID')])).toEqual([['SCIM endpoint', 'https://acme.cloudflareaccess.com/scim/ID'], ['SCIM secret', 'made-up-scim-secret']]);
+      expect((await list()).find((r) => r.id === row.id)!.scim_config.secret).toMatch(/^\*+$/);
+      expect(await save({ name: 'Suppliers', scim_config: { enabled: true } })).toEqual([]);
+      const add = async (body: Row) => revealed((await client.request({ method: 'POST', path: all, body })).result, create!).length;
+      expect([await add({ type: 'oidc', name: 'a', config: {}, scim_config: { enabled: true } }), await add({ type: 'onetimepin', name: 'b', config: {} })]).toEqual([2, 0]);
+    } finally {
+      mock.close();
+    }
   });
 });
 

@@ -1,5 +1,5 @@
 import { Plus } from 'lucide-react';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { call, useAction } from '../lib/api';
 import { createRequest } from '../lib/csr';
 import { createBody, type Field, type Form, type Resource, type Row } from '../lib/resource';
@@ -28,14 +28,17 @@ export async function issue(def: Resource, form: Form, send: (body: Row) => Prom
 /** A list of origin or client certificates, where the app can make the private key. Cloudflare's API only signs. */
 export function CertificateList({ def, zone }: { def: Resource; zone: Zone }) {
   const { key, resolve } = useResource(def, zone);
-  const [open, setOpen] = useState(false);
+  /** Each window is another one, because an answer can arrive after its window was closed. */
+  const [open, setOpen] = useState<object | null>(null);
+  const showing = useRef(open);
+  showing.current = open;
   const [made, setMade] = useState<Revealed[]>([]);
   // Returns nothing, because results of an action are kept for a while.
-  const create = useAction(async (form: Form) => setMade(await issue(def, form, async (body) => (await call<Row>({ method: 'POST', path: resolve(def.path), body })).result)), { success: 'Certificate added', refresh: [key], needs: def.needs, inline: true, onDone: () => setOpen(false) });
+  const create = useAction(async ({ form }: { form: Form; window: object }) => setMade(await issue(def, form, async (body) => (await call<Row>({ method: 'POST', path: resolve(def.path), body })).result)), { success: 'Certificate added', refresh: [key], needs: def.needs, inline: ({ window }) => showing.current === window, onDone: ({ window }) => setOpen((now) => (now === window ? null : now)) });
   return (
     <>
-      <ResourceCard def={{ ...def, create: undefined }} zone={zone} toolbar={<Button kind="primary" onClick={() => setOpen(true)}><Plus size={15} /> Add certificate</Button>} />
-      {open && <FormDialog title="Add certificate" action="Add" mode="create" json={false} fields={certificateFields(def)} body={(form) => form} send={(form) => create.mutateAsync(form as Form)} onClose={() => setOpen(false)} />}
+      <ResourceCard def={{ ...def, create: undefined }} zone={zone} toolbar={<Button kind="primary" onClick={() => setOpen({})}><Plus size={15} /> Add certificate</Button>} />
+      {open && <FormDialog title="Add certificate" action="Add" mode="create" json={false} fields={certificateFields(def)} body={(form) => form} send={(form) => create.mutateAsync({ form: form as Form, window: open })} onClose={() => setOpen(null)} />}
       {!!made.length && <RevealDialog title={made.length > 1 ? 'Save the certificate and its private key' : 'Certificate added'} values={made} onClose={() => setMade([])} />}
     </>
   );

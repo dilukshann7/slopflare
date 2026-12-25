@@ -1,4 +1,5 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient, type QueryKey } from '@tanstack/react-query';
+import { useEffect, useRef } from 'react';
 import type { ApiError, ApiRequest, ApiResponse, Bridge } from '../../../shared/types';
 import { toast } from '../ui/toast';
 import { CfError, explain, explainText } from './errors';
@@ -62,14 +63,23 @@ interface ActionOptions<V> {
   onDone?: (vars: V) => void;
   /** Permission for the change, as Cloudflare names it. */
   needs?: string;
-  /** The error is shown where the change was made, so no notice is needed as well. */
+  /** The error is shown where the change was made, so no notice is needed as well. If that window is closed before the answer arrives, the error becomes a notice, and `onDone` is left out: it would close the next window. */
   inline?: boolean | ((vars: V) => boolean);
+  /** What `useIsMutating` can look for. */
+  tag?: QueryKey;
 }
 
 /** Runs a change, refreshes the affected lists, and reports the outcome. A missing permission is explained here, once for everybody who shows the error. */
 export function useAction<V = void>(fn: (vars: V) => Promise<unknown>, options: ActionOptions<V> = {}) {
   const client = useQueryClient();
+  const here = useRef(true);
+  useEffect(() => {
+    here.current = true;
+    return () => { here.current = false; };
+  }, []);
+  const inline = (vars: V) => !!(typeof options.inline === 'function' ? options.inline(vars) : options.inline);
   return useMutation<unknown, Error, V>({
+    mutationKey: options.tag,
     mutationFn: async (vars) => {
       try {
         return await fn(vars);
@@ -80,11 +90,11 @@ export function useAction<V = void>(fn: (vars: V) => Promise<unknown>, options: 
     },
     onSuccess: async (_result, vars) => {
       if (options.success) toast.ok(typeof options.success === 'string' ? options.success : options.success(vars));
-      options.onDone?.(vars);
+      if (here.current || !inline(vars)) options.onDone?.(vars);
       await Promise.all((options.refresh ?? []).map((queryKey) => client.invalidateQueries({ queryKey })));
     },
     onError: (error, vars) => {
-      if (!(typeof options.inline === 'function' ? options.inline(vars) : options.inline)) toast.error(error.message);
+      if (!here.current || !inline(vars)) toast.error(error.message);
       // A part of the change may have worked. Forms show the error without waiting for this.
       for (const queryKey of options.refresh ?? []) void client.invalidateQueries({ queryKey });
     },

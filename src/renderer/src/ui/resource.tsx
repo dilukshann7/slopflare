@@ -1,4 +1,4 @@
-import { useQueryClient } from '@tanstack/react-query';
+import { useQueryClient, type QueryKey } from '@tanstack/react-query';
 import { ArrowDown, ArrowUp, BellOff, CircleStop, Download, Eraser, ExternalLink, Info, KeyRound, LogOut, Pause, Pencil, Play, Plus, RefreshCw, RotateCcw, Save, Send, Trash2, type LucideIcon } from 'lucide-react';
 import { useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { ApiRequest } from '../../../shared/types';
@@ -6,7 +6,7 @@ import { useAccount } from '../lib/account';
 import { bridge, call, copy, useAction, useApi } from '../lib/api';
 import { ago, bytes, dash, dateTime, num } from '../lib/format';
 import { useLeaveGuard } from '../lib/leave';
-import { changedSince, createBody, dropPath, editBody, fillPath, formProblem, getPath, sendsBack, toCsv, toForm, toggleBody, toggleWarning, visible, type Action, type Column, type Field as FieldDef, type Form, type Resource, type Row, type Source, type Write } from '../lib/resource';
+import { changedSince, createBody, dropPath, editBody, fillPath, formProblem, getPath, revealed, sendsBack, toCsv, toForm, toggleBody, toggleWarning, visible, type Action, type Column, type Field as FieldDef, type Form, type Resource, type Row, type Source, type Write } from '../lib/resource';
 import type { Zone } from '../lib/types';
 import { ask, Async, Badge, Button, Card, CopyButton, Dialog, Empty, Field, FormError, IconButton, SearchBox, Switch } from './kit';
 import { toast } from './toast';
@@ -27,14 +27,17 @@ async function load(def: Resource, path: string, query: ApiRequest['query']): Pr
   const read = (result: unknown) => {
     const rows = asRows(def.at ? getPath(result, def.at) : result);
     for (const path of def.hide ?? []) for (const row of rows) dropPath(row, path);
+    if (def.tidy) rows.forEach(def.tidy);
     return rows;
   };
   if (def.paging === 'none') return { rows: read((await call({ path, query })).result), more: false };
   const max = def.max ?? 5000;
   const per = def.perPage ?? 50;
+  // With a cursor, a page can be short or empty although more follow.
+  const last = 2 * Math.ceil(max / per);
   const rows: Row[] = [];
   let cursor: string | undefined;
-  for (let page = 1; rows.length < max; page++) {
+  for (let page = 1; rows.length < max && page <= last; page++) {
     const res = await call({ path, query: { ...query, per_page: per, ...(def.paging === 'cursor' ? { cursor } : { page }) } });
     const batch = read(res.result);
     rows.push(...batch);
@@ -46,7 +49,7 @@ async function load(def: Resource, path: string, query: ApiRequest['query']): Pr
       const done = info.total_pages !== undefined ? page >= info.total_pages : info.total_count !== undefined ? rows.length >= info.total_count : batch.length < per;
       if (done) return { rows, more: false };
     }
-    if (!batch.length) return { rows, more: false };
+    if (!batch.length && def.paging !== 'cursor') return { rows, more: false };
   }
   return { rows, more: true };
 }
@@ -362,7 +365,7 @@ interface Job {
 const editable = (def: Resource, row: Row) => !!def.edit && !!def.fields && (!def.edit.when || def.edit.when(row));
 
 /** List of one product, with everything that can be done to its items. */
-export function ResourceCard({ def, zone, parent, onOpen, toolbar }: { def: Resource; zone?: Zone; parent?: Row; /** Opens the item's own list. */ onOpen?: (key: string) => void; toolbar?: ReactNode }) {
+export function ResourceCard({ def, zone, parent, onOpen, toolbar, refresh = [] }: { def: Resource; zone?: Zone; parent?: Row; /** Opens the item's own list. */ onOpen?: (key: string) => void; toolbar?: ReactNode; /** What else a change here makes old. */ refresh?: QueryKey[] }) {
   const { key, resolve, query, reload } = useResource(def, zone);
   const [text, setText] = useState('');
   const [limit, setLimit] = useState(PAGE);
@@ -381,11 +384,11 @@ export function ResourceCard({ def, zone, parent, onOpen, toolbar }: { def: Reso
   });
   const run = useAction(async ({ req, write, title }: Job) => {
     const res = await call(await req());
-    const values = (write?.reveal ?? []).map(([path, label, fileName]): Revealed => [label, String(getPath(res.result, path) ?? ''), fileName]).filter(([, v]) => v);
+    const values = write ? revealed(res.result, write) : [];
     if (values.length) setReveal((old) => ({ id: (old?.id ?? 0) + 1, title: title ?? '', values }));
   }, {
     success: (v) => v.done,
-    refresh: [key],
+    refresh: [key, ...refresh],
     needs: def.needs,
     // The form shows the error itself, as long as it is still open.
     inline: (v) => !!v.dialog && v.dialog === showing.current,
@@ -537,7 +540,7 @@ export function ResourceCard({ def, zone, parent, onOpen, toolbar }: { def: Reso
           title={`Edit ${nameOf(def, dialog.row)}`} action="Save" mode="edit" fields={def.fields!} row={dialog.row}
           body={(form, picked) => { const body = editBody(def.fields!, form, dialog.row, def.edit!); return def.edit!.prepare ? def.edit!.prepare(body, { row: dialog.row, picked, zone, parent }) : body; }}
           confirm={def.edit!.confirm}
-          send={(body) => run.mutateAsync({ dialog, req: () => save(dialog.row, body), done: 'Changes saved' })}
+          send={(body) => run.mutateAsync({ dialog, req: () => save(dialog.row, body), write: def.edit!, title: `${cap(def.noun)} saved`, done: 'Changes saved' })}
           onClose={() => setDialog(null)}
         />
       )}

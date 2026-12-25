@@ -72,8 +72,14 @@ export interface Write {
   prepare?: (body: Row, ctx: { row?: Row; picked: Record<string, Row | undefined>; zone?: Row; parent?: Row }) => unknown;
   /** Send as multipart/form-data. */
   form?: boolean;
-  /** Values that Cloudflare shows only once. With a file name, the value can also be saved to a file. */
+  /** Values that Cloudflare shows only once. The last one is the secret, those before it belong to it. With a file name, the value can also be saved to a file. */
   reveal?: [path: string, label: string, fileName?: string][];
+}
+
+/** What has to be shown once from an answer. Nothing if the secret is missing or hidden behind stars, because Cloudflare repeats the rest every time. */
+export function revealed(result: unknown, { reveal = [] }: Write) {
+  const values = reveal.map(([path, label, fileName]): [label: string, value: string, fileName?: string] => [label, String(getPath(result, path) ?? ''), fileName]);
+  return /^\**$/.test(values.at(-1)?.[1] ?? '') ? [] : values.filter(([, value]) => value);
 }
 
 interface Asks {
@@ -114,6 +120,8 @@ export interface Resource {
   listPath?: string;
   /** Paths that are removed from every item as soon as it is loaded, for secrets that nobody needs to see. */
   hide?: string[];
+  /** Puts an item right as soon as it is loaded, where Cloudflare's answers name something differently than its requests. */
+  tidy?: (row: Row) => void;
   scope?: 'account' | 'zone';
   /** Path within the result that holds the items. */
   at?: string;
