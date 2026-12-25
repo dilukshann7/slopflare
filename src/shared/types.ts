@@ -154,6 +154,21 @@ export interface TailEvent {
 
 export type TailMessage = { id: string } & ({ kind: 'event'; event: TailEvent } | { kind: 'open' } | { kind: 'closed'; error?: string });
 
+/** Where the app stands with its own new versions. */
+export interface UpdateState {
+  /** The version that is running. */
+  version: string;
+  /** Copies that were not installed do not update themselves. */
+  supported: boolean;
+  /** Looks for new versions without being asked. */
+  auto: boolean;
+  step: 'idle' | 'checking' | 'current' | 'available' | 'downloading' | 'ready';
+  /** The new version, if there is one. */
+  next?: string;
+  percent?: number;
+  error?: string;
+}
+
 export interface Bridge {
   auth: {
     status(): Promise<AuthStatus>;
@@ -188,6 +203,15 @@ export interface Bridge {
     onMessage(cb: (m: TailMessage) => void): () => void;
   };
   onUploadProgress(cb: (p: UploadProgress) => void): () => void;
+  updates: {
+    state(): Promise<UpdateState>;
+    check(): Promise<UpdateState>;
+    download(): Promise<UpdateState>;
+    /** Closes the app, installs the new version and opens it. Resolves to false if the user keeps the app open for an upload. */
+    install(): Promise<boolean>;
+    setAuto(on: boolean): Promise<UpdateState>;
+    onChange(cb: (state: UpdateState) => void): () => void;
+  };
   openExternal(url: string): Promise<void>;
   /** A secret stays out of the clipboard history of Windows. */
   copy(text: string, secret?: boolean): Promise<void>;

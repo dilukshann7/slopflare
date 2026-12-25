@@ -20,7 +20,7 @@
     "test": "vitest run --dir test/unit",
     "test:e2e": "node test/e2e/run.mjs",
     "test:pages": "node test/e2e/pages.mjs",
-    "dist": "electron-vite build && electron-builder --win",
+    "dist": "electron-vite build && electron-builder --win --publish never",
     "icon": "node scripts/build-icon.mjs",
     "notices": "node scripts/build-notices.mjs"
   },
@@ -39,6 +39,7 @@
     "codemirror": "^6.0.2",
     "electron": "^45.8.2",
     "electron-builder": "^26.18.0",
+    "electron-updater": "^6.8.11",
     "electron-vite": "^6.0.0",
     "lucide-react": "^1.96.0",
     "playwright-core": "^1.66.1",
@@ -91,6 +92,16 @@
       "enableNodeCliInspectArguments": false,
       "onlyLoadAppFromAsar": true,
       "enableEmbeddedAsarIntegrityValidation": true
+    },
+    "publish": {
+      "provider": "github",
+      "owner": "dilukshann7",
+      "repo": "slopflare"
+    }
+  },
+  "overrides": {
+    "electron-updater": {
+      "semver": "^7.8.6"
     }
   }
 }

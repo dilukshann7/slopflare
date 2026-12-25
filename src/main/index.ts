@@ -1,4 +1,5 @@
 import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, net, shell, type IpcMainInvokeEvent } from 'electron';
+import electronUpdater from 'electron-updater';
 import { randomUUID } from 'node:crypto';
 import { createWriteStream, readFileSync, writeFileSync } from 'node:fs';
 import { readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
@@ -13,6 +14,7 @@ import { isPage, markAsDownloaded, safeName } from './files';
 import { typeOf } from './mime';
 import { sendWith } from './send';
 import { Tails } from './tail';
+import { Updates, type Updater } from './updates';
 import { closeQuestion, Uploads } from './uploads';
 import { Vault } from './vault';
 
@@ -29,6 +31,9 @@ let vault: Vault;
 let client: CloudflareClient;
 let tails: Tails;
 let uploads: Uploads;
+let updates: Updates;
+/** The user agreed already that uploads may stop. */
+let leaving = false;
 
 const boundsFile = () => join(app.getPath('userData'), 'window.json');
 
@@ -70,7 +75,7 @@ function createWindow() {
   win.once('ready-to-show', () => win?.show());
   win.on('close', (event) => {
     if (!win) return;
-    if (uploads.running && !mayStopUploads(win)) return event.preventDefault();
+    if (uploads.running && !leaving && !mayStopUploads(win)) return event.preventDefault();
     const { width, height } = win.getNormalBounds();
     try {
       writeFileSync(boundsFile(), JSON.stringify({ width, height, maximized: win.isMaximized() }));
@@ -324,6 +329,26 @@ async function uploadToR2(target: UploadTarget) {
   return { uploaded: files.length - failed, failed };
 }
 
+/** Only an installed app updates itself. Tests can name a file that says where their versions are, which installed apps ignore. */
+function updater(): Updater | undefined {
+  const config = !app.isPackaged && process.env.SLOPFLARE_UPDATE_CONFIG;
+  if (!app.isPackaged && !config) return undefined;
+  const { autoUpdater } = electronUpdater;
+  if (config) {
+    autoUpdater.updateConfigPath = config;
+    autoUpdater.forceDevUpdateConfig = true;
+  }
+  return autoUpdater as unknown as Updater;
+}
+
+/** The installer starts before the app closes, so the question about uploads has to come first. */
+function installUpdate() {
+  if (uploads.running && win && !mayStopUploads(win)) return false;
+  leaving = true;
+  updates.install();
+  return true;
+}
+
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
@@ -352,6 +377,9 @@ if (!app.requestSingleInstanceLock()) {
     tails = new Tails(client, base === DEFAULT_BASE, (message) => win?.webContents.send('tail:message', message));
     uploads = new Uploads({ client, send: sendWith((options) => net.request(options)), token: () => vault.token, tell: (upload) => win?.webContents.send('uploads:progress', upload) });
 
+    updates = new Updates(updater(), app.getVersion(), join(app.getPath('userData'), 'updates.json'), (state) => win?.webContents.send('updates:change', state));
+    updates.start();
+
     handle('auth:status', () => vault.status());
     handle('auth:connect', connect);
     handle('auth:disconnect', disconnect);
@@ -368,6 +396,11 @@ if (!app.requestSingleInstanceLock()) {
     handle('app:save-text', saveText);
     handle('tail:start', (accountId: string, script: string) => tails.start(accountId, script));
     handle('tail:stop', (id: string) => tails.stop(id));
+    handle('updates:state', () => updates.state);
+    handle('updates:check', () => updates.check());
+    handle('updates:download', () => updates.download());
+    handle('updates:install', installUpdate);
+    handle('updates:auto', (on: boolean) => updates.setAuto(on));
     handle('app:open-external', openExternal);
     handle('app:copy', copy);
     createWindow();

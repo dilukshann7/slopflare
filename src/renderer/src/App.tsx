@@ -40,6 +40,7 @@ import { Boundary } from './ui/boundary';
 import { HeroArt } from './ui/hero';
 import { ask, Button, Empty, ErrorBox, HeroSlot, IconButton } from './ui/kit';
 import { Logo } from './ui/logo';
+import { About } from './ui/updates';
 
 export function App() {
   const [auth, setAuth] = useState<AuthStatus | null>(null);
@@ -150,6 +151,7 @@ function Shell({ auth, onDisconnected }: { auth: AuthStatus; onDisconnected: (st
               ))}
             </select>
           )}
+          <About />
           <Refresh />
           <IconButton
             label={`Disconnect. ${auth.persisted ? `The token ending ${auth.hint} is stored encrypted for your Windows user.` : `The token ending ${auth.hint} could not be saved on this computer, so it is forgotten when you close the app.`}`}

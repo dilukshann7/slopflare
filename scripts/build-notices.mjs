@@ -4,7 +4,10 @@ import { join } from 'node:path';
 
 const root = join(import.meta.dirname, '..');
 /** Packages whose code or files are bundled. The others only build or test the app. */
-const BUNDLED = ['react', 'react-dom', '@tanstack/react-query', 'lucide-react', 'codemirror', '@codemirror/lang-javascript', '@codemirror/lang-sql', '@codemirror/state', '@codemirror/view', '@fontsource-variable/host-grotesk', '@fontsource-variable/jetbrains-mono'];
+const BUNDLED = ['react', 'react-dom', '@tanstack/react-query', 'lucide-react', 'codemirror', 'electron-updater', '@codemirror/lang-javascript', '@codemirror/lang-sql', '@codemirror/state', '@codemirror/view', '@fontsource-variable/host-grotesk', '@fontsource-variable/jetbrains-mono'];
+
+/** For packages that name the MIT license but come without its text. */
+const mit = (by) => `MIT License\n\nCopyright (c) ${by}\n\n${readFileSync(join(root, 'LICENSE'), 'utf8').split(/\r?\n\r?\n/).slice(2).join('\n\n')}`;
 
 const found = new Map();
 (function collect(names) {
@@ -12,8 +15,9 @@ const found = new Map();
     if (found.has(name)) continue;
     const dir = join(root, 'node_modules', name), pkg = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'));
     const file = readdirSync(dir).find((f) => /^(licen[cs]e|copying)/i.test(f));
-    if (!file) throw new Error(`${name} has no license file`);
-    found.set(name, { version: pkg.version, license: pkg.license, text: readFileSync(join(dir, file), 'utf8').trim() });
+    const by = typeof pkg.author === 'string' ? pkg.author.replace(/ <.*/, '') : pkg.author?.name;
+    if (!file && (pkg.license !== 'MIT' || !by)) throw new Error(`${name} has no license file`);
+    found.set(name, { version: pkg.version, license: pkg.license, text: (file ? readFileSync(join(dir, file), 'utf8') : mit(by)).trim() });
     collect(Object.keys(pkg.dependencies ?? {}).filter((d) => existsSync(join(root, 'node_modules', d))));
   }
 })(BUNDLED);

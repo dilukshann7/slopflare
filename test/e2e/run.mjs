@@ -9,11 +9,13 @@ import { open, shots } from './app.mjs';
 import { products, security } from './products.mjs';
 import { refusals } from './refusals.mjs';
 import { goTo, part, press } from './steps.mjs';
+import { updates } from './updates.mjs';
 
 const scenarios = {
   products,
   security,
   refusals,
+  updates,
 
   async connect(open) {
     const ui = await open({ connect: false });

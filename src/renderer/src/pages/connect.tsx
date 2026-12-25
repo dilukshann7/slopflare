@@ -6,6 +6,7 @@ import { byHand, tokenUrl, type Access } from '../lib/token';
 import { HeroArt } from '../ui/hero';
 import { Button, Dialog, Segmented } from '../ui/kit';
 import { Logo } from '../ui/logo';
+import { About } from '../ui/updates';
 import './entry.css';
 
 /** `notice` is what went wrong before this page was opened. */
@@ -33,7 +34,7 @@ export function Connect({ onConnected, notice }: { onConnected: (status: AuthSta
   return (
     <div className="connect">
       <div className="hero connect-art" data-tone="moss"><HeroArt tone="moss" cover /></div>
-      <div className="connect-bar"><Logo size={18} /> <b>Slopflare</b></div>
+      <div className="connect-bar"><Logo size={18} /> <b>Slopflare</b> <span className="grow" /><About /></div>
       <div className="connect-body">
         <header className="connect-lead">
           <h1>Connect your <b>Cloudflare account</b></h1>

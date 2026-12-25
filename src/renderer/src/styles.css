@@ -89,6 +89,13 @@ h3 { font-size: 14.5px; }
 .hero .btn.primary { background: #fff; color: var(--ink); backdrop-filter: none; }
 .hero .btn.primary:hover:not(:disabled) { background: #eef0e6; color: var(--ink); }
 
+/* New versions of the app itself. */
+.update-btn.btn, .hero .update-btn.btn { min-height: 34px; padding: 0 14px; border: 0; border-radius: 99px; background: #fff; color: var(--ink); font-size: 13px; backdrop-filter: none; font-variant-numeric: tabular-nums; }
+.update-btn.btn:hover:not(:disabled), .hero .update-btn.btn:hover:not(:disabled) { background: #eef0e6; color: var(--ink); }
+.update-bar { height: 6px; border-radius: 99px; background: var(--line); overflow: hidden; }
+.update-bar span { display: block; height: 100%; border-radius: inherit; background: var(--ink); transition: width var(--ease); }
+.setting.update-setting { margin: 0; padding: 14px 0 0; border-top: 1px solid var(--line); border-bottom: 0; }
+
 .hero-slot { padding: 2px 26px 16px; }
 .page-head { display: flex; align-items: flex-end; gap: 16px; min-height: 40px; animation: rise 220ms ease both; }
 .page-head .sub { margin-top: 6px; color: rgb(255 255 255 / 0.9); font-size: 13.5px; }
