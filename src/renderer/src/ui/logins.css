@@ -1,0 +1,42 @@
+/* The saved logins, in the menu at the top and on the connect page. */
+.logins { display: flex; flex-direction: column; gap: 2px; min-width: 0; margin: 0; padding: 0; list-style: none; }
+.login { display: flex; align-items: center; gap: 4px; min-width: 0; padding-right: 8px; border-radius: 13px; transition: background var(--ease); }
+.login:hover, .login:focus-within { background: var(--hover); }
+.login > .btn { min-height: 28px; padding: 0 12px; font-size: 12.5px; }
+.login > .icon-btn:hover:not(:disabled) { background: var(--panel); }
+.login-use { flex: 1; min-width: 0; display: flex; align-items: flex-start; gap: 8px; padding: 9px 4px 9px 10px; border: 0; border-radius: 13px; background: none; color: inherit; text-align: left; cursor: pointer; }
+.login-mark { flex: none; display: grid; place-items: center; width: 18px; height: 21px; color: var(--accent); }
+.login-name { display: block; font-weight: 500; }
+.login-note { display: flex; flex-wrap: wrap; gap: 0 10px; color: var(--ink-2); font-size: 12.5px; }
+.login-note [data-tone='bad'] { color: var(--bad-ink); }
+.login-note [data-tone='warn'] { color: var(--warn-ink); }
+
+/* The button at the top has the name of the login as soon as there are several. */
+.login-btn { position: relative; anchor-name: --logins; }
+.hero .login-btn.btn { min-height: 34px; max-width: 200px; padding: 0 14px 0 12px; font-size: 13px; font-weight: 400; }
+.login-btn.btn svg { flex: none; }
+.login-btn i { position: absolute; top: 1px; right: 1px; width: 9px; height: 9px; border-radius: 50%; background: var(--warn); }
+.login-btn i[data-tone='bad'] { background: var(--bad); }
+
+.login-menu { position: fixed; position-anchor: --logins; inset: auto; top: calc(anchor(bottom) + 9px); right: anchor(right); width: min(410px, calc(100vw - 40px)); max-height: calc(100vh - 80px); margin: 0; padding: 8px; border: 0; border-radius: 20px; background: var(--float); color: var(--ink); box-shadow: var(--shadow-float); overflow: hidden; -webkit-app-region: no-drag; }
+.login-menu:popover-open { display: flex; flex-direction: column; animation: rise 160ms ease both; }
+.login-menu .logins { overflow-y: auto; }
+.login-foot { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 8px; padding: 10px 4px 2px 10px; border-top: 1px solid var(--line); }
+
+/* The connect page. */
+dialog.connect-over { width: 100vw; max-width: none; height: 100vh; max-height: none; margin: 0; border-radius: 0; }
+.connect-back { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; margin: 0 0 14px -5px; padding: 0; border: 0; background: none; color: inherit; font-size: 14px; cursor: pointer; }
+.connect-back:hover { text-decoration: underline; text-underline-offset: 3px; }
+.connect-back:focus-visible { outline-color: currentColor; }
+.connect-saved { padding: 26px 22px 20px; border-bottom: 1px solid var(--line); }
+.connect-saved h2 { padding: 0 10px 6px; }
+.connect-saved .logins { max-height: 232px; overflow-y: auto; }
+.connect-unreadable { display: flex; align-items: flex-start; gap: 14px; margin: 24px 24px 0; }
+.connect-unreadable .btn { flex: none; }
+
+@media (max-width: 1080px) {
+  .hero .login-btn.btn { max-width: 132px; }
+  /* The names of the login and the account need the room. */
+  .hero-bar:has(.login-btn.btn) .brand span { display: none; }
+  .connect-saved { padding: 20px 16px 16px; }
+}

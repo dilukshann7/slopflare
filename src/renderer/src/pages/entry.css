@@ -15,9 +15,9 @@
 .connect-card { align-self: center; max-height: 100%; overflow-y: auto; border-radius: 28px; background: var(--panel); box-shadow: 0 24px 80px rgb(10 14 4 / 0.38); }
 .connect-card::-webkit-scrollbar-track { margin: 22px 0; }
 .connect-card ol { margin: 0; padding: 30px 32px 28px; list-style: none; display: flex; flex-direction: column; gap: 26px; }
-.connect-card li { display: grid; grid-template-columns: 30px minmax(0, 1fr); gap: 16px; }
-.connect-card li + li { padding-top: 26px; border-top: 1px solid var(--line); }
-.connect-card li > i { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; background: var(--accent-soft); color: #3f5c08; font-style: normal; font-weight: 600; }
+.connect-card ol > li { display: grid; grid-template-columns: 30px minmax(0, 1fr); gap: 16px; }
+.connect-card ol > li + li { padding-top: 26px; border-top: 1px solid var(--line); }
+.connect-card ol > li > i { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; background: var(--accent-soft); color: var(--accent-ink); font-style: normal; font-weight: 600; }
 .connect-card h2 { font-size: 18px; line-height: 30px; }
 .connect-card input { min-height: 42px; border-radius: 13px; }
 .connect-card input[aria-invalid='true'] { border-color: var(--bad); }
@@ -51,13 +51,13 @@ dialog.palette { width: min(660px, calc(100vw - 60px)); margin-top: 11vh; border
 .palette-item[aria-selected='true'] .palette-enter { visibility: visible; color: var(--ink-3); }
 .palette-none { padding: 34px 12px; text-align: center; color: var(--ink-2); overflow-wrap: anywhere; }
 .palette-foot { flex: none; display: flex; align-items: center; gap: 18px; padding: 11px 22px; border-top: 1px solid var(--line); background: var(--raised); color: var(--ink-2); font-size: 12.5px; white-space: nowrap; }
-.palette-foot kbd { background: #fff; color: var(--ink-2); }
+.palette-foot kbd { background: var(--control); color: var(--ink-2); }
 .palette-failed { margin-left: auto; }
 
 @media (max-width: 1080px) {
   .connect-body { grid-template-columns: minmax(0, 1fr) minmax(0, 500px); gap: 24px; padding: 0 20px 20px 26px; }
   .connect-bar { padding-left: 26px; }
   .connect-card ol { padding: 24px 24px 22px; gap: 20px; }
-  .connect-card li { gap: 12px; }
-  .connect-card li + li { padding-top: 20px; }
+  .connect-card ol > li { gap: 12px; }
+  .connect-card ol > li + li { padding-top: 20px; }
 }

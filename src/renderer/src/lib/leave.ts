@@ -1,5 +1,6 @@
 import { useEffect, useRef, type ReactNode, type RefObject } from 'react';
 import { ask } from '../ui/kit';
+import { bridge } from './api';
 import { go } from './route';
 
 /** Whether an address belongs to an item, in any of its tabs. */
@@ -17,6 +18,16 @@ interface Question {
   title: string;
   body: ReactNode;
   action: string;
+}
+
+const guards = new Set<() => Promise<boolean>>();
+/** A second try to close the window asks again, in place of the first question. */
+let closings = 0;
+
+/** Asks about everything unsaved before all pages close, for another login. Resolves to false if the user stays. */
+export async function mayLeave(): Promise<boolean> {
+  for (const agreed of [...guards]) if (!(await agreed())) return false;
+  return true;
 }
 
 /**
@@ -45,16 +56,24 @@ export function useLeaveGuard(unsaved: () => boolean, question: Question, closin
     const onUnload = (e: BeforeUnloadEvent) => {
       if (!latest.current.unsaved() || left.current) return;
       e.preventDefault();
+      const closing = ++closings;
       void ask(latest.current.closing).then((yes) => {
-        if (!yes) return;
+        if (!yes) {
+          if (closing === closings) void bridge.background.stay();
+          return;
+        }
         left.current = true;
         window.close();
       });
     };
+    // Does not remember the answer: the change of login may still fail, and then the text is there as before.
+    const agreed = async () => !latest.current.unsaved() || left.current || ask(latest.current.question);
+    guards.add(agreed);
     navigation.addEventListener('navigate', onNavigate);
     window.addEventListener('beforeunload', onUnload);
     return () => {
       gone = true;
+      guards.delete(agreed);
       navigation.removeEventListener('navigate', onNavigate);
       window.removeEventListener('beforeunload', onUnload);
     };
