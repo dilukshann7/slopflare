@@ -6,6 +6,7 @@ import { dateTime } from '../lib/format';
 import { changedSince, type Row } from '../lib/resource';
 import type { Zone } from '../lib/types';
 import { ask, Async, Button, Card, Dialog, Field, Switch } from '../ui/kit';
+import { CertificateAlerts } from './ct-alerts';
 import { Parts, type PartProps } from './zone-parts';
 import { SettingRow, SettingsGate, useSaveSetting, useSetting, type Setting, type SettingDef } from './zone-settings';
 
@@ -26,6 +27,7 @@ function Encryption({ zone }: { zone: Zone }) {
           </Card>
           <Card title="Certificates">
             <Universal zone={zone} />
+            <CertificateAlerts zone={zone} />
             <SettingRow zone={zone} def={ORIGIN_PULLS} blocked={mode === 'off' || mode === 'flexible' ? 'Has no effect in this encryption mode. It needs Full or Full (strict).' : undefined} />
           </Card>
         </div>
@@ -145,7 +147,9 @@ function Hsts({ zone }: { zone: Zone }) {
   );
 }
 
-function HstsDialog({ zone, now, onClose }: { zone: Zone; now: HstsValue; onClose: () => void }) {
+function HstsDialog({ zone, now: given, onClose }: { zone: Zone; now: HstsValue; onClose: () => void }) {
+  // As it was when the window opened, because it is loaded again meanwhile.
+  const [now] = useState(given);
   const [form, setForm] = useState<HstsValue>(() => (now.enabled ? now : { ...now, enabled: true, max_age: now.max_age || 6 * MONTH }));
   const set = (patch: HstsValue) => setForm((f) => ({ ...f, ...patch }));
   const seconds = form.max_age ?? 0;
@@ -174,7 +178,7 @@ function HstsDialog({ zone, now, onClose }: { zone: Zone; now: HstsValue; onClos
     save.mutate();
   };
   return (
-    <Dialog title="HTTP Strict Transport Security" onClose={onClose} onSubmit={submit} footer={<><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={save.isPending}>Save HSTS</Button></>}>
+    <Dialog title="HTTP Strict Transport Security" stay={save.isPending} onClose={() => { if (!save.isPending) onClose(); }} onSubmit={submit} footer={<><Button disabled={save.isPending} onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={save.isPending}>Save HSTS</Button></>}>
       <Toggle label="Send the HSTS header" hint="Only turn this on if HTTPS works everywhere on your site and will keep working." checked={!!form.enabled} onChange={(enabled) => set({ enabled })} />
       {form.enabled ? (
         <>
