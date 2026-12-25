@@ -1,30 +1,40 @@
-import { useQueryClient } from '@tanstack/react-query';
-import { Activity, AlarmClock, ArrowUpRight, Braces, Clock, Code2, Copy, Cpu, ExternalLink, Globe, Info, Lock, Pencil, Plus, Radio, Share2, Trash2, TriangleAlert, Zap, type LucideIcon } from 'lucide-react';
+import { AlarmClock, Activity, ArrowUpRight, Braces, Cpu, Globe, Info, Lock, Pencil, Plus, Share2, Trash2, TriangleAlert, Zap, type LucideIcon } from 'lucide-react';
 import { useState } from 'react';
-import { useAccount, useZones } from '../lib/account';
-import { bridge, call, CfError, copy, enc, get, getAll, graphql, useAction, useApi } from '../lib/api';
+import { useAccount } from '../lib/account';
+import { call, enc, get, graphql, useAction, useApi } from '../lib/api';
+import { canEdit, WORKER_KINDS } from '../lib/bindings';
 import { ago, dash, dateTime, num } from '../lib/format';
 import { leave } from '../lib/leave';
-import { usePins } from '../lib/pins';
 import { pct, share } from '../lib/ranges';
 import { go } from '../lib/route';
-import { JURISDICTIONS } from '../lib/storage';
 import type { Deployment } from '../lib/releases';
-import type { Bucket, D1Database, KvNamespace, Queue, WorkerScript } from '../lib/types';
-import {
-  bindingDetail, bindingLabel, BINDINGS, bindingTarget, bucketHours, change, changeBindings, changedElsewhere, fillHours, isSecret, isVariable, lostBindings, nameProblem, newWorker, PERIODS, periodStart, pointTo, STARTERS, targetId,
-  type Binding, type Hour, type Period, type StarterId,
-} from '../lib/worker';
+import type { WorkerScript } from '../lib/types';
+import { bindingLabel, bindingTarget, bucketHours, change, fillHours, isSecret, isVariable, nameProblem, newWorker, PERIODS, periodStart, STARTERS, type Binding, type Hour, type Period, type StarterId } from '../lib/worker';
 import { BarList } from '../ui/chart';
-import { ask, Async, Badge, Button, Card, Dialog, Empty, ErrorBox, Field, IconButton, Page, SearchBox, Segmented, StaleNote, Switch, Tabs } from '../ui/kit';
-import { RowPin } from '../ui/pin';
+import { ask, Async, Badge, Button, Card, Dialog, Empty, Field, FormError, IconButton, Page, SearchBox, Segmented, StaleNote, Switch, Tabs } from '../ui/kit';
 import { Trend } from '../ui/trend';
 import { toast } from '../ui/toast';
-import { Builds, NoBuilds, useTriggers } from './worker-builds';
+import { AllWorkersSignIn } from './sign-in';
+import { BindingDialog, nameHint, nameOk, REDEPLOYS, Target } from './worker-bindings';
+import { WorkerBuilds } from './worker-build-settings';
+import { useTriggers } from './worker-builds';
+import { refreshAfterDeploy, useSettingsChange, type WorkerSettingsData } from './worker-change';
+import { RecordingSetting } from './observability-recording';
+import { CronCard } from './worker-cron';
+import { open, useAddress, useSubdomain, WorkerDomains } from './worker-domains';
 import { checkLive, WorkerEditor } from './worker-editor';
+import { EnvDialog } from './worker-env';
+import { cpu, OverviewCards, useOverview, WorkerTable } from './worker-list';
 import { useKeepLogs, WorkerLogs } from './worker-logs';
+import { MoreMetrics, useDeployed } from './worker-metrics';
+import { Previews } from './worker-previews';
 import { Releases, useTraffic } from './worker-releases';
+import { RuntimeCard } from './worker-runtime';
 import './workers.css';
+import './worker-settings.css';
+
+/** Also used for Pages projects and for the Workers of customers. */
+export { BindingDialog, Target };
 
 const NEEDS = 'Workers Scripts';
 
@@ -37,26 +47,7 @@ const useWorkers = () => {
   return useApi(['workers', account.id], () => get<WorkerScript[]>(`/accounts/${account.id}/workers/scripts`));
 };
 
-/** The account's name on workers.dev. Null if none was chosen yet. */
-const useSubdomain = () => {
-  const account = useAccount();
-  return useApi(['workers-subdomain', account.id], () =>
-    get<{ subdomain: string }>(`/accounts/${account.id}/workers/subdomain`).then(
-      (r) => r.subdomain || null,
-      (e: CfError) => {
-        if (e.status === 404 || e.errors.some((x) => x.code === 10007)) return null;
-        throw e;
-      },
-    ),
-  );
-};
-
-const open = (host: string) => bridge.openExternal(`https://${host}`);
-
 /* ---------- Charts ---------- */
-
-/** Cloudflare reports CPU time in microseconds. */
-const cpu = (us: number | null | undefined) => (us === null || us === undefined ? dash : `${new Intl.NumberFormat('en-US', { maximumFractionDigits: us < 1000 ? 2 : 1 }).format(us / 1000)} ms`);
 
 const clock = (t: number) => new Date(t).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
 const day = (t: number) => new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' });
@@ -64,124 +55,37 @@ const weekday = (t: number) => new Date(t).toLocaleDateString(undefined, { weekd
 
 /* ---------- The list ---------- */
 
-interface Overview {
-  hours: Hour[];
-  scripts: Map<string, { requests: number; errors: number }>;
-}
-
-type Sum = { requests: number; errors: number };
-
 function List() {
-  const account = useAccount();
-  const pins = usePins(account.id);
   const query = useWorkers();
-  const subdomain = useSubdomain();
-  const traffic = useApi(['workers-overview', account.id], async (): Promise<Overview> => {
-    const start = periodStart('24h');
-    const data = await graphql<{ viewer: { accounts: { hours: { dimensions: { datetimeHour: string }; sum: Sum }[]; scripts: { dimensions: { scriptName: string }; sum: Sum }[] }[] } }>(
-      `query WorkersOverview($account: string, $since: string, $until: string) {
-        viewer { accounts(filter: { accountTag: $account }) {
-          hours: workersInvocationsAdaptive(limit: 100, orderBy: [datetimeHour_ASC], filter: { datetime_geq: $since, datetime_leq: $until }) { dimensions { datetimeHour } sum { requests errors } }
-          scripts: workersInvocationsAdaptive(limit: 1000, filter: { datetime_geq: $since, datetime_leq: $until }) { dimensions { scriptName } sum { requests errors } }
-        } }
-      }`,
-      { account: account.id, since: new Date(start).toISOString(), until: new Date().toISOString() },
-    );
-    const result = data.viewer.accounts[0];
-    return {
-      hours: fillHours((result?.hours ?? []).map((h) => ({ t: Date.parse(h.dimensions.datetimeHour), subrequests: 0, ...h.sum })), start, 24),
-      scripts: new Map((result?.scripts ?? []).map((s) => [s.dimensions.scriptName, s.sum])),
-    };
-  });
+  const [period, setPeriod] = useState<Period>('24h');
+  const traffic = useOverview(period);
   const [text, setText] = useState('');
-  const [dialog, setDialog] = useState<'create' | 'subdomain' | null>(null);
+  const [tag, setTag] = useState('');
+  const [dialog, setDialog] = useState<'create' | 'subdomain' | 'sign-in' | null>(null);
   const all = query.data ?? [];
   const words = text.trim().toLowerCase();
-  const list = all.filter((w) => w.id.toLowerCase().includes(words)).sort((a, b) => b.modified_on.localeCompare(a.modified_on));
+  const tags = [...new Set(all.flatMap((w) => w.tags ?? []))].sort();
+  const list = all.filter((w) => w.id.toLowerCase().includes(words) && (!tag || w.tags?.includes(tag)));
   const createButton = <Button kind="primary" onClick={() => setDialog('create')}><Plus size={15} /> Create Worker</Button>;
 
   return (
-    <Page title="Workers">
+    <Page title="Workers" actions={all.length > 0 && <><Button onClick={() => setDialog('sign-in')}><Lock size={14} /> Sign-in for all</Button><Segmented label="Period" value={period} onChange={setPeriod} options={(Object.keys(PERIODS) as Period[]).map((id) => [id, PERIODS[id].label])} /></>}>
       {all.length > 0 && <StaleNote query={traffic} bare />}
-      {all.length > 0 && (
-        <div className="trends">
-          {traffic.data ? <TrafficCards hours={traffic.data.hours} /> : (
-            <section className="card trend-card" style={{ gridColumn: 'span 2' }}>
-              <header><span className="chip-icon"><Activity size={14} /></span><h2>Requests, last 24 hours</h2></header>
-              <Async query={traffic} bare needs="Account Analytics Read" rows={6}>{() => null}</Async>
-            </section>
-          )}
-          <section className="card trend-card">
-            <header><span className="chip-icon"><Globe size={14} /></span><h2>Your address on workers.dev</h2>{subdomain.data && <IconButton label="Copy address" onClick={() => copy(`${subdomain.data}.workers.dev`)}><Copy size={14} /></IconButton>}</header>
-            {subdomain.data ? (
-              <>
-                <div className="trend-figure"><b className="break">{subdomain.data}<small>.workers.dev</small></b></div>
-                <div className="trend-note break">Each Worker can have its own, such as {all[0].id}.{subdomain.data}.workers.dev</div>
-              </>
-            ) : subdomain.data === null ? (
-              <>
-                <div className="trend-figure"><b>Not chosen</b></div>
-                <div className="trend-note">Pick a name once, and every Worker can have a public address below it.</div>
-                <div style={{ marginTop: 12 }}><Button onClick={() => setDialog('subdomain')}>Choose a name</Button></div>
-              </>
-            ) : <div className="trend-note" style={{ marginTop: 10 }}>{subdomain.error ? subdomain.error.message : ''}</div>}
-            <dl className="wk-stats inset">
-              <div><dt>Workers</dt><dd>{num(all.length)}</dd></div>
-              <div><dt>On a schedule</dt><dd>{num(all.filter((w) => w.handlers?.includes('scheduled')).length)}</dd></div>
-              <div><dt>Changed this week</dt><dd>{num(all.filter((w) => Date.now() - Date.parse(w.modified_on) < 7 * 86_400_000).length)}</dd></div>
-            </dl>
-          </section>
-        </div>
-      )}
+      {all.length > 0 && <OverviewCards query={traffic} period={period} onChoose={() => setDialog('subdomain')} />}
       <Card
         title={<><h2>All Workers</h2>{all.length > 0 && <span className="count">{num(all.length)}</span>}</>}
-        actions={all.length > 0 && <><SearchBox value={text} onChange={setText} placeholder="Filter Workers" />{createButton}</>}
+        actions={all.length > 0 && <>{tags.length > 0 && <select aria-label="Tag" value={tag} onChange={(e) => setTag(e.target.value)}><option value="">All tags</option>{tags.map((t) => <option key={t}>{t}</option>)}</select>}<SearchBox value={text} onChange={setText} placeholder="Filter Workers" />{createButton}</>}
       >
         <Async query={query} rows={6} needs={NEEDS}>
-          {() => !all.length ? <Empty title="No Workers yet" action={createButton}>Workers run your code on Cloudflare’s network. Start with a small one here, or deploy a project with Wrangler.</Empty> : !list.length ? <Empty title={`Nothing matches “${text.trim()}”`} /> : (
-            <div className="table-wrap">
-              <table>
-                <thead><tr><th>Name</th><th>Runs on</th><th className="num">Requests, 24 h</th><th className="num">Errors, 24 h</th><th>Last change</th><th>Deployed from</th><th><span className="sr">Actions</span></th></tr></thead>
-                <tbody>
-                  {list.map((w) => {
-                    const sum = traffic.data?.scripts.get(w.id);
-                    return (
-                      <tr key={w.id}>
-                        <td><div className="cell"><button className="link wk-name" title={w.id} onClick={() => go('workers', w.id)}>{w.id}</button></div></td>
-                        <td><div className="row wrap" style={{ gap: 5 }}>{w.handlers?.map((h) => <span key={h} className="tag plain">{h}</span>)}{w.has_assets && <span className="tag plain">assets</span>}{!w.handlers?.length && !w.has_assets && <span className="faint">{dash}</span>}</div></td>
-                        <td className="num">{num(sum?.requests)}</td>
-                        <td className="num">{num(sum?.errors)}</td>
-                        <td className="muted" title={dateTime(w.modified_on)}>{ago(w.modified_on)}</td>
-                        <td className="muted">{w.last_deployed_from ?? dash}</td>
-                        <td className="end">
-                          <RowPin pin={{ name: w.id, to: ['workers', w.id] }} pins={pins} />
-                          <IconButton label={`Logs of ${w.id}`} onClick={() => go('workers', w.id, 'logs')}><Radio size={15} /></IconButton>
-                          <IconButton label={`Code of ${w.id}`} onClick={() => go('workers', w.id, 'code')}><Code2 size={15} /></IconButton>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
+          {() => !all.length ? <Empty title="No Workers yet" action={createButton}>Workers run your code on Cloudflare’s network. Start with a small one here, or deploy a project with Wrangler.</Empty> : !list.length ? <Empty title={words ? `Nothing matches “${text.trim()}”` : `No Worker has the tag ${tag}`} /> : (
+            <><WorkerTable list={list} figures={traffic.data?.scripts} /><div className="table-foot"><span>Figures of the last {PERIODS[traffic.data?.period ?? period].label}. They are estimates, and the latest minutes can still be missing.</span></div></>
           )}
         </Async>
       </Card>
       {dialog === 'create' && <CreateWorker onClose={() => setDialog(null)} />}
       {dialog === 'subdomain' && <ChooseSubdomain onClose={() => setDialog(null)} />}
+      {dialog === 'sign-in' && <AllWorkersSignIn count={all.length} onClose={() => setDialog(null)} />}
     </Page>
-  );
-}
-
-function TrafficCards({ hours }: { hours: Hour[] }) {
-  const requests = hours.reduce((n, h) => n + h.requests, 0);
-  const errors = hours.reduce((n, h) => n + h.errors, 0);
-  const points = hours.map((h) => clock(h.t));
-  return (
-    <>
-      <Trend title="Requests, last 24 hours" icon={Activity} value={num(requests)} note="All Workers together" bars points={points} lines={[{ name: 'Requests', values: hours.map((h) => h.requests), color: 'var(--series-1)' }]} />
-      <Trend title="Error rate, last 24 hours" icon={TriangleAlert} value={pct(share(errors, requests))} note={`${num(errors)} requests failed`} format={pct} points={points} lines={[{ name: 'Failed', values: hours.map((h) => share(h.errors, h.requests)), color: 'var(--series-2)' }]} />
-    </>
   );
 }
 
@@ -253,16 +157,9 @@ function CreateWorker({ onClose }: { onClose: () => void }) {
 
 /* ---------- One Worker ---------- */
 
-type Tab = 'metrics' | 'logs' | 'code' | 'deployments' | 'settings';
+type Tab = 'metrics' | 'logs' | 'code' | 'deployments' | 'builds' | 'domains' | 'settings';
 
-function useAddress(name: string) {
-  const account = useAccount();
-  const state = useApi(['worker-subdomain', account.id, name], () => get<{ enabled: boolean; previews_enabled: boolean }>(`/accounts/${account.id}/workers/scripts/${enc(name)}/subdomain`));
-  const subdomain = useSubdomain();
-  return { state, host: subdomain.data ? `${name}.${subdomain.data}.workers.dev` : undefined };
-}
-
-const TABS: [Tab, string][] = [['metrics', 'Metrics'], ['logs', 'Logs'], ['code', 'Code'], ['deployments', 'Deployments'], ['settings', 'Settings']];
+const TABS: [Tab, string][] = [['metrics', 'Metrics'], ['logs', 'Logs'], ['code', 'Code'], ['deployments', 'Deployments'], ['builds', 'Builds'], ['domains', 'Domains'], ['settings', 'Settings']];
 
 function Worker({ name, tab }: { name: string; tab: string }) {
   const account = useAccount();
@@ -270,7 +167,7 @@ function Worker({ name, tab }: { name: string; tab: string }) {
   const [period, setPeriod] = useState<Period>('24h');
   const { state, host } = useAddress(name);
   const script = useWorkers().data?.find((w) => w.id === name);
-  const current = (['logs', 'code', 'deployments', 'settings'].includes(tab) ? tab : 'metrics') as Tab;
+  const current = TABS.find(([id]) => id === tab)?.[0] ?? 'metrics';
   return (
     <Page
       title={name}
@@ -288,6 +185,8 @@ function Worker({ name, tab }: { name: string; tab: string }) {
       {current === 'logs' && <WorkerLogs name={name} />}
       {current === 'code' && <WorkerEditor path={path} name={name} script={script} />}
       {current === 'deployments' && <Deployments path={path} name={name} tag={script?.tag} />}
+      {current === 'builds' && <WorkerBuilds name={name} tag={script?.tag} refresh={[...refreshAfterDeploy(account.id, name), ['worker-code', account.id, name]]} />}
+      {current === 'domains' && <WorkerDomains path={path} name={name} script={script} />}
       {current === 'settings' && <WorkerSettings path={path} name={name} script={script} />}
     </Page>
   );
@@ -297,7 +196,11 @@ interface Quantiles {
   cpuTimeP50: number;
   cpuTimeP99: number;
 }
-type FullSum = Sum & { subrequests: number };
+interface FullSum {
+  requests: number;
+  errors: number;
+  subrequests: number;
+}
 
 const STATUS: Record<string, string> = { success: 'Success', clientDisconnected: 'Client left', scriptThrewException: 'Exception in the code', exceededResources: 'Over a limit', internalError: 'Cloudflare error' };
 
@@ -329,9 +232,10 @@ async function loadMetrics(accountId: string, name: string, period: Period) {
   return { period, slots, buckets: bucketHours(slots, bucket), cpu: result?.total[0]?.quantiles, outcomes: result?.outcomes ?? [], before: result?.before?.[0] };
 }
 
-function Metrics({ name, period }: { name: string; period: Period }) {
+function Metrics({ name: worker, period }: { name: string; period: Period }) {
   const account = useAccount();
-  const query = useApi(['worker-metrics', account.id, name, period], () => loadMetrics(account.id, name, period), { keep: true });
+  const marks = useDeployed(worker);
+  const query = useApi(['worker-metrics', account.id, worker, period], () => loadMetrics(account.id, worker, period), { keep: true });
   return (
     <Async query={query} bare needs="Account Analytics Read" rows={8}>
       {({ period, slots, buckets, cpu: quantiles, outcomes, before }) => {
@@ -340,20 +244,22 @@ function Metrics({ name, period }: { name: string; period: Period }) {
         const requests = total((h) => h.requests), errors = total((h) => h.errors), subrequests = total((h) => h.subrequests);
         const name = (t: number) => (period === '30d' ? day(t) : period === '24h' ? clock(t) : `${weekday(t)} ${clock(t)}`);
         const points = buckets.map((h) => name(h.t));
-        const hourly = slots.map((h) => (period === '30d' ? `${day(h.t)}, ${new Date(h.t).toISOString().slice(11, 16)}` : name(h.t)));
+        const hour = (t: number) => (period === '30d' ? `${day(t)}, ${new Date(t).toISOString().slice(11, 16)}` : name(t));
+        const hourly = slots.map((h) => hour(h.t)), deployed = marks(buckets.map((h) => h.t));
         const compared = before && `Compared with the ${label} before`;
         return (
           <div className="stack">
             <div className="trends">
               <Trend title="Requests" icon={Activity} value={num(requests)} delta={change(requests, before?.sum.requests)} note={compared || (requests ? '' : 'Nothing ran in this period')} bars points={points} lines={[{ name: 'Requests', values: buckets.map((h) => h.requests), color: 'var(--series-1)' }]} />
-              <Trend title="Error rate" icon={TriangleAlert} value={pct(share(errors, requests))} delta={before && requests ? `${pct(share(before.sum.errors, before.sum.requests))} before` : null} note={`${num(errors)} of ${num(requests)} requests failed`} format={pct} points={points} lines={[{ name: 'Failed', values: buckets.map((h) => share(h.errors, h.requests)), color: 'var(--series-2)' }]} />
+              <Trend title="Error rate" icon={TriangleAlert} value={pct(share(errors, requests))} delta={before && requests ? `${pct(share(before.sum.errors, before.sum.requests))} before` : null} note={`${num(errors)} of ${num(requests)} requests failed`} format={pct} points={points} marks={deployed} lines={[{ name: 'Failed', values: buckets.map((h) => share(h.errors, h.requests)), color: 'var(--series-2)' }]} />
               <Trend title="CPU time" icon={Cpu} value={cpu(quantiles?.cpuTimeP50)} delta={quantiles && change(quantiles.cpuTimeP50, before?.quantiles.cpuTimeP50)} note={quantiles ? `Median. The slowest 1% took ${cpu(quantiles.cpuTimeP99)} or more` : ''} format={cpu} points={hourly} lines={[{ name: 'Median', values: slots.map((h) => h.p50 ?? null), color: 'var(--series-1)' }, { name: 'Slowest 1%', values: slots.map((h) => h.p99 ?? null), color: 'var(--series-2)' }]} />
             </div>
-            <div className="wk-half even">
-              <Trend title="Subrequests" icon={Share2} value={num(subrequests)} delta={change(subrequests, before?.sum.subrequests)} note="Requests that the Worker itself made" bars points={points} lines={[{ name: 'Subrequests', values: buckets.map((h) => h.subrequests), color: 'var(--series-2)' }]} />
-              <BarList title="How requests ended" empty="Nothing ran in this period." items={outcomes.map((o) => ({ label: STATUS[o.dimensions.status] ?? o.dimensions.status, value: o.sum.requests })).sort((a, b) => b.value - a.value)} />
-            </div>
-            <p className="small muted">{bucket === 24 ? 'Each bar is one day in UTC.' : `Each bar is ${bucket === 1 ? 'one hour' : `${bucket} hours`}, in your local time.`} CPU time is shown per hour. The latest minutes can still be missing.</p>
+            <MoreMetrics
+              name={worker} period={period} hourly={hour}
+              subrequests={<Trend title="Subrequests" icon={Share2} value={num(subrequests)} delta={change(subrequests, before?.sum.subrequests)} note="Requests that the Worker itself made" bars points={points} lines={[{ name: 'Subrequests', values: buckets.map((h) => h.subrequests), color: 'var(--series-2)' }]} />}
+              outcomes={<BarList title="How requests ended" empty="Nothing ran in this period." items={outcomes.map((o) => ({ label: STATUS[o.dimensions.status] ?? o.dimensions.status, value: o.sum.requests })).sort((a, b) => b.value - a.value)} />}
+            />
+            <p className="small muted">{bucket === 24 ? 'Each bar is one day in UTC.' : `Each bar is ${bucket === 1 ? 'one hour' : `${bucket} hours`}, in your local time.`} Times and memory are shown per hour.{deployed.length > 0 && ' A dotted line is a new version.'}{period === '30d' && ' Cloudflare keeps these figures for about a month, so there is nothing to compare 30 days with.'} The latest minutes can still be missing.</p>
           </div>
         );
       }}
@@ -363,18 +269,14 @@ function Metrics({ name, period }: { name: string; period: Period }) {
 
 /* ---------- Deployments ---------- */
 
-const refreshAfterDeploy = (accountId: string, name: string) => [['worker-deployments', accountId, name], ['worker-versions', accountId, name], ['worker-live', accountId, name], ['worker-settings', accountId, name], ['workers', accountId]];
-
 function Deployments({ path, name, tag }: { path: string; name: string; tag?: string }) {
   const account = useAccount();
   const triggers = useTriggers(tag);
-  const afterDeploy = [...refreshAfterDeploy(account.id, name), ['worker-code', account.id, name]];
   const query = useApi(['worker-deployments', account.id, name], async () => (await get<{ deployments: Deployment[] }>(`${path}/deployments`, { per_page: 50 })).deployments);
   const rollback = useTraffic(path, name);
   return (
     <div className="stack">
       {(query.data || !query.error) && <Releases path={path} name={name} deployments={query.data} />}
-      {!!triggers.data?.length && <Builds tag={tag!} triggers={triggers.data} refresh={afterDeploy} />}
       <Card title={<><h2>Deployments</h2>{query.data && query.data.length > 0 && <span className="count">{query.data.length === 50 ? 'Latest 50' : num(query.data.length)}</span>}</>}>
         <Async query={query} needs={NEEDS}>
           {(list) => !list.length ? <Empty title="No deployments recorded">Every change to the code or the settings appears here once it is live.</Empty> : (
@@ -400,143 +302,48 @@ function Deployments({ path, name, tag }: { path: string; name: string; tag?: st
           )}
         </Async>
       </Card>
-      {!triggers.data && triggers.error && <NoBuilds error={triggers.error} />}
+      {tag && <Previews tag={tag} git={!!triggers.data?.length} />}
     </div>
   );
 }
 
 /* ---------- Settings ---------- */
 
-interface Placement {
-  mode?: string;
-  region?: string;
-  hostname?: string;
-  host?: string;
-  target?: { region?: string; hostname?: string; host?: string }[];
-}
-
-interface Settings {
-  bindings?: Binding[];
-  compatibility_date?: string;
-  compatibility_flags?: string[];
-  placement?: Placement;
-}
-
-interface WorkerDomain {
-  id: string;
-  hostname: string;
-  zone_name?: string;
-}
-
-interface Change {
-  save?: Binding;
-  remove?: string;
-  /** The binding that is changed or deleted, as it was on screen. */
-  old?: Binding;
-  placement?: Placement;
-  message: string;
-  done: string;
-}
-
-const near = (p?: Placement) => p?.region ?? p?.hostname ?? p?.host ?? p?.target?.map((t) => t.region ?? t.hostname ?? t.host)[0];
-
-function WorkerSettings({ path, name, script }: { path: string; name: string; script?: WorkerScript & { routes?: { id: string; pattern: string }[] | null } }) {
+function WorkerSettings({ path, name, script }: { path: string; name: string; script?: WorkerScript }) {
   const account = useAccount();
-  const client = useQueryClient();
-  const base = `/accounts/${account.id}/workers`;
-  const keys = { settings: ['worker-settings', account.id, name], crons: ['worker-crons', account.id, name], domains: ['worker-domains', account.id, name] };
-  const settings = useApi(keys.settings, () => get<Settings>(`${path}/settings`));
+  const settings = useApi(['worker-settings', account.id, name], () => get<WorkerSettingsData>(`${path}/settings`));
   const live = useApi(['worker-live', account.id, name], () => checkLive(path));
   const logs = useKeepLogs(name);
-  const { state: sub, host } = useAddress(name);
-  const domains = useApi(keys.domains, () => get<WorkerDomain[]>(`${base}/domains`, { service: name }));
-  const [dialog, setDialog] = useState<{ kind: 'variable' | 'binding'; old?: Binding } | { kind: 'secret'; name?: string } | { kind: 'cron' | 'domain' } | null>(null);
+  const [dialog, setDialog] = useState<{ kind: 'variable' | 'binding'; old?: Binding } | { kind: 'secret'; name?: string } | { kind: 'env' } | null>(null);
   const close = () => setDialog(null);
 
-  const toggle = useAction(async (next: { enabled?: boolean; previews_enabled?: boolean }) => {
-    // Both are sent every time, so the one that stays has to be the current one.
-    const now = await get<{ enabled: boolean; previews_enabled: boolean }>(`${path}/subdomain`);
-    await call({ method: 'POST', path: `${path}/subdomain`, body: { enabled: now.enabled, previews_enabled: now.previews_enabled, ...next } });
-  }, { success: 'Address updated', refresh: [['worker-subdomain', account.id, name]], needs: NEEDS });
-  const detach = useAction((d: WorkerDomain) => call({ method: 'DELETE', path: `${base}/domains/${enc(d.id)}` }), { success: 'Domain removed', refresh: [keys.domains], needs: NEEDS });
-  const loadCrons = async () => (await get<{ schedules: { cron: string }[] }>(`${path}/schedules`)).schedules;
-  const crons = useApi(keys.crons, loadCrons);
-  const setCrons = useAction(async (edit: (list: string[]) => string[]) => {
-    // The whole list is replaced, so the change is made to the one that Cloudflare has now.
-    const next = new Set(edit((await loadCrons()).map((c) => c.cron)));
-    await call({ method: 'PUT', path: `${path}/schedules`, body: [...next].map((cron) => ({ cron })) });
-  }, { success: 'Schedule updated', refresh: [keys.crons], needs: NEEDS, onDone: () => setDialog((now) => (now?.kind === 'cron' ? null : now)) });
   const removeSecret = useAction((secret: string) => call({ method: 'DELETE', path: `${path}/secrets/${enc(secret)}`, query: { url_encoded: true } }), { success: 'Secret deleted', refresh: refreshAfterDeploy(account.id, name), needs: NEEDS });
   const remove = useAction(() => call({ method: 'DELETE', path }), { success: `${name} deleted`, refresh: [['workers', account.id]], needs: NEEDS, onDone: () => leave(['workers', name], 'workers') });
 
-  const apply = useAction(async ({ save, remove, old, placement, message }: Change) => {
-    // The change is based on what Cloudflare has now, not on what this page loaded earlier.
-    const [now, unsafe] = await Promise.all([get<Settings>(`${path}/settings`), checkLive(path)]);
-    if (unsafe) throw new Error(`${unsafe} Deploy or roll back first, then change settings.`);
-    const target = save?.name ?? remove;
-    const problem = target ? changedElsewhere(target, old, now.bindings?.find((b) => b.name === target)) : near(now.placement) ? 'The placement was changed elsewhere in the meantime, so nothing was saved.' : null;
-    if (problem) throw new Error(problem);
-    const bindings = changeBindings(now.bindings ?? [], { save, remove });
-    const res = await call<Settings>({ method: 'PATCH', path: `${path}/settings`, form: { settings: JSON.stringify({ bindings, ...(placement ? { placement } : {}), annotations: { 'workers/message': message } }) } });
-    const after = res.result?.bindings ? res.result : await get<Settings>(`${path}/settings`);
-    const lost = lostBindings(bindings, after.bindings ?? []);
-    if (lost.length) {
-      for (const queryKey of refreshAfterDeploy(account.id, name)) void client.invalidateQueries({ queryKey });
-      throw new Error(`Cloudflare saved this but dropped ${lost.join(', ')}. Roll back under Deployments to get ${lost.length === 1 ? 'it' : 'them'} back.`);
-    }
-    if (placement && (after.placement?.mode === 'smart') !== (placement.mode === 'smart')) throw new Error('Cloudflare did not change the placement. Try it in the Cloudflare dashboard.');
-  }, { success: (c) => c.done, refresh: refreshAfterDeploy(account.id, name), needs: NEEDS, onDone: (c) => setDialog((now) => (c.save && (now?.kind === 'variable' || now?.kind === 'binding') ? null : now)) });
+  const change = useSettingsChange(path, name, { inline: true, onDone: close }), dropping = useSettingsChange(path, name);
+  const keep = (save: Binding, old?: Binding) => change.mutate({ save: [save], old: old && [old], message: `${old ? 'Change' : 'Add'} ${save.name}`, done: `${save.name} saved` });
+
+  /** A new form does not start with the problem of the last one. */
+  const show = (next: typeof dialog) => {
+    if (!change.isPending) change.reset();
+    setDialog(next);
+  };
 
   const bindings = settings.data?.bindings ?? [];
   const variables = bindings.filter(isVariable);
   const others = bindings.filter((b) => !isVariable(b));
-  const locked = live.error ? `Slopflare could not check which version is live, so variables, bindings and placement are read-only for now. Cloudflare answered: ${live.error.message}`
-    : live.data ? `${live.data} Changing variables, bindings or placement starts from the newest version and would put it live, so they are read-only for now. Deploy or roll back to change them.` : null;
+  const locked = live.error ? `Slopflare could not check which version is live, so variables, bindings and the runtime are read-only for now. Cloudflare answered: ${live.error.message}`
+    : live.data ? `${live.data} Changing variables, bindings or the runtime starts from the newest version and would put it live, so they are read-only for now. Deploy or roll back to change them.` : null;
   const editable = !!settings.data && live.data === null && !live.error;
   const drop = async (b: Binding, what: string) => {
-    if (await ask({ title: `Delete ${b.name}?`, body: `Code that reads env.${b.name} may fail. ${what}`, action: b.type === 'plain_text' || b.type === 'json' ? 'Delete variable' : 'Delete binding' })) apply.mutate({ remove: b.name, old: b, message: `Delete ${b.name}`, done: `${b.name} deleted` });
+    if (await ask({ title: `Delete ${b.name}?`, body: `Code that reads env.${b.name} may fail. ${what}`, action: b.type === 'plain_text' || b.type === 'json' ? 'Delete variable' : 'Delete binding' })) dropping.mutate({ remove: b.name, old: [b], message: `Delete ${b.name}`, done: `${b.name} deleted` });
   };
-  const placed = settings.data?.placement;
-  const custom = near(placed);
 
   return (
     <div className="stack">
-      <Card title="Addresses" actions={<Button onClick={() => setDialog({ kind: 'domain' })}><Plus size={14} /> Add custom domain</Button>}>
-        <div className="setting">
-          <div className="grow">
-            <h3>workers.dev</h3>
-            {host ? (sub.data?.enabled ? <button className="link go small break" onClick={() => open(host)}>{host} <ExternalLink size={11} /></button> : <p className="break">{host}</p>) : <p>Public address on Cloudflare’s shared domain</p>}
-            {sub.error && <p className="wk-bad">{sub.error.message}</p>}
-          </div>
-          <Switch label="workers.dev address" checked={sub.data?.enabled ?? false} disabled={!sub.data || toggle.isPending} onChange={async (enabled) => {
-            if (await ask(enabled
-              ? { title: 'Turn on this address?', body: `Everyone on the internet can open ${host ?? 'the workers.dev address'}. It runs the same code with the same data as your own domains, but rules of your domains, such as firewall rules, do not protect it.`, action: 'Make public', safe: true }
-              : { title: 'Turn off this address?', body: `${host ?? 'The workers.dev address'} stops answering at once. Custom domains and routes keep working.${script?.last_deployed_from === 'wrangler' ? ' The next deploy with Wrangler can turn it on again, unless the project says workers_dev = false.' : ''}`, action: 'Turn off address' })) toggle.mutate({ enabled });
-          }} />
-        </div>
-        <div className="setting">
-          <div className="grow"><h3>Preview addresses</h3><p>Every version gets its own public address, for testing before it goes live. Workers with Durable Objects have none</p></div>
-          <Switch label="Preview addresses" checked={sub.data?.previews_enabled ?? false} disabled={!sub.data || toggle.isPending} onChange={async (previews_enabled) => {
-            if (await ask(previews_enabled
-              ? { title: 'Turn on preview addresses?', body: 'Everyone who has the address of a version can open it, also of versions that are not live. A version works with the live data and secrets of this Worker, so what somebody changes there is changed for all. Cloudflare Access can limit who gets in.', action: 'Make public', safe: true }
-              : { title: 'Turn off preview addresses?', body: 'All addresses of single versions stop answering at once.', action: 'Turn off previews' })) toggle.mutate({ previews_enabled });
-          }} />
-        </div>
-        {domains.error && <ErrorBox error={domains.error} retry={() => domains.refetch()} needs={NEEDS} />}
-        {domains.data?.map((d) => (
-          <div key={d.id} className="setting">
-            <div className="grow"><button className="link break" onClick={() => open(d.hostname)}>{d.hostname} <ExternalLink size={12} /></button><p>Custom domain</p></div>
-            <IconButton label={`Remove ${d.hostname}`} danger disabled={detach.isPending} onClick={async () => {
-              if (await ask({ title: `Remove ${d.hostname}?`, body: `${d.hostname} stops answering at once. The Worker stays, and so does the certificate that Cloudflare made for this domain.`, action: 'Remove domain' })) detach.mutate(d);
-            }}><Trash2 size={14} /></IconButton>
-          </div>
-        ))}
-        {script?.routes?.map((r) => <div key={r.id} className="setting"><div className="grow"><span className="mono break">{r.pattern}</span><p>Route. Change it in the rules of its domain</p></div></div>)}
-      </Card>
-
       {locked && <div className="note-box"><Info size={15} /><div>{locked}</div></div>}
 
-      <Card title="Variables and secrets" actions={<><Button disabled={!editable} onClick={() => setDialog({ kind: 'variable' })}><Plus size={14} /> Add variable</Button><Button disabled={!settings.data} onClick={() => setDialog({ kind: 'secret' })}><Lock size={13} /> Add secret</Button></>}>
+      <Card title="Variables and secrets" actions={<><Button disabled={!editable} onClick={() => show({ kind: 'env' })}>Paste .env</Button><Button disabled={!editable} onClick={() => show({ kind: 'variable' })}><Plus size={14} /> Add variable</Button><Button disabled={!settings.data} onClick={() => show({ kind: 'secret' })}><Lock size={13} /> Add secret</Button></>}>
         <Async query={settings} rows={3} needs={NEEDS}>
           {() => !variables.length ? <Empty title="No variables or secrets">Values that your code reads from env. A secret is encrypted, and nobody can view it after saving.</Empty> : (
             <div className="table-wrap">
@@ -551,15 +358,15 @@ function WorkerSettings({ path, name, script }: { path: string; name: string; sc
                       <td className="end">
                         {isSecret(b) ? (
                           <>
-                            {b.type === 'secret_text' && <Button aria-label={`Replace the value of ${b.name}`} onClick={() => setDialog({ kind: 'secret', name: b.name })}>Replace value</Button>}{' '}
+                            {b.type === 'secret_text' && <Button aria-label={`Replace the value of ${b.name}`} onClick={() => show({ kind: 'secret', name: b.name })}>Replace value</Button>}{' '}
                             <IconButton label={`Delete ${b.name}`} danger disabled={removeSecret.isPending} onClick={async () => {
                               if (await ask({ title: `Delete ${b.name}?`, body: 'Cloudflare cannot show or restore the value afterwards. Code that reads this secret may fail.', action: 'Delete secret' })) removeSecret.mutate(b.name);
                             }}><Trash2 size={14} /></IconButton>
                           </>
                         ) : (
                           <>
-                            <IconButton label={`Edit ${b.name}`} disabled={!editable} onClick={() => setDialog({ kind: 'variable', old: b })}><Pencil size={14} /></IconButton>
-                            <IconButton label={`Delete ${b.name}`} danger disabled={!editable || apply.isPending} onClick={() => drop(b, 'This deploys the Worker again.')}><Trash2 size={14} /></IconButton>
+                            <IconButton label={`Edit ${b.name}`} disabled={!editable} onClick={() => show({ kind: 'variable', old: b })}><Pencil size={14} /></IconButton>
+                            <IconButton label={`Delete ${b.name}`} danger disabled={!editable || dropping.isPending} onClick={() => drop(b, 'This deploys the Worker again.')}><Trash2 size={14} /></IconButton>
                           </>
                         )}
                       </td>
@@ -572,7 +379,7 @@ function WorkerSettings({ path, name, script }: { path: string; name: string; sc
         </Async>
       </Card>
 
-      <Card title="Bindings" actions={<Button disabled={!editable} onClick={() => setDialog({ kind: 'binding' })}><Plus size={14} /> Add binding</Button>}>
+      <Card title="Bindings" actions={<Button disabled={!editable} onClick={() => show({ kind: 'binding' })}><Plus size={14} /> Add binding</Button>}>
         <Async query={settings} rows={3} needs={NEEDS}>
           {() => !others.length ? <Empty title="No bindings">A binding gives your code access to something else in this account, such as a KV namespace or a bucket.</Empty> : (
             <div className="table-wrap">
@@ -585,8 +392,8 @@ function WorkerSettings({ path, name, script }: { path: string; name: string; sc
                       <td className="muted">{bindingLabel(b.type)}</td>
                       <td><Target binding={b} /></td>
                       <td className="end">
-                        {BINDINGS[b.type]?.key && <IconButton label={`Edit ${b.name}`} disabled={!editable} onClick={() => setDialog({ kind: 'binding', old: b })}><Pencil size={14} /></IconButton>}
-                        <IconButton label={`Delete ${b.name}`} danger disabled={!editable || apply.isPending} onClick={() => drop(b, 'What it points to is not deleted. This deploys the Worker again.')}><Trash2 size={14} /></IconButton>
+                        {canEdit(b) && <IconButton label={`Edit ${b.name}`} disabled={!editable} onClick={() => show({ kind: 'binding', old: b })}><Pencil size={14} /></IconButton>}
+                        <IconButton label={`Delete ${b.name}`} danger disabled={!editable || dropping.isPending} onClick={() => drop(b, 'What it points to is not deleted. This deploys the Worker again.')}><Trash2 size={14} /></IconButton>
                       </td>
                     </tr>
                   ))}
@@ -599,30 +406,17 @@ function WorkerSettings({ path, name, script }: { path: string; name: string; sc
       </Card>
 
       <div className="wk-half">
-        <Card title="Cron triggers" actions={<Button disabled={!crons.data || setCrons.isPending} onClick={() => setDialog({ kind: 'cron' })}><Plus size={14} /> Add trigger</Button>}>
-          <Async query={crons} rows={2} needs={NEEDS}>
-            {(list) => !list.length ? <Empty title="Not scheduled">Cron triggers run the Worker at set times, in UTC.</Empty> : list.map((c) => (
-              <div key={c.cron} className="setting"><span className="row"><Clock size={14} className="faint" /><span className="mono">{c.cron}</span></span><IconButton label={`Delete ${c.cron}`} danger disabled={setCrons.isPending} onClick={async () => {
-                if (await ask({ title: 'Delete this trigger?', body: <span className="mono">{c.cron}</span>, action: 'Delete trigger' })) setCrons.mutate((now) => now.filter((cron) => cron !== c.cron));
-              }}><Trash2 size={14} /></IconButton></div>
-            ))}
-          </Async>
-        </Card>
-        <Card title="Logs and runtime">
-          <div className="setting">
-            <div className="grow"><h3>Keep logs</h3><p>Cloudflare stores what the Worker logs, so that you can search it under Logs for up to 7 days</p>{logs.query.error && <p className="wk-bad">{logs.query.error.message}</p>}</div>
-            <Switch label="Keep logs" checked={logs.on} disabled={!logs.query.data || logs.change.isPending} onChange={(on) => logs.change.mutate(on)} />
-          </div>
-          <div className="setting">
-            <div className="grow"><h3>Placement</h3><p>{custom ? `Runs near ${custom}. This was set outside Slopflare` : 'Smart placement runs the Worker close to the services it calls most'}</p></div>
-            {!custom && <select aria-label="Placement" value={placed?.mode === 'smart' ? 'smart' : 'default'} disabled={!editable || apply.isPending} onChange={(e) => apply.mutate(e.target.value === 'smart' ? { placement: { mode: 'smart' }, message: 'Turn on smart placement', done: 'Smart placement turned on' } : { placement: {}, message: 'Turn off smart placement', done: 'Smart placement turned off' })}>
-              <option value="default">Near the visitor</option>
-              <option value="smart">Smart</option>
-            </select>}
-          </div>
-          <div className="setting"><h3>Compatibility date</h3><span className="mono">{settings.data?.compatibility_date || dash}</span></div>
-          {!!settings.data?.compatibility_flags?.length && <div className="setting"><h3>Compatibility flags</h3><span className="mono break">{settings.data.compatibility_flags.join(', ')}</span></div>}
-        </Card>
+        <RuntimeCard path={path} name={name} settings={settings.data} failed={!!settings.error} editable={editable} />
+        <div className="stack">
+          <CronCard name={name} path={path} />
+          <Card title="Logs">
+            <div className="setting">
+              <div className="grow"><h3>Keep logs</h3><p>Cloudflare stores what the Worker logs, so that you can search it under Logs for up to 7 days</p>{logs.query.error && <p className="wk-bad">{logs.query.error.message}</p>}</div>
+              <Switch label="Keep logs" checked={logs.on} disabled={!logs.query.data || logs.change.isPending} onChange={(on) => logs.change.mutate(on)} />
+            </div>
+            <RecordingSetting name={name} fromWrangler={script?.last_deployed_from === 'wrangler'} />
+          </Card>
+        </div>
       </div>
 
       <Card>
@@ -634,27 +428,11 @@ function WorkerSettings({ path, name, script }: { path: string; name: string; sc
         </div>
       </Card>
 
-      {dialog?.kind === 'variable' && <VariableDialog old={dialog.old} taken={bindings.map((b) => b.name)} busy={apply.isPending} onClose={close} onSave={(save) => apply.mutate({ save, old: dialog.old, message: `${dialog.old ? 'Change' : 'Add'} ${save.name}`, done: `${save.name} saved` })} />}
-      {dialog?.kind === 'binding' && <BindingDialog old={dialog.old} taken={bindings.map((b) => b.name)} busy={apply.isPending} onClose={close} onSave={(save) => apply.mutate({ save, old: dialog.old, message: `${dialog.old ? 'Change' : 'Add'} ${save.name}`, done: `${save.name} saved` })} />}
+      {dialog?.kind === 'variable' && <VariableDialog old={dialog.old} taken={bindings.map((b) => b.name)} busy={change.isPending} error={change.error} attempt={change.submittedAt} onClose={close} onSave={(save) => keep(save, dialog.old)} />}
+      {dialog?.kind === 'binding' && <BindingDialog old={dialog.old} self={name} kinds={WORKER_KINDS} taken={bindings.map((b) => b.name)} busy={change.isPending} error={change.error} attempt={change.submittedAt} onClose={close} onSave={(save) => keep(save, dialog.old)} />}
+      {dialog?.kind === 'env' && <EnvDialog path={path} name={name} bindings={bindings} onClose={close} />}
       {dialog?.kind === 'secret' && <SecretDialog path={path} name={name} secret={dialog.name} taken={dialog.name ? [] : bindings.map((b) => b.name)} onClose={close} />}
-      {dialog?.kind === 'cron' && <CronDialog busy={setCrons.isPending} onClose={close} onSave={(cron) => setCrons.mutate((now) => [...now, cron])} />}
-      {dialog?.kind === 'domain' && <DomainDialog name={name} refresh={keys.domains} onClose={close} />}
     </div>
-  );
-}
-
-const VARIABLE = /^[A-Za-z_$][\w$]*$/;
-const nameHint = (name: string, taken: string[]) => (!name ? 'Your code reads it as env.NAME' : !VARIABLE.test(name) ? 'Use letters, numbers and underscores, and do not start with a number.' : taken.includes(name) ? `${name} already exists.` : `Your code reads it as env.${name}`);
-const nameOk = (name: string, taken: string[]) => VARIABLE.test(name) && !taken.includes(name);
-const REDEPLOYS = 'Saving deploys the Worker again.';
-
-function CronDialog({ busy, onClose, onSave }: { busy: boolean; onClose: () => void; onSave: (cron: string) => void }) {
-  const [cron, setCron] = useState('');
-  const parts = cron.trim().split(/\s+/);
-  return (
-    <Dialog title="Add cron trigger" stay={busy} onClose={() => { if (!busy) onClose(); }} onSubmit={() => parts.length === 5 && onSave(parts.join(' '))} footer={<><Button disabled={busy} onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={busy} disabled={parts.length !== 5}>Add trigger</Button></>}>
-      <Field label="Cron expression" hint="Minute, hour, day of month, month and weekday, in UTC. For example, */30 * * * * runs every 30 minutes."><input className="mono" value={cron} placeholder="*/30 * * * *" spellCheck={false} onChange={(e) => setCron(e.target.value)} /></Field>
-    </Dialog>
   );
 }
 
@@ -667,14 +445,15 @@ export function SecretDialog({ path, name, secret, taken, refresh, onClose }: { 
   const ok = nameOk(key, taken) && !!value;
   const save = useAction(async () => {
     // Cloudflare replaces a secret of the same name, and its old value cannot be read back.
-    if (!secret && (await get<Settings>(`${path}/settings`)).bindings?.some((b) => b.name === key)) throw new Error(`${key} already exists, so nothing was saved.`);
+    if (!secret && (await get<WorkerSettingsData>(`${path}/settings`)).bindings?.some((b) => b.name === key)) throw new Error(`${key} already exists, so nothing was saved.`);
     await call({ method: 'PUT', path: `${path}/secrets`, body: { name: key, text: value, type: 'secret_text' } });
-  }, { success: 'Secret saved', refresh: refresh ?? refreshAfterDeploy(account.id, name), needs: NEEDS, onDone: onClose });
+  }, { success: 'Secret saved', refresh: refresh ?? refreshAfterDeploy(account.id, name), needs: NEEDS, inline: true, onDone: onClose });
   const busy = save.isPending;
   return (
     <Dialog title={secret ? `Replace ${secret}` : 'Add secret'} stay={busy} onClose={() => { if (!busy) onClose(); }} onSubmit={() => ok && save.mutate()} footer={<><Button disabled={busy} onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={busy} disabled={!ok}>Save secret</Button></>}>
       {!secret && <Field label="Name" hint={nameHint(key, taken)}><input className="mono" value={key} placeholder="API_KEY" spellCheck={false} onChange={(e) => setKey(e.target.value.trim())} /></Field>}
       <Field label="Value" hint={`${REDEPLOYS} The value cannot be viewed afterwards.`}><textarea rows={3} value={text} spellCheck={false} onChange={(e) => setText(e.target.value)} /></Field>
+      <FormError error={save.error} attempt={save.submittedAt} />
     </Dialog>
   );
 }
@@ -685,9 +464,11 @@ interface EditProps {
   busy: boolean;
   onClose: () => void;
   onSave: (binding: Binding) => void;
+  error?: Error | null;
+  attempt?: number;
 }
 
-export function VariableDialog({ old, taken, busy, onClose, onSave }: EditProps) {
+export function VariableDialog({ old, taken, busy, onClose, onSave, error, attempt }: EditProps) {
   const [key, setKey] = useState(old?.name ?? '');
   const [type, setType] = useState<'plain_text' | 'json'>(old?.type === 'json' ? 'json' : 'plain_text');
   const [text, setText] = useState(old ? (old.type === 'json' ? JSON.stringify(old.json, null, 2) : String(old.text ?? '')) : '');
@@ -706,90 +487,7 @@ export function VariableDialog({ old, taken, busy, onClose, onSave }: EditProps)
       {!old && <Field label="Name" hint={nameHint(key, taken)}><input className="mono" value={key} placeholder="ENVIRONMENT" spellCheck={false} onChange={(e) => setKey(e.target.value.trim())} /></Field>}
       <Segmented label="Type" value={type} onChange={setType} options={[['plain_text', 'Text'], ['json', 'JSON']]} />
       <Field label="Value" hint={text && problem ? <span className="wk-bad">{problem}</span> : `${REDEPLOYS} Everyone with access to this account can read it. Use a secret for passwords and keys.`}><textarea rows={5} value={text} spellCheck={false} onChange={(e) => setText(e.target.value)} /></Field>
-    </Dialog>
-  );
-}
-
-/** Loads what a binding can point to, as value and label. The value is what `targetId` makes of the binding. */
-const CHOICES: Record<string, (base: string) => Promise<[string, string][]>> = {
-  kv_namespace: async (base) => (await getAll<KvNamespace>(`${base}/storage/kv/namespaces`, {}, 100)).map((n) => [n.id, n.title]),
-  r2_bucket: async (base) => {
-    const list = async (jurisdiction?: string) => (await call<{ buckets: Bucket[] }>({ path: `${base}/r2/buckets`, query: { per_page: 1000 }, jurisdiction })).result!.buckets;
-    // Buckets in a jurisdiction are in lists of their own, and most accounts cannot open all of those.
-    const [usual, ...others] = await Promise.all([list(), ...Object.keys(JURISDICTIONS).map((id) => list(id).then((all) => all.map((b): [string, string] => [`${b.name}/${id}`, `${b.name}, ${JURISDICTIONS[id]}`]), () => []))]);
-    return [...usual.map((b): [string, string] => [b.name, b.name]), ...others.flat()];
-  },
-  d1: async (base) => (await getAll<D1Database>(`${base}/d1/database`, {}, 1000)).map((d) => [d.uuid, d.name]),
-  queue: async (base) => (await getAll<Queue>(`${base}/queues`, {}, 100)).map((q) => [q.queue_name, q.queue_name]),
-  service: async (base) => (await get<WorkerScript[]>(`${base}/workers/scripts`)).map((w) => [w.id, w.id]),
-  hyperdrive: async (base) => (await getAll<{ id: string; name: string }>(`${base}/hyperdrive/configs`, {}, 100)).map((h) => [h.id, h.name]),
-  vectorize: async (base) => (await get<{ name: string }[]>(`${base}/vectorize/v2/indexes`)).map((v) => [v.name, v.name]),
-};
-
-/** The name of what a binding points to. Cloudflare only stores an ID for some types. */
-export function Target({ binding }: { binding: Binding }) {
-  const account = useAccount();
-  const { type } = binding;
-  const target = bindingTarget(binding);
-  const choices = useApi(['worker-choices', account.id, type], () => CHOICES[type](`/accounts/${account.id}`), { enabled: ['kv_namespace', 'd1', 'hyperdrive'].includes(type) });
-  const label = choices.data?.find(([id]) => id === target)?.[1];
-  const detail = bindingDetail(binding);
-  return <div className="cell wk-value" title={[target, detail].filter(Boolean).join(', ')}><span className={label ? '' : 'mono'}>{label ?? (target || <span className="faint">{dash}</span>)}</span>{detail && <span className="muted">, {detail}</span>}</div>;
-}
-
-export function BindingDialog({ old, taken, busy, onClose, onSave, kinds = Object.keys(BINDINGS), note = REDEPLOYS }: EditProps & { kinds?: string[]; /** When the change takes effect. */ note?: string }) {
-  const account = useAccount();
-  const [type, setType] = useState(old?.type ?? 'kv_namespace');
-  const [key, setKey] = useState(old?.name ?? '');
-  const [target, setTarget] = useState(old ? targetId(old) : '');
-  const { label, key: property } = BINDINGS[type];
-  const choices = useApi(['worker-choices', account.id, type], () => CHOICES[type](`/accounts/${account.id}`), { enabled: !!CHOICES[type] });
-  const ok = (old || nameOk(key, taken)) && (!property || !!target) && (!old || target !== targetId(old));
-  return (
-    <Dialog title={old ? `Edit ${old.name}` : 'Add binding'} stay={busy} onClose={() => { if (!busy) onClose(); }} onSubmit={() => ok && onSave(pointTo(old, type, key, target))} footer={<><Button disabled={busy} onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={busy} disabled={!ok}>Save binding</Button></>}>
-      {!old && (
-        <>
-          <Field label="Name" hint={nameHint(key, taken)}><input className="mono" value={key} placeholder="MY_BINDING" spellCheck={false} onChange={(e) => setKey(e.target.value.trim())} /></Field>
-          <Field label="Type"><select value={type} onChange={(e) => { setType(e.target.value); setTarget(''); }}>{kinds.map((id) => <option key={id} value={id}>{BINDINGS[id].label}</option>)}</select></Field>
-        </>
-      )}
-      {property && (CHOICES[type] && !choices.error ? (
-        <Field label={label} hint={choices.data && !choices.data.length ? 'There is nothing to choose yet. Create one first.' : note}>
-          <select value={target} disabled={!choices.data} onChange={(e) => setTarget(e.target.value)}>
-            {!choices.data?.some(([id]) => id === target) && <option value={target}>{!choices.data ? 'Loading' : target || 'Choose one'}</option>}
-            {choices.data?.map(([id, text]) => <option key={id} value={id}>{text}</option>)}
-          </select>
-        </Field>
-      ) : (
-        <Field label={label} hint={choices.error ? `Could not load the choices: ${choices.error.message}` : note}><input className="mono" value={target} spellCheck={false} onChange={(e) => setTarget(e.target.value.trim())} /></Field>
-      ))}
-      {!property && <p className="muted small">{note}</p>}
-      {type === 'service' && old && bindingDetail(old) && <p className="muted small">It keeps using the {bindingDetail(old)}, which the chosen Worker needs to have too.</p>}
-    </Dialog>
-  );
-}
-
-function DomainDialog({ name, refresh, onClose }: { name: string; refresh: string[]; onClose: () => void }) {
-  const account = useAccount();
-  const zones = useZones();
-  const active = zones.data?.filter((z) => z.status === 'active') ?? [];
-  const [zoneId, setZoneId] = useState('');
-  const [label, setLabel] = useState('');
-  const zone = active.find((z) => z.id === zoneId) ?? active[0];
-  const hostname = zone && (label ? `${label}.${zone.name}` : zone.name);
-  const ok = !!zone && (!label || /^([a-z0-9]([a-z0-9-]*[a-z0-9])?)(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$/.test(label));
-  const add = useAction(() => call({ method: 'PUT', path: `/accounts/${account.id}/workers/domains`, body: { hostname, service: name, zone_id: zone!.id, zone_name: zone!.name, enabled: true, previews_enabled: false } }), { success: `${hostname} added`, refresh: [refresh], needs: NEEDS, onDone: onClose });
-  return (
-    <Dialog title="Add custom domain" stay={add.isPending} onClose={() => { if (!add.isPending) onClose(); }} onSubmit={() => ok && add.mutate()} footer={<><Button disabled={add.isPending} onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={add.isPending} disabled={!ok}>Add domain</Button></>}>
-      {zones.data && !active.length ? <p className="muted">This account has no active domain yet. Add one under Domains first.</p> : zones.error ? <ErrorBox error={zones.error} bare needs="Zone" /> : (
-        <>
-          <div className="cols">
-            <Field label="Subdomain" hint="Leave empty for the domain itself"><input className="mono" value={label} placeholder="api" spellCheck={false} onChange={(e) => setLabel(e.target.value.trim().toLowerCase())} /></Field>
-            <Field label="Domain"><select value={zone?.id ?? ''} disabled={!active.length} onChange={(e) => setZoneId(e.target.value)}>{active.map((z) => <option key={z.id} value={z.id}>{z.name}</option>)}</select></Field>
-          </div>
-          {hostname && <p className="muted small">All traffic to <b className="break">{hostname}</b> goes to this Worker. Cloudflare creates the DNS record and the certificate, and refuses if the name is already in use.</p>}
-        </>
-      )}
+      <FormError error={error} attempt={attempt} />
     </Dialog>
   );
 }

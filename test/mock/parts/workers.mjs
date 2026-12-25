@@ -1,4 +1,4 @@
-// Workers: code, settings, versions, custom domains, builds, live and stored logs, and metrics.
+// Workers: code, settings, versions, custom domains, builds, live logs, and metrics.
 import { createHash } from 'node:crypto';
 
 const JS = 'application/javascript+module';
@@ -46,7 +46,7 @@ function setup(db, hex) {
         { type: 'r2_bucket', name: 'MEDIA', bucket_name: 'media' }, { type: 'service', name: 'REPORTS', service: 'nightly-report', entrypoint: 'AdminApi' }, { type: 'durable_object_namespace', name: 'ROOMS', class_name: 'Room', namespace_id: hex(711) },
         { type: 'plain_text', name: 'ENVIRONMENT', text: 'production' }, { type: 'json', name: 'FEATURES', json: { search: true, checkout: 'v2' } },
       ],
-      observability: { enabled: true, head_sampling_rate: 1, logs: { enabled: true, invocation_logs: true, destinations: ['grafana'] }, traces: { enabled: false, propagation_policy: null } },
+      observability: { enabled: true, head_sampling_rate: 1, logs: { enabled: true, invocation_logs: true, destinations: ['grafana'] }, traces: { enabled: true, head_sampling_rate: 0.33, propagation_policy: null }, issues: { enabled: true } },
     })],
     ['image-resizer', plain({ main: 'worker.mjs', modules: [{ name: 'worker.mjs', type: JS, data: "import resize from './resize.wasm';\n\nexport default {\n  fetch: (request) => resize(request),\n};\n" }, { name: 'resize.wasm', type: 'application/wasm', data: WASM }], bindings: [{ type: 'images', name: 'IMAGES' }], placement: { mode: 'targeted', region: 'aws:us-east-1' } })],
     ['nightly-report', plain({ script: "addEventListener('scheduled', (event) => {\n  event.waitUntil(REPORTS.put('last', String(event.scheduledTime)));\n});\n", bindings: [{ type: 'kv_namespace', name: 'REPORTS', namespace_id: hex(711) }], observability: null })],
@@ -140,36 +140,6 @@ function builds({ is, A, q, body, db, ok, fail, paged, hex }) {
   return false;
 }
 
-/* ---------- Stored logs ---------- */
-
-/** The last day of the first Worker, one event for each run and one for each line it logged, the newest first. */
-function storedEvents(db, hex) {
-  if (db.stored) return db.stored;
-  const now = Date.now();
-  db.stored = Array.from({ length: 130 }, (_, i) => {
-    const t = now - 60_000 - Math.round(i ** 1.6 * 34_000);
-    const { event, logs, exceptions, outcome } = EVENTS[i % EVENTS.length](t);
-    const run = hex(`run ${i}`), trigger = event.request ? `${event.request.method} ${new URL(event.request.url).pathname}` : event.cron ?? event.queue;
-    const eventType = event.request ? 'fetch' : event.cron ? 'cron' : 'queue';
-    const meta = (n, extra) => ({ id: hex(`event ${i} ${n}`), requestId: run, service: 'api-gateway', trigger, origin: eventType, ...extra });
-    const $workers = { event, eventType, outcome, requestId: run, scriptName: 'api-gateway' };
-    const summary = { timestamp: t, source: {}, dataset: 'cloudflare-workers', $workers: { ...$workers, cpuTimeMs: outcome === 'exceededCpu' ? 30_000 : 1 + (i % 7), wallTimeMs: 12 + ((i * 31) % 400) }, $metadata: meta(0, { type: 'cf-worker-event', level: exceptions.length ? 'error' : 'info', message: trigger, ...(event.response ? { statusCode: event.response.status } : {}), ...(outcome === 'exceededCpu' ? { error: exceptions[0].message } : {}) }) };
-    const lines = logs.map((l, n) => {
-      const [message, data] = l.message;
-      return { timestamp: l.timestamp, source: data ? { message, level: l.level, ...data } : { message, level: l.level }, dataset: 'cloudflare-workers', $workers, $metadata: meta(n + 1, { type: 'cf-worker', level: l.level, message }) };
-    });
-    const crash = outcome === 'exception' ? exceptions.map((e, n) => ({ timestamp: e.timestamp, source: { level: 'error', message: e.message, exception: e }, dataset: 'cloudflare-workers', $workers, $metadata: meta(`crash ${n}`, { type: 'cf-worker', level: 'error', message: e.message, error: e.message }) })) : [];
-    return [...crash, ...lines.reverse(), summary];
-  }).flat().sort((a, b) => b.timestamp - a.timestamp);
-  return db.stored;
-}
-
-function passes(event, f) {
-  if (f.kind === 'group') return f.filterCombination === 'or' ? f.filters.some((x) => passes(event, x)) : f.filters.every((x) => passes(event, x));
-  const value = f.key.split('.').reduce((o, k) => o?.[k], event);
-  return { eq: value === f.value, exists: value !== undefined, gte: value >= f.value }[f.operation] ?? false;
-}
-
 /** Every change of code or settings is a new version that goes live. */
 function release(db, hex, message) {
   const id = hex(`version ${db.workerDeployments.length} ${message}`);
@@ -199,14 +169,8 @@ export default async function ({ is, A, path, q, body, raw, headers, db, ok, fai
   let m;
   const S = `${A}/workers/scripts/([\\w-]+)`;
   if (path.includes('/builds/') && builds({ is, A, q, body, db, ok, fail, paged, hex })) return true;
-  if (is(`POST ${A}/workers/observability/telemetry/query`)) {
-    const { timeframe: { from, to }, parameters: { filters, needle }, limit, offset } = body;
-    if (to - from > 7 * 86_400_000) { fail(400, 1000, 'The time range is longer than 7 days.'); return true; }
-    const found = storedEvents(db, hex).filter((e) => e.timestamp >= from && e.timestamp <= to && filters.every((f) => passes(e, f)) && (!needle || JSON.stringify(e).toLowerCase().includes(needle.value.toLowerCase())));
-    const at = offset ? found.findIndex((e) => e.$metadata.id === offset) + 1 : 0;
-    ok({ run: { status: 'COMPLETED' }, events: { count: found.length, events: found.slice(at, at + limit) } }); return true;
-  }
-
+  // Cloudflare says in the list what each Worker records.
+  if ((m = is(`GET ${A}/workers/scripts`)) && m[1] === db.accounts[0].id) { ok(db.workers.map((w) => ({ ...w, observability: db.scripts.get(w.id)?.observability ?? null }))); return true; }
   if (is(`GET ${A}/workers/subdomain`)) return db.workerSubdomain ? (ok({ subdomain: db.workerSubdomain }), true) : (fail(404, 10007, 'workers.api.error.subdomain_not_found'), true);
   if (is(`PUT ${A}/workers/subdomain`)) { db.workerSubdomain = body.subdomain; ok(body); return true; }
   if (is(`GET ${A}/workers/domains`)) { ok(db.workerDomains.filter((d) => !q.get('service') || d.service === q.get('service'))); return true; }
@@ -258,10 +222,10 @@ export default async function ({ is, A, path, q, body, raw, headers, db, ok, fai
         script.bindings = after.filter((b) => !b.type.startsWith('secret_'));
         if (m[3] === 'api-gateway') db.secrets = after.filter((b) => b.type.startsWith('secret_'));
       }
-      if (settings.placement) script.placement = settings.placement;
+      for (const key of ['placement', 'limits', 'compatibility_date', 'compatibility_flags']) if (settings[key]) script[key] = settings[key];
       release(db, hex, settings.annotations?.['workers/message']);
     }
-    ok({ bindings: [...script.bindings, ...(m[3] === 'api-gateway' ? db.secrets : [])], compatibility_date: script.compatibility_date, compatibility_flags: script.compatibility_flags, placement: script.placement, usage_model: 'standard', tags: [], tail_consumers: null, logpush: false }); return true;
+    ok({ bindings: [...script.bindings, ...(m[3] === 'api-gateway' ? db.secrets : [])], compatibility_date: script.compatibility_date, compatibility_flags: script.compatibility_flags, placement: script.placement, limits: script.limits ?? null, usage_model: 'standard', tags: [], tail_consumers: null, logpush: false }); return true;
   }
 
   if ((m = is(`GET ${S}/content/v2`))) {
@@ -300,13 +264,6 @@ const wave = (i, base, seed) => Math.max(0, Math.round(base * (1 + 0.5 * Math.si
 
 export function graphql(query, variables, db) {
   const iso = (t) => new Date(t).toISOString().replace('.000', '');
-  if (query.includes('WorkersOverview')) {
-    const start = Date.parse(variables.since);
-    return { viewer: { accounts: [{
-      hours: Array.from({ length: 24 }, (_, i) => ({ dimensions: { datetimeHour: iso(start + i * 3_600_000) }, sum: { requests: wave(i, 1400, 3), errors: wave(i, 9, 2) } })),
-      scripts: db.workers.slice(0, 2).map((w, i) => ({ dimensions: { scriptName: w.id }, sum: { requests: [28_412, 4310][i], errors: [96, 0][i] } })),
-    }] } };
-  }
   if (!query.includes('WorkerMetrics')) return undefined;
   const start = Date.parse(variables.since), count = Math.ceil((Date.now() - start) / 3_600_000);
   // Leaves hours out on purpose, as Cloudflare does when nothing ran.
@@ -317,7 +274,7 @@ export function graphql(query, variables, db) {
   const total = hours.reduce((n, h) => n + h.sum.requests, 0), errors = hours.reduce((n, h) => n + h.sum.errors, 0);
   return { viewer: { accounts: [{
     hours, total: [{ sum: { requests: total }, quantiles: { cpuTimeP50: 1840, cpuTimeP99: 12_730 } }],
-    before: [{ sum: { requests: Math.round(total / 1.12), errors: Math.round(errors * 1.4), subrequests: total }, quantiles: { cpuTimeP50: 1990, cpuTimeP99: 12_000 } }],
+    ...(variables.before && { before: [{ sum: { requests: Math.round(total / 1.12), errors: Math.round(errors * 1.4), subrequests: total }, quantiles: { cpuTimeP50: 1990, cpuTimeP99: 12_000 } }] }),
     outcomes: [['success', total - errors - 40], ['scriptThrewException', errors - 8], ['clientDisconnected', 40], ['exceededResources', 8]].map(([status, requests]) => ({ dimensions: { status }, sum: { requests } })),
   }] } };
 }
@@ -328,7 +285,7 @@ export function graphql(query, variables, db) {
 export const EVENTS = [
   (t) => ({ outcome: 'ok', scriptName: 'api-gateway', eventTimestamp: t, exceptions: [], logs: [{ level: 'log', message: ['/api/products took 14 ms', { limit: 250 }], timestamp: t + 14 }], event: { request: { method: 'GET', url: 'https://api.example.com/api/products?page=2', headers: {}, cf: { colo: 'CMB', country: 'LK' } }, response: { status: 200 } } }),
   (t) => ({ outcome: 'ok', eventTimestamp: t, exceptions: [], logs: [{ level: 'warn', message: ['No session cookie, sending the visitor to the login page'], timestamp: t }], event: { request: { method: 'GET', url: 'https://api.example.com/account', headers: {} }, response: { status: 302 } } }),
-  (t) => ({ outcome: 'exception', eventTimestamp: t, logs: [{ level: 'log', message: ['Creating order', { items: 3, currency: 'LKR' }], timestamp: t }, { level: 'error', message: ['Payment service answered 502'], timestamp: t + 120 }], exceptions: [{ name: 'TypeError', message: "Cannot read properties of undefined (reading 'id')", stack: '    at createOrder (orders.js:48:23)\n    at async Object.fetch (index.js:19:20)', timestamp: t + 121 }], event: { request: { method: 'POST', url: 'https://api.example.com/api/orders', headers: {} }, response: { status: 500 } } }),
+  (t) => ({ outcome: 'exception', eventTimestamp: t, logs: [{ level: 'log', message: ['Creating order', { items: 3, currency: 'LKR' }], timestamp: t }, { level: 'error', message: ['Payment service answered 502'], timestamp: t + 120 }], exceptions: [{ name: 'TypeError', message: "order.customer is not a function", stack: '    at createOrder (orders.js:48:23)\n    at async Object.fetch (index.js:19:20)', timestamp: t + 121 }], event: { request: { method: 'POST', url: 'https://api.example.com/api/orders', headers: {} }, response: { status: 500 } } }),
   (t) => ({ outcome: 'ok', eventTimestamp: t, exceptions: [], logs: [{ level: 'log', message: ['Report written in 412 ms'], timestamp: t }], event: { cron: '0 3 * * *', scheduledTime: t } }),
   (t) => ({ outcome: 'ok', eventTimestamp: t, exceptions: [], logs: [], event: { queue: 'emails', batchSize: 10 } }),
   (t) => ({ outcome: 'exceededCpu', eventTimestamp: t, exceptions: [{ name: 'Error', message: 'Worker exceeded CPU time limit.', timestamp: t }], logs: [], event: { request: { method: 'GET', url: 'https://api.example.com/api/search?q=a%20very%20long%20search%20with%20many%20words%20that%20does%20not%20fit%20into%20the%20column', headers: {} }, response: { status: 503 } } }),
@@ -354,8 +311,10 @@ export function upgrade(req, socket, db) {
   tail.end = () => { socket.write(frame(Buffer.from([0x03, 0xe8]), 8)); socket.end(); };
   tail.drop = () => socket.destroy();
   let n = 0;
-  const next = () => { if (!db.quietTails) tail.send(EVENTS[n++ % EVENTS.length](Date.now())); };
-  for (let i = 0; i < EVENTS.length; i++) next();
+  // Functions of a Pages project report something else (runtime.mjs).
+  const events = tail.events ?? EVENTS;
+  const next = () => { if (!db.quietTails) tail.send(events[n++ % events.length](Date.now())); };
+  for (let i = 0; i < events.length; i++) next();
   const timer = setInterval(next, 1200);
   socket.on('data', (data) => { if ((data[0] & 15) === 8) { socket.write(frame(Buffer.from([0x03, 0xe8]), 8)); socket.end(); } });
   socket.on('error', () => {});

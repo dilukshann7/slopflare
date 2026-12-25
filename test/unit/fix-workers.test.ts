@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { TailEvent } from '../../src/shared/types';
 import { buildPatch, parseEnv, type PagesDetail } from '../../src/renderer/src/lib/storage';
 import {
-  bindingDetail, buildState, buildTime, changedElsewhere, isBuilding, keepsLogs, loggedShare, logLines, logQuery, logText, PAGES_KINDS, pagesBindingPatch, pagesBindings, pointTo, targetId, toStored, withLogs, type Build, type StoredEvent,
+  bindingDetail, buildState, buildTime, changedElsewhere, isBuilding, keepsLogs, loggedShare, logLines, logText, PAGES_KINDS, pagesBindingPatch, pagesBindings, pointTo, targetId, toStored, withLogs, type Build, type StoredEvent,
 } from '../../src/renderer/src/lib/worker';
 
 describe('changing what a binding points to', () => {
@@ -84,14 +84,6 @@ describe('.env files', () => {
 describe('stored logs', () => {
   const request = { request: { method: 'GET', url: 'https://api.example.com/a?b=1' }, response: { status: 503 } } as unknown as TailEvent['event'];
   const event = (meta: Partial<StoredEvent['$metadata']>, rest: Partial<StoredEvent> = {}): StoredEvent => ({ timestamp: 5, $metadata: { id: 'e1', requestId: 'r1', ...meta }, ...rest });
-
-  it('asks for the events of one Worker', () => {
-    const time = { from: 1, to: 2 }, service = { key: '$metadata.service', operation: 'eq', type: 'string', value: 'api' };
-    expect(logQuery('api', { words: '', errors: false }, time)).toEqual({ queryId: 'slopflare', dry: true, view: 'events', limit: 100, timeframe: time, parameters: { filters: [service] } });
-    const search = logQuery('api', { words: 'checkout', errors: true }, time, 'e9');
-    expect(search).toMatchObject({ offset: 'e9', parameters: { needle: { value: 'checkout' }, filters: [service, { kind: 'group', filterCombination: 'or' }] } });
-    expect(logQuery('api', { words: 'checkout', errors: true, run: 'r1' }, time).parameters).toEqual({ filters: [service, { ...service, key: '$metadata.requestId', value: 'r1' }] });
-  });
 
   it('shows the summary of a run', () => {
     expect(toStored(event({ type: 'cf-worker-event', message: 'GET https://…' }, { $workers: { event: request, outcome: 'ok', cpuTimeMs: 3, wallTimeMs: 120 } }))).toEqual({

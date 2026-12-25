@@ -3,25 +3,31 @@ import { ExternalLink, FileText, GitBranch, Globe, Pencil, Plus, RefreshCw, Rock
 import { useState } from 'react';
 import { useAccount, useZones } from '../lib/account';
 import { bridge, call, copy, enc, explain, get, getAll, useAction, useApi } from '../lib/api';
+import { PAGES_MORE, canEdit } from '../lib/bindings';
 import { ago, dash, dateTime, num } from '../lib/format';
 import { leave } from '../lib/leave';
+import { skipReason } from '../lib/pages-settings';
 import { usePins } from '../lib/pins';
 import { go } from '../lib/route';
 import { buildPatch, deploymentState, parseEnv, validVarName, varsPatch, zoneOf, type EnvVar, type PagesBuild, type PagesDetail, type PagesEnv } from '../lib/storage';
 import type { PagesDeployment, PagesProject } from '../lib/types';
-import { bindingLabel, BINDINGS, changedElsewhere, lostBindings, PAGES_KINDS, pagesBindingPatch, pagesBindings, type Binding } from '../lib/worker';
+import { bindingLabel, changedElsewhere, lostBindings, PAGES_KINDS, pagesBindingPatch, pagesBindings, type Binding } from '../lib/worker';
 import { useWanted } from '../lib/wanted';
 import { ask, Async, Badge, Button, Card, CopyButton, Dialog, Empty, Field, IconButton, Page, SearchBox, Segmented, Switch, Tabs } from '../ui/kit';
 import { RowPin } from '../ui/pin';
 import { toast } from '../ui/toast';
 import { DeleteOld } from './pages-cleanup';
+import { DeploymentDetails } from './pages-details';
+import { PagesFunctions } from './pages-functions';
+import { BranchCard, PagesRuntime, VisitorFigures } from './pages-settings';
+import { PreviewSignIn } from './sign-in';
 import './storage.css';
 import { SiteUploads, UploadSite, useSending } from './uploads';
 import { LogText, useEnded } from './worker-builds';
 import { BindingDialog, Target } from './workers';
 
-type Tab = 'deployments' | 'domains' | 'variables' | 'settings';
-const TABS: [Tab, string][] = [['deployments', 'Deployments'], ['domains', 'Custom domains'], ['variables', 'Variables and bindings'], ['settings', 'Settings']];
+type Tab = 'deployments' | 'functions' | 'domains' | 'variables' | 'settings';
+const TABS: [Tab, string][] = [['deployments', 'Deployments'], ['functions', 'Functions'], ['domains', 'Custom domains'], ['variables', 'Variables and bindings'], ['settings', 'Settings']];
 const NEEDS = 'Cloudflare Pages';
 /** The list that a pin can point into. */
 const DEPLOYMENTS = 'pages-deployments';
@@ -111,7 +117,7 @@ function Project({ name, tab, part, upload }: { name: string; tab: Tab; part?: s
       <SiteUploads project={name} live={p} />
       {tab === 'deployments' ? <Deployments open={open} project={p} upload={upload} />
         : tab === 'domains' ? <ProjectDomains open={open} target={p?.subdomain ?? `${name}.pages.dev`} />
-        : <Async query={project} bare needs={NEEDS}>{(data) => (tab === 'variables' ? <Variables open={open} project={data} /> : <Settings key={JSON.stringify([data.build_config, data.production_branch])} open={open} project={data} />)}</Async>}
+        : <Async query={project} bare needs={NEEDS}>{(data) => (tab === 'functions' ? <PagesFunctions path={path} project={data} /> : tab === 'variables' ? <Variables open={open} project={data} /> : <Settings key={JSON.stringify([data.build_config, !data.source && data.production_branch])} open={open} project={data} />)}</Async>}
     </Page>
   );
 }
@@ -169,7 +175,7 @@ function Deployments({ open: { path, name, refresh }, project, upload }: { open:
                   return (
                     <tr key={d.id}>
                       <td><Badge status={deploymentState(d)} label={isLive ? 'Live' : undefined} /></td>
-                      <td><div className="cell">{subject(d)}</div><div className="mono faint cell">{[meta?.branch, meta?.commit_hash?.slice(0, 7)].filter(Boolean).join(' at ')}</div></td>
+                      <td><div className="cell">{subject(d)}</div><div className="mono faint cell">{[meta?.branch, meta?.commit_hash?.slice(0, 7)].filter(Boolean).join(' at ')}</div>{d.is_skipped && <div className="cell faint small" title={skipReason(d)!}>{skipReason(d)}</div>}</td>
                       <td>{production ? <span className="tag">Production</span> : <span className="tag plain">Preview</span>}</td>
                       <td className="muted" title={dateTime(d.created_on)}>{ago(d.created_on)}</td>
                       <td className="end">
@@ -214,12 +220,9 @@ function Logs({ path, deployment: d, onClose }: { path: string; deployment: Page
   const text = query.data?.data.map((l) => l.line).join('\n') ?? '';
   return (
     <Dialog wide title="Build log" onClose={onClose} footer={<Button disabled={!text} onClick={() => copy(text, 'Log copied')}>Copy log</Button>}>
-      <dl className="kv-list s-facts">
-        <dt>Commit</dt><dd>{subject(d)}</dd>
-        {[d.url, ...(d.aliases ?? [])].map((u, i) => <div key={u} style={{ display: 'contents' }}><dt>{i ? '' : 'Addresses'}</dt><dd className="row"><button type="button" className="link mono break" onClick={() => bridge.openExternal(u)}>{u.replace('https://', '')}</button><CopyButton text={u} label="Copy address" /></dd></div>)}
-      </dl>
+      <DeploymentDetails deployment={d} subject={subject(d)} />
       <Async query={query} rows={8} bare needs={NEEDS}>
-        {() => text ? <LogText text={text} /> : running(d) ? <Empty title="No output yet">This page looks for new lines every few seconds.</Empty> : <Empty title="The log is empty">Direct uploads have no build step.</Empty>}
+        {() => text ? <LogText text={text} /> : running(d) ? <Empty title="No output yet">This page looks for new lines every few seconds.</Empty> : <Empty title="The log is empty">{d.is_skipped ? 'Nothing was built, so there is nothing to read.' : 'Direct uploads have no build step.'}</Empty>}
       </Async>
     </Dialog>
   );
@@ -336,7 +339,12 @@ function Variables({ open: { path, name: projectName, refresh }, project }: { op
     if (!save && after.some((b) => b.name === name)) throw new Error(`Cloudflare did not delete ${name}. Delete it in the Cloudflare dashboard.`);
     const lost = lostBindings([...before.filter((b) => b.name !== name), ...(save ? [save] : [])], after);
     if (lost.length) throw new Error(`Cloudflare did not keep ${lost.join(', ')}. Add ${lost.length === 1 ? 'it' : 'them'} again before the next deployment.`);
-  }, { success: ({ save }) => (save ? 'Binding saved. The next deployment uses it' : 'Binding deleted. The next deployment runs without it'), ...options, onDone: ({ save }) => { if (save) setDialog(null); } });
+  }, { success: ({ save }) => (save ? 'Binding saved. The next deployment uses it' : 'Binding deleted. The next deployment runs without it'), ...options, inline: ({ save }) => !!save, onDone: ({ save }) => { if (save) setDialog(null); } });
+  /** A new form does not start with the problem of the last one. */
+  const show = (next: { old?: Binding }) => {
+    if (!change.isPending) change.reset();
+    setDialog(next);
+  };
   const replaced = names.filter((n) => vars.some(([v]) => v === n));
   const target = form?.name.trim() ?? '';
   const clash = !form?.old && taken.includes(target);
@@ -370,7 +378,7 @@ function Variables({ open: { path, name: projectName, refresh }, project }: { op
           </table></div>
         )}
       </Card>
-      <Card title="Bindings" actions={<Button onClick={() => setDialog({})}><Plus size={14} /> Add binding</Button>}>
+      <Card title="Bindings" actions={<Button onClick={() => show({})}><Plus size={14} /> Add binding</Button>}>
         {config?.wrangler_config_hash && <p className="muted s-none">This project is set up by a Wrangler file. Change bindings there, because the next deployment may replace what you set here.</p>}
         {!bindings.length ? <Empty title={`No bindings for ${env}`}>A binding gives Functions access to something else in this account, such as a KV namespace or a bucket.</Empty> : (
           <div className="table-wrap"><table>
@@ -381,16 +389,16 @@ function Variables({ open: { path, name: projectName, refresh }, project }: { op
                 <td className="muted">{bindingLabel(b.type)}</td>
                 <td><Target binding={b} /></td>
                 <td className="end">
-                  {BINDINGS[b.type]?.key && <IconButton label={`Edit ${b.name}`} onClick={() => setDialog({ old: b })}><Pencil size={14} /></IconButton>}
+                  {canEdit(b) && <IconButton label={`Edit ${b.name}`} onClick={() => show({ old: b })}><Pencil size={14} /></IconButton>}
                   <IconButton label={`Delete ${b.name}`} danger disabled={change.isPending} onClick={async () => { if (await ask({ title: `Delete ${b.name}?`, body: `The next ${env} deployment runs without it, and code that uses it may fail. What it points to is not deleted.`, action: 'Delete binding' })) change.mutate({ old: b }); }}><Trash2 size={14} /></IconButton>
                 </td>
               </tr>
             ))}</tbody>
           </table></div>
         )}
-        <div className="table-foot"><span>A change applies from the next deployment. Other kinds of bindings, such as Workers AI, can be added <button type="button" className="link go" onClick={() => bridge.openExternal(`https://dash.cloudflare.com/${account.id}/pages/view/${enc(projectName)}`)}>in the Cloudflare dashboard</button>.</span></div>
+        <div className="table-foot"><span>A change applies from the next deployment. Other kinds of bindings can be added <button type="button" className="link go" onClick={() => bridge.openExternal(`https://dash.cloudflare.com/${account.id}/pages/view/${enc(projectName)}`)}>in the Cloudflare dashboard</button>.</span></div>
       </Card>
-      {dialog && <BindingDialog old={dialog.old} taken={taken} busy={change.isPending} kinds={PAGES_KINDS} note="The next deployment uses it." onClose={() => setDialog(null)} onSave={(save) => change.mutate({ old: dialog.old, save })} />}
+      {dialog && <BindingDialog old={dialog.old} taken={taken} busy={change.isPending} error={change.error} attempt={change.submittedAt} pages kinds={[...PAGES_KINDS, ...PAGES_MORE]} note="The next deployment uses it." onClose={() => setDialog(null)} onSave={(save) => change.mutate({ old: dialog.old, save })} />}
       {form && (
         <Dialog title={form.old ? `Edit ${form.name}` : 'Add variable'} stay={save.isPending} onClose={() => { if (!save.isPending) setForm(null); }} onSubmit={() => ready && save.mutate()} footer={<><Button disabled={save.isPending} onClick={() => setForm(null)}>Cancel</Button><Button type="submit" kind="primary" busy={save.isPending} disabled={!ready}>Save variable</Button></>}>
           {!form.old && <Field label="Name" hint={clash ? `${target} already exists.` : 'Letters, numbers and underscores.'}><input className="mono" value={form.name} spellCheck={false} onChange={(e) => setForm({ ...form, name: e.target.value })} /></Field>}
@@ -423,8 +431,6 @@ function Variables({ open: { path, name: projectName, refresh }, project }: { op
 /** The build settings as the form shows them. */
 const asForm = (build?: PagesBuild | null) => ({ build_command: build?.build_command ?? '', destination_dir: build?.destination_dir ?? '', root_dir: build?.root_dir ?? '', build_caching: build?.build_caching ?? false });
 type BuildForm = ReturnType<typeof asForm>;
-
-const PREVIEWS: Record<string, string> = { all: 'Every branch', none: 'Off', custom: 'Selected branches' };
 
 function Settings({ open: { path, name, refresh }, project }: { open: Open; project: PagesDetail }) {
   const repo = project.source?.config;
@@ -469,17 +475,11 @@ function Settings({ open: { path, name, refresh }, project }: { open: Open; proj
           </form>
         </Card>
       )}
-      {repo && (
-        <Card title="Repository" pad>
-          <dl className="kv-list s-facts">
-            <dt>Repository</dt><dd className="break">{repo.repo_name ? `${repo.owner}/${repo.repo_name}` : dash} <span className="muted">on {project.source!.type === 'gitlab' ? 'GitLab' : project.source!.type === 'github' ? 'GitHub' : project.source!.type}</span></dd>
-            <dt>Production branch</dt><dd className="mono">{repo.production_branch ?? project.production_branch ?? dash}</dd>
-            <dt>Automatic deployments</dt><dd>{repo.production_deployments_enabled === undefined ? dash : repo.production_deployments_enabled ? 'On' : 'Off'}</dd>
-            <dt>Previews</dt><dd>{PREVIEWS[repo.preview_deployment_setting ?? ''] ?? dash}</dd>
-          </dl>
-        </Card>
-      )}
+      {repo && <BranchCard path={path} project={project} refresh={refresh} />}
+      <PagesRuntime path={path} project={project} refresh={refresh} />
+      <PreviewSignIn project={name} host={project.subdomain ?? `${name}.pages.dev`} />
       <Card>
+        <VisitorFigures path={path} project={project} refresh={refresh} />
         {repo && (
           <div className="setting">
             <div className="grow"><h3>Clear the build cache</h3><p>The next build downloads everything again and takes longer.</p></div>

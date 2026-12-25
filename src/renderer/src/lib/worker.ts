@@ -178,7 +178,9 @@ export const BINDINGS: Record<string, { label: string; key?: string }> = {
   version_metadata: { label: 'Version details' },
 };
 
-const OTHERS: Record<string, string> = { durable_object_namespace: 'Durable Object', assets: 'Static assets', workflow: 'Workflow', secrets_store_secret: 'Secrets store', send_email: 'Send email', mtls_certificate: 'Client certificate', ratelimit: 'Rate limit', dispatch_namespace: 'Dispatch namespace', wasm_module: 'WebAssembly module' };
+const OTHERS: Record<string, string> = { durable_object_namespace: 'Durable Object', assets: 'Static assets', workflow: 'Workflow', secrets_store_secret: 'Secret of Secrets Store', send_email: 'Send email', mtls_certificate: 'Client certificate', ratelimit: 'Rate limit', dispatch_namespace: 'Dispatch namespace', pipelines: 'Stream of Pipelines', ai_search: 'AI Search instance', ai_search_namespace: 'AI Search namespace', wasm_module: 'WebAssembly module' };
+/** Where these say what they point to. The ID of an object says less than the name of its class. */
+const TARGETS: Record<string, string> = { workflow: 'workflow_name', secrets_store_secret: 'secret_name', mtls_certificate: 'certificate_id', dispatch_namespace: 'namespace', pipelines: 'pipeline', ai_search: 'instance_name', ai_search_namespace: 'namespace' };
 
 export const isVariable = (b: Binding) => ['plain_text', 'json', 'secret_text', 'secret_key'].includes(b.type);
 export const isSecret = (b: Binding) => b.type === 'secret_text' || b.type === 'secret_key';
@@ -192,6 +194,10 @@ export function bindingTarget(b: Binding): string {
   const key = BINDINGS[b.type]?.key;
   const known = key && (b[key] ?? b.id);
   if (typeof known === 'string') return known;
+  if (b.type === 'durable_object_namespace') return String(b.class_name ?? b.namespace_id ?? '');
+  if (b.type === 'send_email') return b.destination_address ? String(b.destination_address) : Array.isArray(b.allowed_destination_addresses) && b.allowed_destination_addresses.length ? b.allowed_destination_addresses.join(', ') : 'Every address that the account may write to';
+  if (b.type === 'ratelimit') { const { limit, period } = (b.simple ?? {}) as { limit?: number; period?: number }; return limit === undefined ? '' : `${num(limit)} in ${period} seconds`; }
+  if (TARGETS[b.type]) return String(b[TARGETS[b.type]] ?? '');
   const { type: _type, name: _name, ...rest } = b;
   return Object.values(rest).filter((v) => typeof v === 'string' || typeof v === 'number').join(', ');
 }
@@ -204,6 +210,9 @@ export const targetId = (b: Binding) => [bindingTarget(b), placeOf(b)].filter(Bo
 /** What a binding says about its target besides the name. */
 export function bindingDetail(b: Binding): string {
   if (b.type === 'service' && b.entrypoint && b.entrypoint !== 'default') return `entrypoint ${b.entrypoint}`;
+  if ((b.type === 'durable_object_namespace' || b.type === 'workflow') && b.script_name) return `of ${b.script_name}`;
+  if (b.type === 'ai_search' && b.namespace && b.namespace !== 'default') return `in ${b.namespace}`;
+  if (b.type === 'ratelimit' && b.namespace_id) return `counter ${b.namespace_id}`;
   return JURISDICTIONS[placeOf(b)] ?? placeOf(b);
 }
 
@@ -231,9 +240,9 @@ export function changedElsewhere(name: string, seen: unknown, now: unknown): str
  * The whole list for PATCH …/settings, where a binding that is left out is removed.
  * Everything that stays is sent as "inherit", so values that Cloudflare never shows are kept too.
  */
-export function changeBindings(current: Binding[], change: { save?: Binding; remove?: string } = {}): Binding[] {
-  const gone = change.save?.name ?? change.remove;
-  return [...current.filter((b) => b.name !== gone).map(({ name }) => ({ type: 'inherit', name })), ...(change.save ? [change.save] : [])];
+export function changeBindings(current: Binding[], change: { save?: Binding | Binding[]; remove?: string } = {}): Binding[] {
+  const save = [change.save ?? []].flat(), gone = new Set([...save.map((b) => b.name), change.remove]);
+  return [...current.filter((b) => !gone.has(b.name)).map(({ name }) => ({ type: 'inherit', name })), ...save];
 }
 
 /** Names that were sent but are missing afterwards: Cloudflare silently drops what it cannot inherit. */
@@ -399,26 +408,6 @@ export function toStored({ timestamp, source, $metadata: meta, $workers: run }: 
   const exceptions = crashed ? [{ name: show(thrown?.name ?? 'Error'), message: show(thrown?.message ?? meta.error ?? text), stack: stack?.replace(/^\S[^\n]*\n(?=\s*at )/, '') }] : [];
   const more = logged && Object.keys(logged).some((k) => !['message', 'level', 'exception', 'stack', 'error', 'name'].includes(k));
   return { ...base, failed: crashed || level === 'error' || !!meta.error, lines: crashed ? [] : [{ level, text }], exceptions, ...(more ? { data: JSON.stringify(logged, null, 2) } : {}) };
-}
-
-export interface LogSearch {
-  words: string;
-  errors: boolean;
-  /** Only the events of this run. The rest of the search does not count then. */
-  run?: string;
-}
-
-/** How many stored events one request returns. */
-export const LOG_PAGE = 100;
-
-/** The body that asks for stored events. `offset` is the ID of the last event that is already there. */
-export function logQuery(worker: string, { words, errors, run }: LogSearch, timeframe: { from: number; to: number }, offset?: string) {
-  const is = (key: string, value: string) => ({ key, operation: 'eq', type: 'string', value });
-  // An exception may have only the text of the error, and a run that failed only its status.
-  const failed = { kind: 'group', filterCombination: 'or', filters: [is('$metadata.level', 'error'), { key: '$metadata.error', operation: 'exists', type: 'string' }, { key: '$metadata.statusCode', operation: 'gte', type: 'number', value: 500 }] };
-  const filters = [is('$metadata.service', worker), ...(run ? [is('$metadata.requestId', run)] : errors ? [failed] : [])];
-  // The name is required but means nothing here, and "dry" keeps Cloudflare from saving the query.
-  return { queryId: 'slopflare', dry: true, view: 'events', limit: LOG_PAGE, timeframe, ...(offset ? { offset } : {}), parameters: { filters, ...(words && !run ? { needle: { value: words } } : {}) } };
 }
 
 export const MAX_EVENTS = 500;

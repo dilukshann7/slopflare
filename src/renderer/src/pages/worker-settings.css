@@ -1,0 +1,48 @@
+/* What a person sets for Workers and Pages projects. */
+.ws-workers th button { display: inline-flex; align-items: center; gap: 5px; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
+.ws-workers th button:hover, .ws-workers th:not([aria-sort='none']) button { color: var(--ink); }
+
+/* Today's requests against the free ones. */
+.ws-day { margin-top: 14px; }
+.ws-day .bar-track { display: block; height: 12px; margin-bottom: 10px; border-radius: 5px; overflow: hidden; background: var(--series-rest); }
+.ws-day .bar-track i { display: block; height: 100%; min-width: 3px; border-radius: 0 3px 3px 0; background: var(--series-1); }
+.ws-day .bar-track.full i { background: var(--bad); }
+.ws-subdomain { margin-top: auto; padding-top: 12px; border-top: 1px solid var(--line); font-size: 13px; color: var(--ink-2); }
+.ws-day + .ws-subdomain { margin-top: 14px; }
+
+/* Facts of a card, with the same edges as its title. */
+.ws-facts { padding: 4px 20px 20px; }
+
+/* Compatibility flags. */
+.ws-add { display: flex; gap: 10px; align-items: flex-start; }
+.ws-add > .field { flex: 1; }
+.ws-add > .btn { flex: none; margin-top: 25px; }
+.ws-list { margin: 8px 0 0; padding: 0; list-style: none; }
+.ws-list li { display: flex; align-items: center; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.ws-list li:last-child { border-bottom: 0; }
+.ws-list p { color: var(--ink-2); font-size: 12.5px; }
+.ws-changes { display: flex; flex-direction: column; gap: 12px; max-height: 210px; overflow-y: auto; font-size: 13px; }
+.ws-changes b { font-weight: 500; }
+.ws-flags { margin: 6px 0 0; padding: 0 0 0 16px; }
+.ws-flags li { padding: 2px 0; overflow-wrap: anywhere; }
+.ws-flags .mono { font-size: 12px; }
+
+/* Lines of a pasted file. */
+.ws-env { width: 100%; }
+
+/* Settings inside a dialog have the edges of the dialog. */
+.ws-rules .setting, .setting.flat { margin: 0; }
+
+/* Steps of a deployment, with their times below each other. */
+.ws-steps { margin: 0; padding: 4px 16px; border-radius: 12px; background: var(--raised); list-style: none; }
+.ws-steps li { display: grid; grid-template-columns: minmax(0, 1fr) 110px 72px; align-items: center; gap: 12px; padding: 7px 0; border-bottom: 1px solid var(--line); }
+.ws-steps li:last-child { border-bottom: 0; }
+.ws-steps .badge { justify-self: start; }
+.ws-steps small { color: var(--ink-2); font-size: 12.5px; text-align: right; font-variant-numeric: tabular-nums; }
+
+/* The live log of one deployment: its name can be a long commit message. */
+.ws-deployment { width: 260px; text-overflow: ellipsis; }
+@media (max-width: 1100px) { .ws-deployment { width: 200px; } }
+
+/* Addresses of previews carry the name of the branch and of the Worker. */
+.cell.ws-address { max-width: 35vw; }
