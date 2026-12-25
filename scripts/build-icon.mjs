@@ -1,5 +1,6 @@
 // Draws build/icon.png: the flare of the logo (src/renderer/src/ui/logo.tsx) behind the fluted
-// glass of the header artwork. Usage: npm run icon
+// glass of the header artwork. The same picture for the tray, src/main/tray.png, is only 64 pixels
+// wide, because it becomes a part of the program. Usage: npm run icon
 import electronPath from 'electron';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -40,7 +41,7 @@ const app = await _electron.launch({ executablePath: electronPath, args: [join(d
 try {
   const page = await app.firstWindow();
   // Drawn on a canvas, because a hidden window never paints and cannot be captured.
-  const url = await page.evaluate((shader) => {
+  const urls = await page.evaluate((shader) => {
     const big = Object.assign(document.createElement('canvas'), { width: 1024, height: 1024 });
     const gl = big.getContext('webgl', { preserveDrawingBuffer: true });
     const program = gl.createProgram();
@@ -59,12 +60,18 @@ try {
     gl.enableVertexAttribArray(at);
     gl.vertexAttribPointer(at, 2, gl.FLOAT, false, 0, 0);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
-    // Half the size, which smooths the edges.
-    const canvas = Object.assign(document.createElement('canvas'), { width: 512, height: 512 });
-    canvas.getContext('2d').drawImage(big, 0, 0, 512, 512);
-    return canvas.toDataURL('image/png');
+    // Half the size, which smooths the edges. Smaller ones are made in steps, for the same reason.
+    const pictures = {};
+    let last = big;
+    for (let size = 512; size >= 64; size /= 2) {
+      const canvas = Object.assign(document.createElement('canvas'), { width: size, height: size });
+      canvas.getContext('2d').drawImage(last, 0, 0, size, size);
+      pictures[size] = canvas.toDataURL('image/png');
+      last = canvas;
+    }
+    return pictures;
   }, SHADER);
-  writeFileSync(join(import.meta.dirname, '../build/icon.png'), Buffer.from(url.split(',')[1], 'base64'));
+  for (const [file, url] of [['build/icon.png', urls[512]], ['src/main/tray.png', urls[64]]]) writeFileSync(join(import.meta.dirname, '..', file), Buffer.from(url.split(',')[1], 'base64'));
 } finally {
   await app.close();
   rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
