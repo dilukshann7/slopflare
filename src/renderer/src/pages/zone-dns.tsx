@@ -1,17 +1,24 @@
 import { Clock, Cloud, CloudOff, Copy, Download, FileText, LoaderCircle, Pencil, Plus, Radar, Replace, Sheet, Trash2, Upload } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useAccount } from '../lib/account';
 import { bridge, call, copy, enc, explain, get, saveAs, useAction, useApi } from '../lib/api';
 import { batches, changeOf, CSV_COLUMNS, csvRow, type CsvImport, emptyForm, formError, fromCsv, fromRecord, hasPriority, PROXIABLE, shortName, SIMPLE, STRUCTURED, toBody, TYPES, type RecordForm } from '../lib/dns';
 import { TTLS } from '../lib/dns-many';
 import { num, ttl } from '../lib/format';
+import { usePins } from '../lib/pins';
 import { changedSince, toCsv } from '../lib/resource';
 import type { DnsRecord, Zone } from '../lib/types';
+import { useWantedRow } from '../lib/wanted';
 import { ask, Async, Badge, Button, Card, Dialog, Empty, ErrorBox, Field, FormError, IconButton, SearchBox, Segmented, Switch } from '../ui/kit';
+import { RowPin } from '../ui/pin';
 import { toast } from '../ui/toast';
 import { askDnsOnly, count, listOf, ManyDialog, STOPPED, type ManyKind } from './dns-many';
 import './zone.css';
 
 const PAGE = 200;
+
+/** The list that a pin can point into. */
+const RECORDS = 'dns-records';
 
 export function Dns({ zone }: { zone: Zone }) {
   const path = `/zones/${zone.id}/dns_records`;
@@ -25,6 +32,8 @@ export function Dns({ zone }: { zone: Zone }) {
   const [dialog, setDialog] = useState<'import' | 'export' | 'scan' | null>(null);
   /** The same change for all of the selected records. */
   const [many, setMany] = useState<{ kind: ManyKind; ids: Set<string> } | null>(null);
+  const pins = usePins(useAccount().id);
+  useWantedRow(RECORDS, { rows: records.data, loading: records.isFetching, idOf: (r) => r.id, noun: 'record' }, setEditing);
   const usage = useApi(['dns-usage', zone.id], () => get<{ record_quota: number; record_usage: number }>(`${path}/usage`));
 
   const proxy = useAction((r: DnsRecord) => call({ method: 'PATCH', path: `${path}/${enc(r.id)}`, body: { proxied: !r.proxied } }), {
@@ -115,6 +124,7 @@ export function Dns({ zone }: { zone: Zone }) {
                           </td>
                           <td className="muted">{ttl(r.ttl)}</td>
                           <td className="end">
+                            <RowPin pin={{ name: r.name, to: ['zones', zone.id, 'dns'], note: `${r.type} record`, row: { list: RECORDS, id: r.id } }} pins={pins} />
                             <IconButton label={`Edit record ${shortName(r.name, zone.name)}, ${r.type}`} title="Edit record" onClick={() => setEditing(r)}><Pencil size={14} /></IconButton>
                             <IconButton label={`Delete record ${shortName(r.name, zone.name)}, ${r.type}`} title="Delete record" danger onClick={() => askRemove(r)}><Trash2 size={14} /></IconButton>
                           </td>

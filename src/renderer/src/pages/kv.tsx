@@ -5,11 +5,12 @@ import { useAccount } from '../lib/account';
 import { call, CfError, enc, get, getAll, saveAs, useAction, useApi } from '../lib/api';
 import { ago, bytes, dateTime, num } from '../lib/format';
 import { leave, useLeaveGuard } from '../lib/leave';
+import { usePins } from '../lib/pins';
 import { go } from '../lib/route';
 import { asShown, changedParts, expiryQuery, JURISDICTIONS, keepLineEnds, keyExists, noteWrite, prettyJson, settled, withChanges, type ExpiryMode, type KvChange, type KvPart, type KvStored, type KvWrite } from '../lib/storage';
 import type { KvKey, KvNamespace } from '../lib/types';
 import { ask, Async, Button, Card, CopyButton, Dialog, Empty, Field, IconButton, Page, SearchBox } from '../ui/kit';
-import { PinButton } from '../ui/pin';
+import { RowPin } from '../ui/pin';
 import { toast } from '../ui/toast';
 import { useKvFiles } from './kv-files';
 import { MoveCard, useMoves } from './moves';
@@ -43,6 +44,7 @@ function NameDialog({ title, action, initial = '', create, busy, onClose, onSubm
 
 function List() {
   const account = useAccount();
+  const pins = usePins(account.id);
   const path = `/accounts/${account.id}/storage/kv/namespaces`;
   const key = ['kv', account.id];
   const query = useApi(key, () => getAll<Namespace>(path, {}, 100));
@@ -67,6 +69,7 @@ function List() {
                   <td className="muted">{(n.jurisdiction && JURISDICTIONS[n.jurisdiction]) || 'Anywhere'}</td>
                   <td className="mono muted">{n.id} <CopyButton text={n.id} label="Copy ID" /></td>
                   <td className="end">
+                    <RowPin pin={{ name: n.title, to: ['kv', n.id] }} pins={pins} />
                     <IconButton label={`Rename ${n.title}`} title="Rename" onClick={() => setDialog(n)}><Pencil size={14} /></IconButton>
                     <IconButton label={`Delete namespace ${n.title}`} title="Delete namespace" danger onClick={async () => { if (await askDelete(n.title)) remove.mutate(n); }}><Trash2 size={14} /></IconButton>
                   </td>
@@ -154,7 +157,6 @@ function NamespaceView({ id }: { id: string }) {
       sub={info.data && <span className="row" style={{ gap: 2 }}><span className="mono">{id}</span> <CopyButton text={id} label="Copy ID" /></span>}
       actions={
         <>
-          {info.data && <PinButton name={info.data.title} to={['kv', id]} />}
           <Button disabled={!info.data} busy={remove.isPending} onClick={async () => { if (await askDelete(info.data!.title)) remove.mutate(); }}><Trash2 size={14} /> Delete namespace</Button>
           <Button disabled={!info.data} onClick={() => setRenaming(true)}><Pencil size={14} /> Rename</Button>
           {files.buttons}

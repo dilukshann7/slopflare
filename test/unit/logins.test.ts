@@ -495,7 +495,7 @@ describe('what the app says about a login', () => {
     expect(tokenState(login({ expiresOn: '2027-06-01T12:00:00Z', refused: true }), now)).toEqual({ text: 'Cloudflare does not accept it any more', tone: 'bad' });
   });
   it('says before a login is removed what goes with it, and offers a new token only where its button is', () => {
-    expect(removalText(login({}), now)).toMatch(/pinned pages and recent searches of this login are removed as well\.$/);
+    expect(removalText(login({}), now)).toMatch(/pinned and recent pages of this login are removed as well\.$/);
     expect(removalText(login({ expiresOn: '2027-06-01T12:00:00Z' }), now)).not.toContain('New token');
     for (const more of [{ refused: true }, { expiresOn: '2026-06-10T12:00:00Z' }, { expiresOn: '2026-05-31T12:00:00Z' }]) expect(removalText(login(more), now)).toMatch(/To keep them, choose New token instead\.$/);
   });

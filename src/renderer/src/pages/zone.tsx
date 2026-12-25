@@ -9,7 +9,6 @@ import { leave } from '../lib/leave';
 import { go } from '../lib/route';
 import type { Zone } from '../lib/types';
 import { ask, Async, Badge, Button, Card, CopyButton, Dialog, Empty, Field, Page, Switch, Tabs } from '../ui/kit';
-import { PinButton } from '../ui/pin';
 import { toast } from '../ui/toast';
 import { Zaraz } from './zaraz';
 import { Analytics } from './zone-analytics';
@@ -48,7 +47,8 @@ interface ZoneDetails extends Zone {
   verification_key?: string;
 }
 
-export function ZonePage({ zoneId, tab = 'analytics', sub }: { zoneId: string; tab?: string; sub?: string }) {
+export function ZonePage({ zoneId, tab: place, sub }: { zoneId: string; tab?: string; sub?: string }) {
+  const tab = place ?? 'analytics';
   const zone = useApi(['zone', zoneId], () => get<ZoneDetails>(`/zones/${zoneId}`));
   const [settings, setSettings] = useState(false);
   const open = (part: string) => go('zones', zoneId, tab, part);
@@ -72,9 +72,9 @@ export function ZonePage({ zoneId, tab = 'analytics', sub }: { zoneId: string; t
       title={name ?? '\u00a0'}
       back={back}
       sub={zone.data && <State zone={zone.data} />}
+      part={place && [TABS.find(([id]) => id === tab)?.[1], /^[a-z-]+$/.test(sub ?? '') && sub!.replaceAll('-', ' ')].filter(Boolean).join(', ')}
       actions={zone.data && (
         <>
-          <PinButton name={name!} to={['zones', zoneId]} />
           <Button onClick={() => bridge.openExternal(`https://${name}`)}><ExternalLink size={14} /> Visit site</Button>
           <Button onClick={() => setSettings(true)}><Settings2 size={14} /> Domain settings</Button>
         </>

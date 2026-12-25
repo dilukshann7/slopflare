@@ -38,12 +38,12 @@ export function tokenState({ refused, expiresOn }: Pick<Login, 'refused' | 'expi
 
 /** What removing a login means. Its row offers a new token only if something is wrong with the old one. */
 export const removalText = (login: Pick<Login, 'refused' | 'expiresOn'>, now?: number) =>
-  `This removes the saved API token from this computer. The token itself stays valid until you delete it in Cloudflare. The pinned pages and recent searches of this login are removed as well.${tokenState(login, now)?.tone ? ' To keep them, choose New token instead.' : ''}`;
+  `This removes the saved API token from this computer. The token itself stays valid until you delete it in Cloudflare. The pinned and recent pages of this login are removed as well.${tokenState(login, now)?.tone ? ' To keep them, choose New token instead.' : ''}`;
 
 /* ---------- What the app remembers for a login ---------- */
 
-/** Chosen account, last searches, pins, and the security level of a domain before "Under Attack". Other settings, such as the theme, are for every login. */
-const OWN = /^(account$|recent:|pins:|security-level:)/;
+/** Chosen account, last searches and pages, pins, and the security level of a domain before "Under Attack". Other settings, such as the theme, are for every login. */
+const OWN = /^(account$|recent:|visited:|pins:|security-level:)/;
 const USED = 'login';
 const aside = (id: string) => `aside:${id}`;
 

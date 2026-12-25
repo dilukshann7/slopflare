@@ -52,7 +52,7 @@ function Namespace({ name }: { name: string }) {
       <Async query={query} bare needs={NEEDS}>
         {() => !row ? <Card><Empty title="This namespace no longer exists">It may have been deleted since the list was loaded.</Empty></Card> : (
           <div className="stack">
-            <ResourceCard def={namespaces.child!(row)} parent={row} onOpen={(id) => go('platforms', namespaces.id, name, id)} />
+            <ResourceCard def={namespaces.child!(row)} parent={row} place={['platforms', namespaces.id, name]} />
             <Card title="Send requests to these Workers" pad>
               <p className="muted cx-gap">Visitors reach them only through a Worker of yours. Give that Worker a binding to this namespace in its Wrangler configuration, then pick the customer’s Worker by its name.</p>
               <Snippet text={`"dispatch_namespaces": [{ "binding": "CUSTOMERS", "namespace": ${JSON.stringify(name)} }]\n\n// In your Worker:\nreturn env.CUSTOMERS.get('name-of-the-worker').fetch(request);`} />

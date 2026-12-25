@@ -61,7 +61,7 @@ function Runs({ name }: { name: string }) {
                 <Tile label="Failed" value={num(count('errored'))} />
               </div>
             )}
-            <ResourceCard def={def} parent={row} onOpen={(id) => go('workflows', workflows.id, name, id)} toolbar={
+            <ResourceCard def={def} parent={row} place={['workflows', workflows.id, name]} toolbar={
               <select aria-label="Show runs with this status" value={status} onChange={(e) => setStatus(e.target.value)}>
                 <option value="">All runs</option>
                 {FILTERS.map((id) => <option key={id} value={id}>{RUN_STATUS[id]}</option>)}

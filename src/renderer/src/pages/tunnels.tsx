@@ -5,12 +5,13 @@ import { useAccount, useZones } from '../lib/account';
 import { bridge, call, CfError, copy, enc, explain, get, getAll, useAction, useApi } from '../lib/api';
 import { ago, dash, dateTime, num } from '../lib/format';
 import { leave } from '../lib/leave';
+import { usePins } from '../lib/pins';
 import { go } from '../lib/route';
 import { permissionName } from '../lib/token';
 import { addRule, changeFallback, changeRule, FALLBACK, formHostname, formProblem, hiddenBy, hiddenOptions, isAnyHost, isDeep, isLocal, isTls, isWeb, moveUp, newSecret, orphan, planRecord, platform, readService, recordFor, removeRule, RuleGone, runCommand, same, serviceProblem, SERVICES, split, targetOf, toForm, toRule, writeService, zoneFor, type Connector, type DnsEntry, type DnsPlan, type HostForm, type Rule, type ServiceType, type System, type TunnelConfig, type TunnelInfo } from '../lib/tunnel';
 import type { Zone } from '../lib/types';
 import { ask, Async, Badge, Button, Card, Dialog, Empty, ErrorBox, Field, FormError, IconButton, Page, SearchBox, Segmented, StaleNote, Switch } from '../ui/kit';
-import { PinButton } from '../ui/pin';
+import { RowPin } from '../ui/pin';
 import { toast } from '../ui/toast';
 import './network.css';
 
@@ -38,6 +39,7 @@ function useClose(onClose: () => void) {
 
 function TunnelList() {
   const account = useAccount();
+  const pins = usePins(account.id);
   const [text, setText] = useState('');
   const [naming, setNaming] = useState<{ tunnel?: TunnelInfo } | null>(null);
   const query = useApi(['tunnels', account.id], () => getAll<TunnelInfo>(`/accounts/${account.id}/cfd_tunnel`, { is_deleted: false }, 100), { poll: 30_000 });
@@ -65,6 +67,7 @@ function TunnelList() {
                     <td className="muted" title={dateTime(t.conns_active_at ?? t.conns_inactive_at)}>{t.status === 'down' && t.conns_inactive_at ? `Until ${ago(t.conns_inactive_at)}` : ago(t.conns_active_at)}</td>
                     <td className="muted">{isLocal(t) ? 'Configuration file' : 'Cloudflare'}</td>
                     <td className="end">
+                      <RowPin pin={{ name: t.name, to: ['tunnels', t.id] }} pins={pins} />
                       <IconButton label={`Rename ${t.name}`} onClick={() => setNaming({ tunnel: t })}><Pencil size={15} /></IconButton>
                       <IconButton label={`Delete ${t.name}`} danger onClick={() => remove(t)}><Trash2 size={15} /></IconButton>
                     </td>
@@ -213,7 +216,7 @@ function TunnelPage({ id }: { id: string }) {
       back={back}
       title={t.name}
       sub={<span className="net-sub"><Badge status={t.status} /><span className="mono">{t.id}</span><button className="net-copy" aria-label="Copy tunnel ID" title="Copy tunnel ID" onClick={() => copy(t.id, 'Tunnel ID copied')}><Copy size={13} /></button></span>}
-      actions={<><PinButton name={t.name} to={['tunnels', id]} /><Button onClick={() => setRenaming(true)}><Pencil size={14} /> Rename</Button><Button onClick={() => remove(t)}><Trash2 size={14} /> Delete</Button></>}
+      actions={<><Button onClick={() => setRenaming(true)}><Pencil size={14} /> Rename</Button><Button onClick={() => remove(t)}><Trash2 size={14} /> Delete</Button></>}
     >
       <StaleNote query={tunnel.error ? tunnel : connectors} bare />
       <div className="tiles">

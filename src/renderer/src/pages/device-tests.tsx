@@ -30,7 +30,7 @@ export function DeviceTests({ tab, id }: { tab?: string; id?: string }) {
   return (
     <Page title="Device tests" actions={<OpenZeroTrust />}>
       <Segmented label="Show" value={shown} onChange={(t) => go(PAGE, t)} options={[[deviceTests.id, deviceTests.title], ['devices', 'Devices now'], [testRules.id, testRules.title]]} />
-      {shown === 'devices' ? <Fleet /> : <ResourceCard key={shown} def={shown === testRules.id ? testRules : deviceTests} onOpen={(item) => go(PAGE, shown, item)} />}
+      {shown === 'devices' ? <Fleet /> : <ResourceCard key={shown} def={shown === testRules.id ? testRules : deviceTests} place={[PAGE, shown]} />}
     </Page>
   );
 }

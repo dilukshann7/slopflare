@@ -28,7 +28,7 @@ export function Members({ tab, id }: { tab?: string; id?: string }) {
   return (
     <Page title="Members" actions={<OpenMembers />}>
       <Segmented label="Show" value={shown} onChange={(t) => go(PAGE, t)} options={TABS} />
-      {shown === 'domain-groups' ? <DomainGroups /> : <ResourceCard key={shown} def={shown === teamList.id ? teamList : memberList} toolbar={shown === memberList.id && <InviteButton />} onOpen={(item) => go(PAGE, shown, item)} />}
+      {shown === 'domain-groups' ? <DomainGroups /> : <ResourceCard key={shown} def={shown === teamList.id ? teamList : memberList} toolbar={shown === memberList.id && <InviteButton />} place={[PAGE, shown]} />}
     </Page>
   );
 }

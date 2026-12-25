@@ -9,14 +9,16 @@ import { useAccount } from '../lib/account';
 import { bridge, call, copy, explain, get, getAll, useAction, useApi } from '../lib/api';
 import { ago, bytes, dash, dateTime, num } from '../lib/format';
 import { leave } from '../lib/leave';
+import { usePins } from '../lib/pins';
 import { toCsv } from '../lib/resource';
 import { go, useRoute } from '../lib/route';
 import { changesData, describeTable, LIST_TABLES, pageOf, quoteIdent, readShape } from '../lib/sql';
 import { JURISDICTIONS, locationName } from '../lib/storage';
 import type { D1Database, D1Raw } from '../lib/types';
+import { useWantedRow } from '../lib/wanted';
 import { codeColours } from '../ui/code';
 import { ask, Async, Button, Card, CopyButton, Dialog, Empty, ErrorBox, Field, IconButton, Page, SearchBox, Segmented, Switch, Tabs } from '../ui/kit';
-import { PinButton } from '../ui/pin';
+import { RowPin } from '../ui/pin';
 import { toast } from '../ui/toast';
 import { ExportCard, ImportCard } from './d1-files';
 import { hideMoves, MoveCard, useMoves } from './moves';
@@ -31,6 +33,8 @@ interface Detail extends D1Database {
 type Tab = 'tables' | 'console' | 'backups' | 'settings';
 const TABS: [Tab, string][] = [['tables', 'Tables'], ['console', 'SQL console'], ['backups', 'Backups'], ['settings', 'Settings']];
 const NEEDS = 'D1';
+/** The list that a pin can point into. */
+const TABLES = 'd1-tables';
 
 /** Kept in memory until the app closes, and nowhere else: statements can contain personal data. */
 interface Ran { sql: string; at: number; ok: boolean; result: string }
@@ -42,6 +46,7 @@ export function D1({ databaseId }: { databaseId?: string }) {
 
 function List() {
   const account = useAccount();
+  const pins = usePins(account.id);
   const path = `/accounts/${account.id}/d1/database`;
   const key = ['d1', account.id];
   const query = useApi(key, () => getAll<Detail>(path, {}, 1000));
@@ -67,7 +72,7 @@ function List() {
         <Async query={query} rows={5} needs={NEEDS}>
           {(list) => !list.length ? <Empty title="No databases yet" action={add}>D1 is a SQLite database that Workers can query.</Empty> : !shown.length ? <Empty title={`No database is named like “${text}”`} /> : (
             <div className="table-wrap"><table>
-              <thead><tr><th>Name</th><th className="num">Size</th><th>Jurisdiction</th><th>Created</th><th>ID</th></tr></thead>
+              <thead><tr><th>Name</th><th className="num">Size</th><th>Jurisdiction</th><th>Created</th><th>ID</th><th><span className="sr">Actions</span></th></tr></thead>
               <tbody>{shown.map((d) => (
                 <tr key={d.uuid}>
                   <td><div className="cell"><button className="link" onClick={() => go('d1', d.uuid)}>{d.name}</button></div></td>
@@ -75,6 +80,7 @@ function List() {
                   <td className="muted">{d.jurisdiction ? (JURISDICTIONS[d.jurisdiction] ?? d.jurisdiction) : 'Any'}</td>
                   <td className="muted" title={dateTime(d.created_at)}>{ago(d.created_at)}</td>
                   <td className="mono muted"><span className="s-id">{d.uuid}</span> <CopyButton text={d.uuid} label="Copy ID" /></td>
+                  <td className="end"><RowPin pin={{ name: d.name, to: ['d1', d.uuid] }} pins={pins} /></td>
                 </tr>
               ))}</tbody>
             </table></div>
@@ -132,6 +138,7 @@ function Database({ id }: { id: string }) {
     <Page
       title={info.data?.name ?? '\u00a0'}
       back={{ label: 'D1 databases', onClick: () => go('d1') }}
+      part={TABS.find(([id]) => id === at)?.[1]}
       sub={info.data && (
         <div className="row wrap">
           <span className="stat-pill"><DatabaseIcon size={13} /> Size <b>{bytes(info.data.file_size)}</b></span>
@@ -139,7 +146,6 @@ function Database({ id }: { id: string }) {
           {region && <span className="stat-pill"><MapPin size={13} /> <b>{region}</b></span>}
         </div>
       )}
-      actions={info.data && <PinButton name={info.data.name} to={['d1', id]} />}
     >
       <Tabs value={tab} onChange={show} tabs={TABS} />
       <MoveCard list={moves} needs={NEEDS} onUndo={undoImport} undoing={restoring.restore.isPending} />
@@ -160,6 +166,8 @@ function Tables({ id, run, query, onQuery }: { id: string; run: Run; query: Retu
   const list = query.data ?? [];
   const shown = list.filter((t) => t.name.toLowerCase().includes(text.trim().toLowerCase()));
   const table = list.find((t) => t.name === picked) ?? list[0];
+  const pins = usePins(useAccount().id);
+  useWantedRow(TABLES, { rows: query.data, loading: query.isFetching, idOf: (t) => t.name, noun: 'table' }, (t) => { setText(''); setPicked(t.name); });
   if (query.data && !list.length) return <Card><Empty title="No tables yet" action={<Button onClick={() => onQuery('CREATE TABLE customers (\n  id INTEGER PRIMARY KEY,\n  email TEXT NOT NULL\n)')}>Write a CREATE TABLE statement</Button>}>Create one in the SQL console, or with a Wrangler migration.</Empty></Card>;
   return (
     <div className="s-panes">
@@ -181,6 +189,7 @@ function Tables({ id, run, query, onQuery }: { id: string; run: Run; query: Retu
           title={<h2 className="break">{table.name}</h2>}
           actions={
             <>
+              <RowPin pin={{ name: table.name, to: ['d1', id], note: 'Table', row: { list: TABLES, id: table.name } }} pins={pins} />
               <Segmented label="Show" value={view} onChange={setView} options={[['rows', 'Rows'], ['structure', 'Structure']]} />
               <Button onClick={() => onQuery(`SELECT * FROM ${quoteIdent(table.name)} LIMIT 100`)}><Play size={13} /> Query</Button>
             </>

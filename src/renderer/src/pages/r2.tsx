@@ -5,13 +5,15 @@ import { useAccount, useZones } from '../lib/account';
 import { bridge, call, CfError, copy, enc, get, graphql, saveAs, useAction, useApi } from '../lib/api';
 import { ago, bytes, dash, dateTime, num, visible } from '../lib/format';
 import { leave } from '../lib/leave';
+import { usePins } from '../lib/pins';
 import { go, useRoute } from '../lib/route';
 import { CORS_STARTER, dailyStorage, isPacked, JURISDICTIONS, latestUsage, lifecycleEffects, lifecycleRule, locationName, LOCATIONS, lockText, nameInside, publicUrl, readCors, usageName, zoneOf, type CorsRule, type LifecycleEffect, type LifecycleRule, type LockRule, type StorageRow } from '../lib/storage';
 import { same } from '../lib/tunnel';
 import type { Bucket, R2Object } from '../lib/types';
+import { useWanted } from '../lib/wanted';
 import { BarList, LineChart } from '../ui/chart';
 import { ask, Async, Badge, Button, Card, CopyButton, Dialog, Empty, Field, FormError, IconButton, Page, SearchBox, Segmented, StaleNote, Switch, Tabs } from '../ui/kit';
-import { PinButton } from '../ui/pin';
+import { RowPin } from '../ui/pin';
 import { toast } from '../ui/toast';
 import { DataCatalog } from './r2-catalog';
 import { DropZone, TransferCards, TransferQuestion, UnfinishedUploads, useTransfers, type Transfers } from './r2-transfers';
@@ -21,6 +23,8 @@ type Jurisdiction = 'default' | 'eu' | 'us' | 'fedramp' | 'fedramp-high';
 type Tab = 'files' | 'usage' | 'settings';
 const TABS: [Tab, string][] = [['files', 'Files'], ['usage', 'Usage'], ['settings', 'Settings']];
 const NEEDS = 'Workers R2 Storage';
+/** Lists that a pin can point into. */
+const FOLDERS = 'r2-folders', OBJECTS = 'r2-files';
 const classLabel = (id?: string) => (id === 'InfrequentAccess' ? 'Infrequent access' : (id ?? dash));
 
 export function R2({ bucket, jurisdiction }: { bucket?: string; jurisdiction?: string }) {
@@ -86,6 +90,7 @@ const MAX_BUCKETS = 5000;
 
 function List() {
   const account = useAccount();
+  const pins = usePins(account.id);
   const path = `/accounts/${account.id}/r2/buckets`;
   const [jurisdiction, setJurisdiction] = useState<Jurisdiction>('default');
   const [text, setText] = useState('');
@@ -126,7 +131,7 @@ function List() {
           ) : !shown.length ? <Empty title={`No bucket is named like “${text}”`} /> : (
             <>
               <div className="table-wrap"><table>
-                <thead><tr><th>Name</th><th className="num">Storage used</th><th className="num">Files</th><th>Location</th><th>Storage class</th><th>Created</th></tr></thead>
+                <thead><tr><th>Name</th><th className="num">Storage used</th><th className="num">Files</th><th>Location</th><th>Storage class</th><th>Created</th><th><span className="sr">Actions</span></th></tr></thead>
                 <tbody>{shown.map((b) => {
                   const u = usage.data?.get(usageName(b.name, jurisdiction))?.max;
                   return (
@@ -137,6 +142,7 @@ function List() {
                       <td className="muted">{locationName(b.location) ?? b.location ?? dash}</td>
                       <td className="muted">{classLabel(b.storage_class)}</td>
                       <td className="muted" title={dateTime(b.creation_date)}>{ago(b.creation_date)}</td>
+                      <td className="end"><RowPin pin={{ name: b.name, to: ['r2', b.name, jurisdiction] }} pins={pins} /></td>
                     </tr>
                   );
                 })}</tbody>
@@ -275,6 +281,7 @@ function BucketView({ name, jurisdiction }: { name: string; jurisdiction: string
     <Page
       title={name}
       back={{ label: 'R2 buckets', onClick: () => go('r2') }}
+      part={TABS.find(([id]) => id === at)?.[1]}
       sub={
         <div className="row wrap">
           {now && <span className="stat-pill"><HardDrive size={13} /> Storage <b>{bytes(now.payloadSize + now.metadataSize)}</b></span>}
@@ -283,7 +290,7 @@ function BucketView({ name, jurisdiction }: { name: string; jurisdiction: string
           {info.data && <span>{[JURISDICTIONS[jurisdiction] ?? locationName(info.data.location), classLabel(info.data.storage_class)].filter(Boolean).join(', ')}</span>}
         </div>
       }
-      actions={<><PinButton name={name} to={['r2', name, jurisdiction]} /><Button disabled={!!transfers.looking} onClick={transfers.uploadFolder}><FolderUp size={15} /> Upload folder</Button><Button kind="primary" busy={transfers.looking === 'up'} onClick={transfers.upload}>{transfers.looking !== 'up' && <Upload size={15} />} Upload files</Button></>}
+      actions={<><Button disabled={!!transfers.looking} onClick={transfers.uploadFolder}><FolderUp size={15} /> Upload folder</Button><Button kind="primary" busy={transfers.looking === 'up'} onClick={transfers.upload}>{transfers.looking !== 'up' && <Upload size={15} />} Upload files</Button></>}
     >
       <Tabs value={tab} onChange={(t) => go('r2', name, jurisdiction, t)} tabs={TABS} />
       <TransferCards target={target} transfers={transfers} />
@@ -347,6 +354,14 @@ function FileList({ target, listKey, prefix, onPrefix, host, deletions, transfer
   }, { keep: true });
 
   const open = (p: string) => { onPrefix(p); setSearch(''); setPages(1); setPicked(new Set()); };
+  const pins = usePins(useAccount().id), here = ['r2', name, jurisdiction];
+  useWanted(FOLDERS, open);
+  useWanted(OBJECTS, async (key) => {
+    open(key.slice(0, key.lastIndexOf('/') + 1));
+    const found = (await call<StoredObject[]>({ path: `${path}/objects`, jurisdiction, query: { per_page: 1, prefix: key } })).result?.[0];
+    if (found?.key !== key) throw new Error('This file is not in the bucket any more.');
+    setDetails(found);
+  });
   const remove = useAction(async ({ files, folders }: { files: string[]; folders: string[] }) => {
     let failed = 0;
     const reasons = new Set<string>();
@@ -424,7 +439,7 @@ function FileList({ target, listKey, prefix, onPrefix, host, deletions, transfer
                   <tr key={f}>
                     <td className="s-check"><Check label={`Select ${f}`} checked={picked.has(f)} onChange={() => toggle(f)} /></td>
                     <td colSpan={4}><button className="link s-name" onClick={() => open(f)}><Folder size={15} color="var(--accent)" /><span className="cell">{visible(nameInside(f, prefix).replace(/\/$/, '')) || '(empty)'}</span></button></td>
-                    <td className="end"><IconButton label={`Download folder ${f}`} title="Download folder" disabled={!!transfers.looking} onClick={() => transfers.download([], [f])}><Download size={14} /></IconButton><IconButton label={`Delete folder ${f}`} title="Delete folder" danger onClick={() => askRemove([], [f])}><Trash2 size={14} /></IconButton></td>
+                    <td className="end"><RowPin pin={{ name: visible(f), to: here, note: 'Folder', row: { list: FOLDERS, id: f } }} pins={pins} /><IconButton label={`Download folder ${f}`} title="Download folder" disabled={!!transfers.looking} onClick={() => transfers.download([], [f])}><Download size={14} /></IconButton><IconButton label={`Delete folder ${f}`} title="Delete folder" danger onClick={() => askRemove([], [f])}><Trash2 size={14} /></IconButton></td>
                   </tr>
                 ))}
                 {objects.map((o) => {
@@ -437,6 +452,7 @@ function FileList({ target, listKey, prefix, onPrefix, host, deletions, transfer
                       <td className="muted"><div className="cell s-type">{o.http_metadata?.contentType ?? dash}</div></td>
                       <td className="muted" title={dateTime(o.last_modified)}>{ago(o.last_modified)}</td>
                       <td className="end">
+                        <RowPin pin={{ name: visible(o.key), to: here, note: 'File', row: { list: OBJECTS, id: o.key } }} pins={pins} />
                         {url && <IconButton label={`Copy public link of ${o.key}`} title="Copy public link" onClick={() => copy(url, 'Link copied')}><Link2 size={14} /></IconButton>}
                         <IconButton label={`Download ${o.key}`} title="Download" onClick={() => saveFile(o, target)}><Download size={14} /></IconButton>
                         <IconButton label={`Delete file ${o.key}`} title="Delete file" danger onClick={() => askRemove([o.key], [])}><Trash2 size={14} /></IconButton>

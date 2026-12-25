@@ -38,7 +38,7 @@ export function DataLossPrevention({ tab, id }: { tab?: string; id?: string }) {
           <div>A profile only finds data. A Gateway policy for web requests decides what happens then: it blocks the request, or allows and logs it. <button className="link go" onClick={() => go('gateway', gatewayRules.id)}>Open Gateway policies</button></div>
         </div>
       )}
-      {shown === 'settings' ? <Settings /> : <ResourceCard key={shown} def={shown === datasets.id ? datasets : dlpProfiles} onOpen={(item) => go(PAGE, shown, item)} />}
+      {shown === 'settings' ? <Settings /> : <ResourceCard key={shown} def={shown === datasets.id ? datasets : dlpProfiles} place={[PAGE, shown]} />}
     </Page>
   );
 }

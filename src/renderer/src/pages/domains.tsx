@@ -4,11 +4,13 @@ import { useState } from 'react';
 import { useAccount, useZones } from '../lib/account';
 import { bridge, call, graphql, useAction } from '../lib/api';
 import { ago, dash, dateTime, num } from '../lib/format';
+import { usePins } from '../lib/pins';
 import { toCsv } from '../lib/resource';
 import { go } from '../lib/route';
 import type { Zone } from '../lib/types';
 import { Sparkline } from '../ui/chart';
 import { Async, Badge, Button, Card, Dialog, Empty, Field, Page, SearchBox, Segmented } from '../ui/kit';
+import { RowPin } from '../ui/pin';
 import { toast } from '../ui/toast';
 import './zone.css';
 
@@ -39,6 +41,7 @@ async function loadTraffic(ids: string[]): Promise<Record<string, number[]>> {
 
 export function Domains() {
   const account = useAccount();
+  const pins = usePins(account.id);
   const zones = useZones();
   const [text, setText] = useState('');
   const [status, setStatus] = useState('');
@@ -87,7 +90,7 @@ export function Domains() {
               <>
                 <div className="table-wrap">
                   <table className="domains">
-                    <thead><tr><th>Domain</th><th>Status</th><th>Plan</th><th colSpan={2}>Requests, last {DAYS} days</th><th>Added</th></tr></thead>
+                    <thead><tr><th>Domain</th><th>Status</th><th>Plan</th><th colSpan={2}>Requests, last {DAYS} days</th><th>Added</th><th><span className="sr">Actions</span></th></tr></thead>
                     <tbody>
                       {shown.map((z) => {
                         const query = trafficOf(z);
@@ -100,6 +103,7 @@ export function Domains() {
                             <td className="trend">{days && days.length > 1 && <Sparkline values={days} label={`Requests per day for ${z.name}: ${days.map(num).join(', ')}`} />}</td>
                             <td className="num" title={query?.error?.message}>{days?.length ? num(days.reduce((a, b) => a + b, 0)) : <span className="faint">{query?.isPending ? '' : days ? 'None' : dash}</span>}</td>
                             <td className="muted" title={dateTime(z.created_on)}>{ago(z.created_on)}</td>
+                            <td className="end"><RowPin pin={{ name: z.name, to: ['zones', z.id] }} pins={pins} /></td>
                           </tr>
                         );
                       })}

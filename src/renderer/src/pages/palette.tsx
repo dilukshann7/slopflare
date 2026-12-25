@@ -5,10 +5,12 @@ import { SECTIONS, ZONE } from '../data/resources';
 import { useAccount, useZones } from '../lib/account';
 import { call, get, getAll, useApi } from '../lib/api';
 import { openLogins } from '../lib/logins';
+import { aboutPin, usePins, type Pin } from '../lib/pins';
 import { go } from '../lib/route';
 import type { Resource } from '../lib/resource';
 import { recent, remember, search, type Domain, type Entry, type Place } from '../lib/search';
 import type { Bucket, D1Database, KvNamespace, PagesProject, Tunnel, WorkerScript } from '../lib/types';
+import { openPin } from '../lib/wanted';
 import { itemOf, NAV } from '../nav';
 import { openSettings, SETTINGS } from '../ui/settings';
 import './entry.css';
@@ -128,14 +130,16 @@ export function Palette({ onClose }: { onClose: () => void }) {
   const list = useRef<HTMLDivElement>(null);
   useEffect(() => { ref.current?.showModal(); }, []);
 
+  const [saved] = usePins(account.id);
+  const pins = useMemo(() => saved.filter((p) => itemOf(p.to[0])).map((p): Entry & Pick<Pin, 'row'> => ({ label: p.name, detail: aboutPin(p), group: 'Pinned', to: p.to, row: p.row, words: p.note })), [saved]);
   const named = useMemo<Entry[]>(() => lists.flatMap((l) => (l.items ?? []).map((i): Entry => ({ label: i.name, group: l.group, to: [l.page, ...i.to] }))), loaded);
   const start = useMemo<Entry[]>(() => {
     // Leaves out what no longer exists, as far as the lists are loaded.
     const known: Record<string, string[] | undefined> = { zones: zones.data?.map((z) => z.id), ...Object.fromEntries(lists.map((l) => [l.page, l.page === 'queues' ? undefined : l.items?.map((i) => i.to[0])])) };
     const last = recent(account.id).filter(({ to: [page, id] }) => !id || !known[page] || known[page].includes(id));
-    return [...last.map((e) => ({ ...e, group: 'Recent' })), ...START];
-  }, [account.id, zones.data, ...loaded]);
-  const entries = useMemo(() => (text.trim() ? find(text, named, zones.data) : start), [text, named, start, zones.data]);
+    return [...pins, ...last.map((e) => ({ ...e, group: 'Recent' })), ...START];
+  }, [account.id, zones.data, pins, ...loaded]);
+  const entries = useMemo(() => (text.trim() ? find(text, [...pins, ...named], zones.data) : start), [text, pins, named, start, zones.data]);
 
   const loading = zones.isLoading || lists.some((l) => l.loading);
   const failed = [...(zones.error && !zones.data ? ['Domains'] : []), ...lists.filter((l) => l.failed).map((l) => l.group)];
@@ -146,10 +150,12 @@ export function Palette({ onClose }: { onClose: () => void }) {
     else list.current?.querySelector(`#palette-${active}`)?.scrollIntoView({ block: 'nearest' });
   }, [active, entries]);
 
-  const open = (entry?: Entry) => {
+  const open = (entry?: Entry & Pick<Pin, 'row'>) => {
     if (!entry) return;
-    remember(account.id, entry);
+    const pinned = entry.group === 'Pinned';
+    if (!pinned) remember(account.id, entry);
     onClose();
+    if (pinned) return openPin(entry);
     if (entry.to[0] === 'settings') openSettings(entry.to[1]);
     else if (entry.to[0] === 'logins') openLogins();
     else go(...entry.to);
@@ -206,7 +212,7 @@ export function Palette({ onClose }: { onClose: () => void }) {
               const Icon = entry.to[0] === 'settings' ? Settings : entry.to[0] === 'logins' ? UserRound : itemOf(entry.to[0])?.icon ?? Search;
               return (
                 <div
-                  key={`${entry.to.join('/')} ${entry.label}`}
+                  key={`${i} ${entry.to.join('/')} ${entry.label}`}
                   id={`palette-${i}`}
                   role="option"
                   aria-selected={i === active}

@@ -20,7 +20,17 @@ Slopflare asks GitHub for a new version when it starts and twice a day, and show
 
 ### Tray and notifications
 
-All of this is off until you turn it on in the settings. Slopflare can stay in the tray when you close its window, and start there with Windows. It can also show a notification when a Pages or Workers build failed, a tunnel went down, a certificate expires within 14 days, or a domain no longer points to Cloudflare. For that it asks Cloudflare every few minutes, and once a day about certificates. It only reads, and only watches the login in use. What it told you already is kept in `%APPDATA%\Slopflare\watch.json`, as IDs and times without names or tokens.
+All of this is off until you turn it on in the settings. Slopflare can stay in the tray when you close its window, and start there with Windows. It can also show Windows notifications, and you choose which:
+
+- a new version of a Pages site or a Worker is live, or Cloudflare sent you an alert
+- a build failed, a Worker keeps failing, a website has server errors, or a tunnel went down
+- a certificate, or a domain that you registered with Cloudflare, expires soon, or a domain no longer points to Cloudflare
+
+The bell at the top lists the latest ones. For all of this, Slopflare asks Cloudflare every few minutes, and less often about what changes slowly. It only reads, and only watches the login in use. What it told you already is kept in `%APPDATA%\Slopflare\watch.json`, as IDs and times without names or tokens.
+
+### Quick access
+
+The pin beside the name of a page, and in each row of a list, puts it into your quick access: a domain, a Worker, a deployment, a file, a DNS record and nearly everything else. You find it on the overview, behind the pin at the top, and first in `Ctrl K`.
 
 ## What it covers
 

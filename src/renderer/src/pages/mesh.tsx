@@ -5,11 +5,12 @@ import { bridge, call, CfError, copy, enc, explain, get, getAll, useAction, useA
 import { ago, dash, dateTime, num } from '../lib/format';
 import { leave } from '../lib/leave';
 import { connectCommand, FORWARD, INSTALL, LINUXES, nodeProblem, readToken, ROLE, STATE, type Linux, type MeshHost, type MeshNode } from '../lib/mesh';
+import { usePins } from '../lib/pins';
 import { go } from '../lib/route';
 import { permissionName } from '../lib/token';
 import { platform } from '../lib/tunnel';
 import { ask, Async, Badge, Button, Card, Dialog, Empty, ErrorBox, Field, FormError, IconButton, Page, SearchBox, Segmented, Switch } from '../ui/kit';
-import { PinButton } from '../ui/pin';
+import { RowPin } from '../ui/pin';
 import { toast } from '../ui/toast';
 import './network.css';
 import './trust.css';
@@ -30,6 +31,7 @@ export function Mesh({ id }: { id?: string }) {
 
 function NodeList() {
   const query = useNodes();
+  const pins = usePins(useAccount().id);
   const [text, setText] = useState('');
   const [naming, setNaming] = useState<{ node?: MeshNode } | null>(null);
   const remove = useRemoveNode();
@@ -52,6 +54,7 @@ function NodeList() {
                     <td className="muted" title={dateTime(n.conns_active_at ?? n.conns_inactive_at ?? undefined)}>{since(n)}</td>
                     <td className="muted">{ago(n.created_at)}</td>
                     <td className="end">
+                      <RowPin pin={{ name: n.name, to: ['mesh', n.id] }} pins={pins} />
                       <IconButton label={`Rename ${n.name}`} onClick={() => setNaming({ node: n })}><Pencil size={15} /></IconButton>
                       <IconButton label={`Delete ${n.name}`} danger onClick={() => remove.start(n)}><Trash2 size={15} /></IconButton>
                     </td>
@@ -141,7 +144,7 @@ function NodePage({ id }: { id: string }) {
       back={back}
       title={n.name}
       sub={<span className="net-sub"><Badge status={n.status} /><span className="mono">{n.id}</span><button className="net-copy" aria-label="Copy node ID" title="Copy node ID" onClick={() => copy(n.id, 'Node ID copied')}><Copy size={13} /></button></span>}
-      actions={<><PinButton name={n.name} to={['mesh', id]} /><Button onClick={() => setRenaming(true)}><Pencil size={14} /> Rename</Button><Button busy={remove.busy} onClick={() => remove.start(n)}><Trash2 size={14} /> Delete</Button></>}
+      actions={<><Button onClick={() => setRenaming(true)}><Pencil size={14} /> Rename</Button><Button busy={remove.busy} onClick={() => remove.start(n)}><Trash2 size={14} /> Delete</Button></>}
     >
       {idle && run}
       <Card title={<><h2>Servers that run it</h2>{!!hosts.data?.length && <span className="count">{num(hosts.data.length)}</span>}</>}>

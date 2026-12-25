@@ -6,9 +6,13 @@ import { useAccount } from '../lib/account';
 import { bridge, call, CfError, copy, useAction, useApi } from '../lib/api';
 import { ago, bytes, dash, dateTime, num } from '../lib/format';
 import { useLeaveGuard } from '../lib/leave';
+import { usePins, type Pin } from '../lib/pins';
 import { changedSince, createBody, dropPath, editBody, fillPath, formProblem, getPath, revealed, sendsBack, toCsv, toForm, toggleBody, toggleWarning, visible, type Action, type Column, type Field as FieldDef, type Form, type Resource, type Row, type Source, type Write } from '../lib/resource';
+import { go, useRoute } from '../lib/route';
 import type { Zone } from '../lib/types';
+import { useWantedRow } from '../lib/wanted';
 import { ask, Async, Badge, Button, Card, CopyButton, Dialog, Empty, Field, FormError, IconButton, SearchBox, Switch } from './kit';
+import { RowPin } from './pin';
 import { toast } from './toast';
 
 const ICONS: Record<Action['icon'], LucideIcon> = { play: Play, pause: Pause, stop: CircleStop, signout: LogOut, restart: RotateCcw, key: KeyRound, send: Send, clear: Eraser, dismiss: BellOff, refresh: RefreshCw };
@@ -385,7 +389,7 @@ export const rowActions = (def: Resource, row: Row, act: (row: Row, action: Acti
 const editable = (def: Resource, row: Row) => !!def.edit && !!def.fields && (!def.edit.when || def.edit.when(row));
 
 /** List of one product, with everything that can be done to its items. */
-export function ResourceCard({ def, zone, parent, onOpen, toolbar, refresh = [] }: { def: Resource; zone?: Zone; parent?: Row; /** Opens the item's own list. */ onOpen?: (key: string) => void; toolbar?: ReactNode; /** What else a change here makes old. */ refresh?: QueryKey[] }) {
+export function ResourceCard({ def, zone, parent, place, onOpen = place && ((id) => go(...place, id)), toolbar, refresh = [] }: { def: Resource; zone?: Zone; parent?: Row; /** The address of the page that each item has, without the item. */ place?: string[]; /** For items that open in another way. */ onOpen?: (key: string) => void; toolbar?: ReactNode; /** What else a change here makes old. */ refresh?: QueryKey[] }) {
   const account = useAccount();
   const { key, resolve, query, reload } = useResource(def, zone);
   const [text, setText] = useState('');
@@ -462,7 +466,7 @@ export function ResourceCard({ def, zone, parent, onOpen, toolbar, refresh = [] 
   const refusal = def.offer && error instanceof CfError && !error.rejected && error.status >= 400 && error.status < 500 && error.status !== 429 ? (error.denied ? 'token' : 'account') : undefined;
   const dashboard = def.dashboard && <Button onClick={() => bridge.openExternal(def.dashboard!.startsWith('https:') ? def.dashboard! : `https://dash.cloudflare.com/${account.id}/${zone ? `${zone.name}/` : ''}${def.dashboard}`)}><ArrowUpRight size={14} /> Open in Cloudflare</Button>;
 
-  const rows = query.data?.rows;
+  const rows = query.data?.rows, opens = !!(def.child || def.opens) && !!onOpen;
   const words = useDeferredValue(text).toLowerCase().trim();
   const filtering = !!words;
   // Prepared once per load, because a list can have thousands of rows.
@@ -477,7 +481,10 @@ export function ResourceCard({ def, zone, parent, onOpen, toolbar, refresh = [] 
     if (removing.current && document.activeElement === document.body) heading.current?.focus();
     removing.current = false;
   }, [rows]);
-  const tools = !!(def.toggle || def.link || def.edit || def.remove || def.actions?.length);
+  const pins = usePins(account.id), at = useRoute();
+  /** An item with a page of its own is pinned with that page. The others are found in this list. */
+  const pinOf = (row: Row): Pin => { const id = keyOf(def, row), note = cap(def.noun); return place && opens ? { name: nameOf(def, row), to: [...place, id], note } : { name: nameOf(def, row), to: at, note, row: { list: def.id, id } }; };
+  useWantedRow(def.id, { rows, loading: query.isFetching, idOf: (r) => keyOf(def, r), noun: def.noun }, (row) => (opens ? onOpen!(keyOf(def, row)) : setDialog({ kind: 'details', row })));
   const canCreate = !!def.create && (!!rows || !query.error);
   const createButton = canCreate && <Button kind="primary" onClick={() => setDialog({ kind: 'create' })}><Plus size={15} /> {def.create!.label ?? `Add ${def.noun}`}</Button>;
 
@@ -507,7 +514,7 @@ export function ResourceCard({ def, zone, parent, onOpen, toolbar, refresh = [] 
                   <tr>
                     {def.columns.map((c) => <th key={c.label} className={NUMERIC.has(c.as ?? '') ? 'num' : ''}>{c.label}</th>)}
                     {def.toggle && <th>{def.toggle.label}</th>}
-                    {tools && <th><span className="sr">Actions</span></th>}
+                    <th><span className="sr">Actions</span></th>
                   </tr>
                 </thead>
                 <tbody>
@@ -521,21 +528,20 @@ export function ResourceCard({ def, zone, parent, onOpen, toolbar, refresh = [] 
                           return (
                             <td key={c.label} className={NUMERIC.has(c.as ?? '') ? 'num' : c.as === 'mono' ? 'mono' : ''}>
                               <div className={c.as === 'badge' ? '' : 'cell'} title={!c.as || c.as === 'mono' ? wordOf(def, c, read(row, c)) ?? plain(read(row, c)) : undefined}>
-                                {n === 0 ? <button className="link" onClick={() => ((def.child || def.opens) && onOpen ? onOpen(id) : setDialog({ kind: 'details', row }))}><Value def={def} column={c} row={row} /></button> : <Value def={def} column={c} row={row} />}
+                                {n === 0 ? <button className="link" onClick={() => (opens ? onOpen!(id) : setDialog({ kind: 'details', row }))}><Value def={def} column={c} row={row} /></button> : <Value def={def} column={c} row={row} />}
                               </div>
                               {sub && sub !== plain(read(row, c)) && <div className="small faint cell" title={sub}>{sub}</div>}
                             </td>
                           );
                         })}
                         {def.toggle && <td>{def.toggle.when && !def.toggle.when(row) ? stateOf(def, row) : <Switch label={`${def.toggle.label}: ${name}`} checked={isOn(def, row)} disabled={run.isPending} onChange={(on) => toggle(row, on)} />}</td>}
-                        {tools && (
                           <td className="end">
+                            <RowPin pin={pinOf(row)} pins={pins} />
                             {rowActions(def, row, act)}
                             {typeof link === 'string' && link && <IconButton label={`Open in browser: ${name}`} title="Open in browser" onClick={() => bridge.openExternal(/^https?:/.test(link) ? link.replace(/^http:/, 'https:') : `https://${link}`)}><ExternalLink size={15} /></IconButton>}
                             {editable(def, row) && <IconButton label={`Edit ${name}`} onClick={() => setDialog({ kind: 'edit', row })}><Pencil size={15} /></IconButton>}
                             {def.remove && (!def.remove.when || def.remove.when(row)) && <IconButton label={`${def.remove.verb ?? 'Delete'} ${name}`} danger onClick={() => remove(row)}><Trash2 size={15} /></IconButton>}
                           </td>
-                        )}
                       </tr>
                     );
                   })}

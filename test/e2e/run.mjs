@@ -283,8 +283,8 @@ const scenarios = {
     await page.getByText('5 B of binary').waitFor();
 
     await goTo(ui, 'Storage', 'D1 databases');
-    await ui.btn('shop').click();
-    await ui.btn('customers').click();
+    await ui.btn('shop', true).click();
+    await ui.btn('customers', true).click();
     await page.getByText('ben@example.com').waitFor();
     await ui.shot('32-d1');
     await page.getByRole('tab', { name: 'SQL console' }).click();

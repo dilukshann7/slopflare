@@ -189,6 +189,7 @@ export async function startMock({ port = 0 } = {}) {
     if (is(`GET ${A}/pages/projects`)) return Number(q.get('per_page')) > 10 ? fail(400, 8000024, 'Invalid list options provided.') : paged(m[1] === db.accounts[0].id ? db.projects : []);
     if (is(`GET ${A}/pages/projects/([\\w-]+)`)) return ok(db.projects.find((p) => p.name === m[2]));
     if (is(`GET ${A}/pages/projects/([\\w-]+)/deployments`)) return paged(db.deployments);
+    if (is(`GET ${A}/pages/projects/([\\w-]+)/deployments/([\\w-]+)`)) return ok(db.deployments.find((d) => d.id === m[3]));
     if (is(`POST ${A}/pages/projects/([\\w-]+)/deployments/([\\w-]+)/(retry|rollback)`)) return ok(db.deployments[0]);
     if (is(`GET ${A}/pages/projects/([\\w-]+)/deployments/([\\w-]+)/history/logs`)) return ok({ total: 3, includes_container_logs: true, data: ['Cloning repository...', 'Executing user command: npm run build', 'Success: Assets published!'].map((line) => ({ ts: daysAgo(1), line })) });
     if (is(`GET ${A}/pages/projects/([\\w-]+)/domains`)) return paged([{ id: 'x', name: 'docs.example.com', status: 'active' }]);

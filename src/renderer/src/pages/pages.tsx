@@ -5,12 +5,14 @@ import { useAccount, useZones } from '../lib/account';
 import { bridge, call, copy, enc, explain, get, getAll, useAction, useApi } from '../lib/api';
 import { ago, dash, dateTime, num } from '../lib/format';
 import { leave } from '../lib/leave';
+import { usePins } from '../lib/pins';
 import { go } from '../lib/route';
 import { buildPatch, deploymentState, parseEnv, validVarName, varsPatch, zoneOf, type EnvVar, type PagesBuild, type PagesDetail, type PagesEnv } from '../lib/storage';
 import type { PagesDeployment, PagesProject } from '../lib/types';
 import { bindingLabel, BINDINGS, changedElsewhere, lostBindings, PAGES_KINDS, pagesBindingPatch, pagesBindings, type Binding } from '../lib/worker';
+import { useWanted } from '../lib/wanted';
 import { ask, Async, Badge, Button, Card, CopyButton, Dialog, Empty, Field, IconButton, Page, SearchBox, Segmented, Switch, Tabs } from '../ui/kit';
-import { PinButton } from '../ui/pin';
+import { RowPin } from '../ui/pin';
 import { toast } from '../ui/toast';
 import { DeleteOld } from './pages-cleanup';
 import './storage.css';
@@ -21,6 +23,8 @@ import { BindingDialog, Target } from './workers';
 type Tab = 'deployments' | 'domains' | 'variables' | 'settings';
 const TABS: [Tab, string][] = [['deployments', 'Deployments'], ['domains', 'Custom domains'], ['variables', 'Variables and bindings'], ['settings', 'Settings']];
 const NEEDS = 'Cloudflare Pages';
+/** The list that a pin can point into. */
+const DEPLOYMENTS = 'pages-deployments';
 /** Opens a project and asks for the folder with its site. */
 const UPLOAD = 'upload';
 /** Projects are connected to Git only there. */
@@ -29,7 +33,8 @@ const running = (d: PagesDeployment) => ['queued', 'building'].includes(deployme
 const subject = (d: PagesDeployment) => d.deployment_trigger?.metadata?.commit_message?.split('\n')[0] || 'Direct upload';
 
 export function PagesProjects({ name, tab }: { name?: string; tab?: string }) {
-  return name ? <Project name={name} tab={TABS.find(([id]) => id === tab)?.[0] ?? 'deployments'} upload={tab === UPLOAD} /> : <List />;
+  const at = TABS.find(([id]) => id === tab);
+  return name ? <Project name={name} tab={at?.[0] ?? 'deployments'} part={at?.[1]} upload={tab === UPLOAD} /> : <List />;
 }
 
 /* ---------- Projects ---------- */
@@ -80,7 +85,7 @@ interface Open {
   refresh: string[][];
 }
 
-function Project({ name, tab, upload }: { name: string; tab: Tab; upload: boolean }) {
+function Project({ name, tab, part, upload }: { name: string; tab: Tab; part?: string; upload: boolean }) {
   const account = useAccount();
   const path = `/accounts/${account.id}/pages/projects/${enc(name)}`;
   const project = useApi(['pages-project', path], () => get<PagesDetail>(path));
@@ -92,6 +97,7 @@ function Project({ name, tab, upload }: { name: string; tab: Tab; upload: boolea
     <Page
       title={name}
       back={{ label: 'Pages', onClick: () => go('pages') }}
+      part={part}
       sub={p && (
         <div className="row wrap">
           <span className="stat-pill"><Globe size={13} /> {live ? <>Deployed <b>{ago(live.created_on)}</b></> : <b>Not live yet</b>}</span>
@@ -99,7 +105,7 @@ function Project({ name, tab, upload }: { name: string; tab: Tab; upload: boolea
           <span className="break">{repo?.repo_name ? `${repo.owner}/${repo.repo_name}` : 'Direct upload'}</span>
         </div>
       )}
-      actions={<><PinButton name={name} to={['pages', name]} />{p?.subdomain && live && <Button kind="primary" onClick={() => bridge.openExternal(`https://${p.subdomain}`)}>Open site <ExternalLink size={13} /></Button>}</>}
+      actions={p?.subdomain && live && <Button kind="primary" onClick={() => bridge.openExternal(`https://${p.subdomain}`)}>Open site <ExternalLink size={13} /></Button>}
     >
       <Tabs value={tab} onChange={(t) => go('pages', name, t)} tabs={TABS} />
       <SiteUploads project={name} live={p} />
@@ -118,6 +124,8 @@ function Deployments({ open: { path, name, refresh }, project, upload }: { open:
   const [env, setEnv] = useState<'all' | PagesEnv>('all');
   const [count, setCount] = useState(1);
   const [clicked, setLogs] = useState<PagesDeployment | null>(null);
+  const pins = usePins(useAccount().id);
+  useWanted(DEPLOYMENTS, async (id) => setLogs(await get<PagesDeployment>(`${path}/deployments/${enc(id)}`)));
   const [branch, setBranch] = useState<string | null>(null);
   const [uploading, setUploading] = useState(upload);
   const query = useApi([...key, env, count], async () => {
@@ -165,6 +173,7 @@ function Deployments({ open: { path, name, refresh }, project, upload }: { open:
                       <td>{production ? <span className="tag">Production</span> : <span className="tag plain">Preview</span>}</td>
                       <td className="muted" title={dateTime(d.created_on)}>{ago(d.created_on)}</td>
                       <td className="end">
+                        <RowPin pin={{ name: subject(d), to: ['pages', name], note: `Build log, ${[production ? 'production' : meta?.branch, meta?.commit_hash?.slice(0, 7)].filter(Boolean).join(', ')}`, row: { list: DEPLOYMENTS, id: d.id } }} pins={pins} />
                         <IconButton label={`Open this deployment: ${which}`} title="Open this deployment" onClick={() => bridge.openExternal(d.url)}><ExternalLink size={14} /></IconButton>
                         <IconButton label={`View build log: ${which}`} title="View build log" onClick={() => setLogs(d)}><FileText size={14} /></IconButton>
                         {builds && <IconButton label={`Run this deployment again: ${which}`} title="Run this deployment again" disabled={running(d)} onClick={async () => {

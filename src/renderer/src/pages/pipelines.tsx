@@ -37,7 +37,7 @@ function Lists({ def }: { def: Resource }) {
   return (
     <Page title="Pipelines" actions={<Button onClick={() => bridge.openExternal('https://dash.cloudflare.com/?to=/:account/pipelines/overview')}><ArrowUpRight size={14} /> Open in Cloudflare</Button>}>
       <Segmented label="Show" value={def.id} onChange={(id) => { close(); go(PAGE, id); }} options={ALL.map((d) => [d.id, d.title])} />
-      <ResourceCard key={def.id} def={def} onOpen={(id) => go(PAGE, def.id, id)} toolbar={query.data && add} />
+      <ResourceCard key={def.id} def={def} place={[PAGE, def.id]} toolbar={query.data && add} />
       <p className="muted small">Events go into a stream, a pipeline reads them with SQL, and a sink says where they are written. Cloudflare charges for data above a monthly amount, and pipelines need the Workers Paid plan. <Web to={PRICES}>See the prices</Web></p>
       {creating && (def === streams ? <NewStream onClose={close} /> : def === sinks ? <NewSink onClose={close} /> : <NewPipeline onClose={close} />)}
     </Page>
