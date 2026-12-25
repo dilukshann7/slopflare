@@ -1,26 +1,34 @@
-import { useQueryClient } from '@tanstack/react-query';
-import { ArrowUpRight, Images, KeyRound, Radar, Timer, Upload } from 'lucide-react';
+import { ArrowUpRight, Images, KeyRound, Radar, Timer } from 'lucide-react';
 import { useState, type ComponentType, type ReactNode } from 'react';
 import { SECTIONS } from '../data/resources';
 import { useAccount } from '../lib/account';
-import { bridge, call, copy, enc, explainText, get, graphql, useAction, useApi } from '../lib/api';
+import { bridge, call, copy, enc, get, useAction, useApi } from '../lib/api';
 import { ago, dash, dateTime, num, percent } from '../lib/format';
 import { useOrganization } from '../lib/organization';
 import type { Row } from '../lib/resource';
 import { BarList } from '../ui/chart';
 import { Figures, Tile } from '../ui/figures';
 import { Async, Badge, Button, Card, CopyButton, Empty, ErrorBox, Field, SearchBox } from '../ui/kit';
-import { useResource } from '../ui/resource';
-import { toast } from '../ui/toast';
+import { useResource, type MoreColumn } from '../ui/resource';
 import { AddPage, LoginLook, SigningKeys } from './access-pages';
 import { AddLogo, MatchWarning } from './brand';
 import { AddRegistry, ContainerUsage } from './containers';
+import { GATEWAY_COLUMNS, GatewayModels, GatewayTotals } from './gateway-list';
+import { HYPERDRIVE_COLUMNS, HyperdriveTotals } from './hyperdrive';
+import { PictureList } from './images';
 import { TunnelHealth } from './magic';
 import { OpenPlatforms, PlatformsIntro } from './platforms';
-import { QueueOverview } from './queue-messages';
+import { DURABLE_COLUMNS, DurableTotals } from './durable-objects';
+import { QUEUE_COLUMNS, QueueTotals } from './queues';
+import { WORKFLOW_COLUMNS, WorkflowTotals } from './workflow-metrics';
+import { RealtimeUsage } from './realtime';
+import { KitUsage } from './realtime-kit';
 import { RedirectSwitches } from './redirects';
 import { SiteFigures, siteName } from './site-figures';
-import { UploadVideo, VideoUploads } from './uploads';
+import { SecretsQuota } from './stores';
+import { VideoList } from './stream';
+import { VideoUploads } from './uploads';
+import { VECTOR_COLUMNS, VectorMonth } from './vectorize';
 import './ai.css';
 
 const def = (page: string, id = page) => SECTIONS[page].find((r) => r.id === id)!;
@@ -46,27 +54,6 @@ function Meter({ title, icon: Icon, value, limit, unit }: { title: string; icon:
 
 /* ---------- Media ---------- */
 
-function UploadPictures() {
-  const account = useAccount();
-  const client = useQueryClient();
-  const [busy, setBusy] = useState(false);
-  const upload = async () => {
-    setBusy(true);
-    try {
-      const res = await bridge.uploadImages(account.id);
-      if (!res) return;
-      if (res.uploaded) toast.ok(`${plural(res.uploaded, 'picture')} uploaded`);
-      if (res.errors.length) toast.error(`${plural(res.errors.length, 'picture')} could not be uploaded\n${res.errors.every((e) => e.endsWith(': Authentication error')) ? explainText('Authentication error', def('images').needs) : res.errors.join('\n')}`);
-      await Promise.all([['resource', `/accounts/${account.id}/images/v1`], ['images-stats', account.id]].map((queryKey) => client.invalidateQueries({ queryKey })));
-    } catch (e) {
-      toast.error((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  };
-  return <Button busy={busy} onClick={upload}>{!busy && <Upload size={14} />} Upload pictures</Button>;
-}
-
 function ImagesUsage() {
   const account = useAccount();
   const query = useApi(['images-stats', account.id], () => get<{ count?: { current?: number; allowed?: number } }>(`/accounts/${account.id}/images/v1/stats`));
@@ -86,69 +73,6 @@ function StreamUsage() {
       )}
     </Figures>
   );
-}
-
-/* ---------- AI ---------- */
-
-interface GatewayRow {
-  count: number;
-  sum: { cost: number };
-  dimensions: { gateway: string; model: string };
-}
-
-function GatewayRequests() {
-  const account = useAccount();
-  const query = useApi(['ai-gateway-requests', account.id], async () => {
-    const data = await graphql<{ viewer: { accounts: { aiGatewayRequestsAdaptiveGroups: GatewayRow[] }[] } }>(
-      `query AiGatewayRequests($account: string!, $start: Time!, $end: Time!) {
-        viewer {
-          accounts(filter: { accountTag: $account }) {
-            aiGatewayRequestsAdaptiveGroups(limit: 1000, filter: { datetime_geq: $start, datetime_leq: $end }, orderBy: [sum_cost_DESC]) {
-              count
-              sum { cost }
-              dimensions { gateway model }
-            }
-          }
-        }
-      }`,
-      { account: account.id, start: new Date(Date.now() - 7 * 86_400_000).toISOString(), end: new Date().toISOString() },
-    );
-    return data.viewer.accounts[0]?.aiGatewayRequestsAdaptiveGroups ?? [];
-  });
-  return (
-    <Figures query={query} what="the number of requests" needs="Account Analytics">
-      {(rows) => {
-        const models = new Map<string, number>();
-        for (const r of rows) models.set(r.dimensions.model || 'Unknown model', (models.get(r.dimensions.model || 'Unknown model') ?? 0) + r.count);
-        const total = rows.reduce((n, r) => n + r.count, 0);
-        if (!total) return null;
-        return (
-          <div className="stack tight">
-            <div className="extra-pair">
-              <BarList title="Requests by model, last 7 days" items={[...models].map(([label, value]) => ({ label, value })).sort((a, b) => b.value - a.value).slice(0, 5)} empty="" />
-              <div className="stack">
-                <Tile label="Requests" value={num(total)} />
-                <Tile label="Cost" value={money(rows.reduce((n, r) => n + (r.sum.cost ?? 0), 0), 'USD')} />
-              </div>
-            </div>
-            <p className="ai-quiet">Cloudflare works these figures out from a sample of the requests, so they are estimates.</p>
-          </div>
-        );
-      }}
-    </Figures>
-  );
-}
-
-/** Every index needs a request of its own. */
-const COUNTED = 20;
-
-function VectorCounts() {
-  const account = useAccount();
-  const list = useResource(def('vectorize'));
-  const names = list.query.data?.rows.slice(0, COUNTED).map((r) => String(r.name)) ?? [];
-  const query = useApi(['vectorize-counts', account.id, names], () => Promise.all(names.map(async (name) => ({ label: name, value: (await get<{ vectorCount?: number }>(`/accounts/${account.id}/vectorize/v2/indexes/${enc(name)}/info`)).vectorCount ?? 0 }))), { enabled: names.length > 0 });
-  if (!names.length) return null;
-  return <Figures query={query} what="the number of vectors" needs={def('vectorize').needs}>{(items) => <BarList title={list.query.data!.rows.length > COUNTED ? `Vectors in the first ${COUNTED} indexes` : 'Stored vectors'} items={[...items].sort((a, b) => b.value - a.value)} empty="" />}</Figures>;
 }
 
 /* ---------- Zero Trust ---------- */
@@ -417,19 +341,31 @@ function BeaconCode() {
 export interface Extra {
   /** Buttons in the head of the list. */
   toolbar?: ComponentType;
+  /** Takes the place of the list, for one that loads its rows in its own way. */
+  list?: ComponentType;
   above?: ComponentType;
   below?: ComponentType;
+  /** Numbers in the list that come from somewhere else, such as requests. */
+  columns?: MoreColumn[];
 }
 
 /** What a product needs besides its list, by "page/resource". */
 export const EXTRA: Record<string, Extra> = {
   'containers/containers': { above: ContainerUsage },
   'containers/registries': { toolbar: AddRegistry },
+  'queues/queues': { above: QueueTotals, columns: QUEUE_COLUMNS },
+  'workflows/workflows': { above: WorkflowTotals, columns: WORKFLOW_COLUMNS },
+  'durable-objects/durable-objects': { above: DurableTotals, columns: DURABLE_COLUMNS },
   'platforms/platforms': { toolbar: OpenPlatforms, above: PlatformsIntro },
-  'images/images': { toolbar: UploadPictures, above: ImagesUsage },
-  'stream/videos': { toolbar: UploadVideo, above: () => <><VideoUploads /><StreamUsage /></> },
-  'ai-gateway/ai-gateway': { below: GatewayRequests },
-  'vectorize/vectorize': { below: VectorCounts },
+  'images/images': { list: PictureList, above: ImagesUsage },
+  'stream/videos': { list: VideoList, above: () => <><VideoUploads /><StreamUsage /></> },
+  'realtime/realtime': { above: RealtimeUsage },
+  'realtime/turn': { above: RealtimeUsage },
+  'realtime/kit': { above: KitUsage },
+  'ai-gateway/ai-gateway': { above: GatewayTotals, below: GatewayModels, columns: GATEWAY_COLUMNS },
+  'hyperdrive/hyperdrive': { above: HyperdriveTotals, columns: HYPERDRIVE_COLUMNS },
+  'secrets/secrets': { above: SecretsQuota },
+  'vectorize/vectorize': { above: VectorMonth, columns: VECTOR_COLUMNS },
   'access/apps': { above: TeamDomain, below: SigningKeys },
   'access/login-methods': { above: LoginAddress, below: LoginLook },
   'access/block-pages': { toolbar: AddPage },
@@ -448,7 +384,7 @@ export const EXTRA: Record<string, Extra> = {
 };
 
 /** The same above the list that belongs to one item, by "page/resource/list". */
-export const CHILD_EXTRA: Record<string, ComponentType<{ parent: Row }>> = { 'firewall/lists/items': RedirectsOfList, 'queues/queues/consumers': QueueOverview, 'brand/watched/domains': MatchWarning, 'brand/logos/pages': MatchWarning };
+export const CHILD_EXTRA: Record<string, ComponentType<{ parent: Row }>> = { 'firewall/lists/items': RedirectsOfList, 'brand/watched/domains': MatchWarning, 'brand/logos/pages': MatchWarning, 'secrets/secrets/secrets': SecretsQuota };
 
 /** Pages that make sense only after something was set up in Cloudflare. */
 export const GATES: Record<string, ComponentType<{ children: ReactNode }>> = { access: ZeroTrustGate };

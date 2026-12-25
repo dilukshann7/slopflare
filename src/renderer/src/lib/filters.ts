@@ -11,6 +11,8 @@ export interface FilterField {
   hint?: string;
   /** Says what is wrong with a value. */
   check?: (value: string) => string | null | undefined | false;
+  /** Values that exist, for the text that was typed so far. They are offered below the field. */
+  suggest?: (typed: string) => Promise<string[]>;
 }
 export interface Filter {
   field: string;

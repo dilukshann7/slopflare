@@ -18,7 +18,7 @@ const TOP = 20;
 const BOTTOM = 22;
 
 /** A large figure with its course over time. Values can be read with the mouse, the arrow keys or as a table. */
-export function Trend({ title, icon: Icon, value, delta, note, points, lines: given, bars, format = num, wide }: {
+export function Trend({ title, icon: Icon, value, delta, note, points, lines: given, bars, format = num, wide, actions, onPick, marks }: {
   title: string;
   icon: LucideIcon;
   value: ReactNode;
@@ -31,6 +31,12 @@ export function Trend({ title, icon: Icon, value, delta, note, points, lines: gi
   format?: (n: number) => string;
   /** Over the whole width. */
   wide?: boolean;
+  /** Beside the button for the table. */
+  actions?: ReactNode;
+  /** A click on a point, or Enter, looks closer at it. */
+  onPick?: (point: number) => void;
+  /** Something that happened at a point, such as a new version. */
+  marks?: { at: number; text: string }[];
 }) {
   const lines = given.map((l, i) => ({ ...l, color: l.color ?? COLORS[i] }));
   const ref = useRef<HTMLDivElement>(null);
@@ -56,7 +62,14 @@ export function Trend({ title, icon: Icon, value, delta, note, points, lines: gi
     const px = e.clientX - e.currentTarget.getBoundingClientRect().left;
     setAt(clamp(bars ? Math.floor(px / slot) : Math.round(((px - 4) / (width - 8)) * (count - 1))));
   };
+  const pick = () => {
+    if (!onPick || at === null) return;
+    // The bars are other ones after that.
+    setAt(null);
+    onPick(at);
+  };
   const key = (e: KeyboardEvent) => {
+    if (e.key === 'Enter') return pick();
     const step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
     if (!step) return;
     e.preventDefault();
@@ -68,6 +81,7 @@ export function Trend({ title, icon: Icon, value, delta, note, points, lines: gi
       <header>
         <span className="chip-icon"><Icon size={14} /></span>
         <h2>{title}</h2>
+        {actions && <div className="trend-actions">{actions}</div>}
         <IconButton label={table ? `Show ${title.toLowerCase()} as a chart` : `Show ${title.toLowerCase()} as a table`} onClick={() => setTable(!table)}>{table ? <TrendingUp size={15} /> : <Table2 size={15} />}</IconButton>
       </header>
       <div className="trend-figure"><b>{value}</b>{delta && <span className="delta">{delta}</span>}</div>
@@ -82,12 +96,13 @@ export function Trend({ title, icon: Icon, value, delta, note, points, lines: gi
       ) : (
         <div className="trend-plot">
           <div ref={ref}>
-            <svg height={TOP + PLOT + BOTTOM} tabIndex={0} role="img" aria-label={`${title}. Use the arrow keys to read values.`} onPointerMove={move} onPointerLeave={() => setAt(null)} onKeyDown={key} onBlur={() => setAt(null)}>
+            <svg height={TOP + PLOT + BOTTOM} tabIndex={0} role="img" aria-label={`${title}. Use the arrow keys to read values${onPick ? ', and Enter to look closer at one' : ''}.`} style={onPick && { cursor: 'zoom-in' }} onClick={pick} onPointerMove={move} onPointerLeave={() => setAt(null)} onKeyDown={key} onBlur={() => setAt(null)}>
               <text x={0} y={TOP - 7}>{format(top)}</text>
               <line x1={0} x2={width} y1={TOP} y2={TOP} stroke="var(--line)" />
               <line x1={0} x2={width} y1={TOP + PLOT + 0.5} y2={TOP + PLOT + 0.5} stroke="var(--line-strong)" />
               <text x={0} y={TOP + PLOT + 17}>{points[0]}</text>
               <text x={width} y={TOP + PLOT + 17} textAnchor="end">{points.at(-1)}</text>
+              {marks?.map((m, i) => <g key={i}><line x1={x(m.at)} x2={x(m.at)} y1={TOP - 4} y2={TOP + PLOT} stroke="var(--rest-mark)" strokeDasharray="3 3" /><circle cx={x(m.at)} cy={TOP - 7} r={3} fill="var(--rest-mark)" /></g>)}
               {at !== null && !bars && <line x1={x(at)} x2={x(at)} y1={TOP} y2={TOP + PLOT} stroke="var(--ink-3)" strokeDasharray="2 3" />}
               {bars
                 ? points.map((_, i) => {
@@ -112,6 +127,7 @@ export function Trend({ title, icon: Icon, value, delta, note, points, lines: gi
             <div className="tip" role="status" style={x(at) > width / 2 ? { right: width - x(at) + 14 } : { left: x(at) + 14 }}>
               <time>{points[at]}</time>
               {lines.map((l) => <div key={l.name}><i style={{ background: l.color }} /><b>{read(l.values[at])}</b><span className="muted">{l.name}</span></div>)}
+              {marks?.filter((m) => m.at === at).map((m, i) => <p key={i} className="muted">{m.text}</p>)}
             </div>
           )}
           {lines.length > 1 && <div className="trend-key">{lines.map((l) => <span key={l.name}><i style={{ background: l.color }} />{l.name}</span>)}</div>}

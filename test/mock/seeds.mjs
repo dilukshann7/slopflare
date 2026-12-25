@@ -60,20 +60,18 @@ const secret = (name, status, scopes, comment, days) => ({ id: hex(`secret ${nam
 /* ---------- AI ---------- */
 
 const gateway = (id, days, extra = {}) => ({
-  id, created_at: ago(days), modified_at: ago(days / 2), collect_logs: true, authentication: false, cache_invalidate_on_update: false, cache_ttl: 0, rate_limiting_interval: 0, rate_limiting_limit: 0,
+  id, internal_id: hex(`gateway ${id}`), created_at: ago(days), modified_at: ago(days / 2), collect_logs: true, authentication: false, cache_invalidate_on_update: false, cache_ttl: 0, rate_limiting_interval: 0, rate_limiting_limit: 0,
   rate_limiting_technique: 'fixed', logpush: false, log_management: 10_000_000, log_management_strategy: 'DELETE_OLDEST', zdr: false, ...extra,
-});
-const request = (n, model, provider, status_code, tokens_in, tokens_out, duration, cached = false) => ({
-  id: `01MOCK${hex(`log ${n}`).slice(0, 20).toUpperCase()}`, created_at: ago(n * 0.04 + 0.01), model, provider, status_code, success: status_code < 400, tokens_in, tokens_out, duration, cached, cost: tokens_in * 1e-6, step: 0, path: 'chat/completions',
 });
 
 /* ---------- Media ---------- */
 
 const image = (id, filename, days, requireSignedURLs = false, names = ['public', 'thumbnail']) => ({ id, filename, uploaded: ago(days), requireSignedURLs, meta: {}, variants: names.map((v) => `https://imagedelivery.example.com/acme/${id}/${v}`) });
 const variant = (id, fit, width, height, metadata = 'none', neverRequireSignedURLs = false) => ({ id, neverRequireSignedURLs, options: { fit, width, height, metadata } });
+const PLAYER = 'https://customer-acme.stream.example.com';
 const video = (n, name, state, duration, size, days, extra = {}) => ({
   uid: hex(`video ${n}`), meta: name ? { name } : {}, status: { state, pctComplete: state === 'ready' ? '100.000000' : state === 'inprogress' ? '43.000000' : '', ...(state === 'error' ? { errorReasonCode: 'ERR_NON_VIDEO', errorReasonText: 'The file was not recognized as a valid video file.' } : {}) },
-  readyToStream: state === 'ready', duration, size, created: ago(days), modified: ago(days), uploaded: ago(days), requireSignedURLs: false, allowedOrigins: [], preview: `https://customer-acme.stream.example.com/${hex(`video ${n}`)}/watch`, input: { width: 1920, height: 1080 }, ...extra,
+  readyToStream: state === 'ready', duration, size, created: ago(days), modified: ago(days), uploaded: ago(days), requireSignedURLs: false, allowedOrigins: [], preview: `${PLAYER}/${hex(`video ${n}`)}/watch`, thumbnail: `${PLAYER}/${hex(`video ${n}`)}/thumbnails/thumbnail.jpg`, playback: { hls: `${PLAYER}/${hex(`video ${n}`)}/manifest/video.m3u8`, dash: `${PLAYER}/${hex(`video ${n}`)}/manifest/video.mpd` }, input: state === 'error' ? { width: -1, height: -1 } : { width: 1920, height: 1080 }, ...extra,
 });
 const live = (name, days, changed, mode = 'automatic') => ({ uid: hex(`live ${name}`), meta: name ? { name } : {}, created: ago(days), modified: ago(changed), recording: { mode, requireSignedURLs: false, allowedOrigins: null, timeoutSeconds: 0 }, deleteRecordingAfterDays: null });
 const output = (n, url, enabled = true) => ({ uid: hex(`output ${n}`), url, streamKey: `made-up-stream-key-${n}`, enabled });
@@ -287,20 +285,15 @@ export const SEEDS = {
   ],
 
   'ai-gateway/ai-gateway': [
-    gateway('support-assistant', 130, { cache_ttl: 3600, rate_limiting_interval: 60, rate_limiting_limit: 120, rate_limiting_technique: 'sliding', authentication: true, guardrails: { prompt: { P1: 'BLOCK' }, response: {} }, retry_max_attempts: 3, retry_delay: 500, retry_backoff: 'exponential' }),
-    gateway('search-suggestions', 48, { cache_ttl: 86_400 }),
-    gateway('internal-experiments-by-the-research-team', 20, { collect_logs: false }),
+    gateway('support-assistant', 130, { cache_ttl: 3600, rate_limiting_interval: 60, rate_limiting_limit: 120, rate_limiting_technique: 'sliding', authentication: true, guardrails: { prompt: { P1: 'BLOCK' }, response: {} }, retry_max_attempts: 3, retry_delay: 500, retry_backoff: 'exponential', log_management: 12_000, log_management_strategy: 'STOP_INSERTING', log_classification: true, otel: [{ url: 'https://otel.example.com/v1/traces', headers: { 'X-Team': 'made-up-key' }, content_type: 'json' }] }),
+    gateway('search-suggestions', 48, { cache_ttl: 86_400, dlp: { enabled: true, policies: [{ id: 'secrets', enabled: true, action: 'BLOCK', check: ['REQUEST'], profiles: [ZERO_TRUST.profiles.find((p) => p.name === 'Credentials and Secrets').id] }, { id: 'customers', enabled: true, action: 'FLAG', check: ['REQUEST', 'RESPONSE'], profiles: ZERO_TRUST.profiles.filter((p) => /^(Customer|Financial)/.test(p.name)).map((p) => p.id) }] } }),
+    gateway('internal-experiments-by-the-research-team', 20, { collect_logs: false, dlp: { enabled: false, action: 'FLAG', profiles: [ZERO_TRUST.profiles[0].id] }, spend_limits: { enabled: true, rules: [{ id: 'monthly', enabled: true, limit: 50, limitType: 'cost', window: 2_592_000 }] } }),
     gateway('batch-summaries', 3, { rate_limiting_interval: 3600, rate_limiting_limit: 25_000 }),
     gateway('default', 402),
   ],
-  'ai-gateway/ai-gateway/child': [
-    request(1, 'chat-large-2026-10', 'acme-ai', 200, 1840, 412, 3120),
-    request(2, 'chat-small', 'acme-ai', 200, 96, 31, 12, true),
-    request(3, 'chat-large-2026-10', 'acme-ai', 429, 2210, 0, 88),
-    request(4, '@cf/example/embeddings-multilingual-base-v2', 'workers-ai', 200, 512, 0, 140),
-    request(5, 'chat-small', 'acme-ai', 200, 1204, 980, 2204),
-    request(6, 'vision-1', 'example-models', 500, 40, 0, 30_012),
-    request(7, 'chat-small', 'acme-ai', 200, 96, 31, 9, true),
+  'ai-gateway/custom-providers': [
+    { id: uuid('provider ours'), name: 'Our own models', slug: 'our-models', base_url: 'https://models.example.com/v1', description: 'Runs on our own machines', enable: true, beta: false, position: 1, headers: '{"X-Team":"made-up-key"}', logo: 'PHN2Zy8+', created_at: ago(31), modified_at: ago(6) },
+    { id: uuid('provider regional'), name: 'Regional provider for customers in Europe', slug: 'europe', base_url: 'https://api.provider.example', description: '', enable: false, beta: false, position: 2, created_at: ago(8), modified_at: ago(8) },
   ],
   'vectorize/vectorize': [
     { name: 'product-search', description: 'Titles and descriptions of all products', config: { dimensions: 768, metric: 'cosine' }, ...on(210, 1) },
@@ -322,7 +315,7 @@ export const SEEDS = {
   ],
 
   'images/images': [
-    image(uuid('image 1'), 'team-photo.jpg', 2),
+    { ...image(uuid('image 1'), 'team-photo.jpg', 2), meta: { title: 'The team in June', photographer: 'Ann Example', year: 2026, released: true }, creator: 'press-office' },
     image(uuid('image 2'), 'spring-campaign-hero-banner-final-version-3-really-final@2x.png', 11, false, ['public', 'thumbnail', 'hero']),
     image('brand/logo-mark', 'logo-mark.svg', 300),
     image(uuid('image 4'), 'passport-scan.jpeg', 0.1, true),
@@ -332,18 +325,21 @@ export const SEEDS = {
   ],
   'images/variants': [variant('public', 'scale-down', 1366, 768), variant('thumbnail', 'cover', 160, 160, 'none', true), variant('hero', 'crop', 2400, 900, 'copyright'), variant('productcardretinalarge', 'pad', 1200, 1200, 'keep'), variant('avatar', 'contain', 96, 96, 'none', true)],
   'stream/videos': [
-    video(1, 'Welcome tour', 'ready', 94.2, 48_213_004, 12),
+    video(1, 'Welcome tour', 'ready', 94.2, 48_213_004, 12, { creator: 'tour-team', thumbnailTimestampPct: 0.25, publicDetails: { title: 'Welcome to Acme', share_link: 'https://www.example.com/tour', channel_link: null, logo: null } }),
     video(2, 'All-hands recording, third quarter, with questions from the regional offices.mp4', 'ready', 4380, 1_904_220_117, 40, { requireSignedURLs: true, allowedOrigins: ['intranet.example.com'] }),
     video(3, 'New product teaser', 'inprogress', -1, 220_400_100, 0.01),
     video(4, 'broken-upload.mov', 'error', -1, 1204, 3),
     video(5, 'Launch day live', 'live-inprogress', 0, 0, 0.05),
     video(6, '', 'queued', -1, 80_100_000, 0.004),
     video(7, 'How to change a filter', 'ready', 61, 22_100_000, 510),
+    video(8, 'Main stage, 3 December', 'ready', 5210, 2_100_000_000, 23, { liveInput: hex('live Main stage') }),
+    video(9, 'Main stage, 26 November', 'ready', 4980, 1_980_000_000, 30, { liveInput: hex('live Main stage'), scheduledDeletion: ago(-60) }),
   ],
   'stream/live': [live('Main stage', 90, 1), live('Weekly town hall for the whole company', 200, 6), live('', 14, 14, 'off'), live('Lobby camera', 420, 380, 'off')],
   'stream/live/child': [output(1, 'rtmp://a.rtmp.youtube.example/live2'), output(2, 'rtmps://live.twitch.example:443/app', false), output(3, 'srt://relay-for-the-regional-broadcasters.example.net:9999?mode=caller')],
   'stream/watermarks': [watermark(1, 'Company logo', 'upperRight', 29_472, 160), watermark(2, 'Preview, not for publication', 'center', 81_020, 41), watermark(3, '', 'lowerLeft', 5120, 3)],
   'realtime/realtime': [named('call', 'support-calls', 88, 10), named('call', 'classroom', 31), named('call', 'interactive-product-demos-staging', 5, 1), named('call', 'old-prototype', 610)],
+  'realtime/kit': [['Online classroom', 63], ['Support desk', 21], ['', 2]].map(([name, days]) => ({ id: uuid(`kit ${name}`), name, created_at: ago(days) })),
   'realtime/turn': [named('turn', 'support-calls', 88), named('turn', 'classroom-behind-school-firewalls', 31, 3), named('turn', 'load-test', 1), named('turn', 'mobile-apps', 240, 100)],
 
   'access/apps': [

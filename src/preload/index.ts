@@ -33,6 +33,7 @@ const bridge: Bridge = {
     reload: () => invoke('auth:reload'),
   },
   request: (req) => work('api:request', req),
+  picture: (url) => work('api:picture', url),
   download: (req, name) => work('api:download', req, name),
   uploadToR2: (target) => work('r2:upload', target),
   chooseForR2: (target) => work('r2:choose-folder', target),
@@ -81,7 +82,7 @@ const bridge: Bridge = {
   },
   saveText: (text, name) => invoke('app:save-text', text, name),
   tail: {
-    start: (accountId, script) => work('tail:start', accountId, script),
+    start: (accountId, target) => work('tail:start', accountId, target),
     stop: (id) => work('tail:stop', id),
     onMessage: (cb) => {
       const listener = (_: unknown, m: TailMessage) => cb(m);

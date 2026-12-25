@@ -33,6 +33,8 @@ const FILE_TARGETS: FileTarget[] = [
   { path: /^\/accounts\/[0-9a-f]{32}\/ai\/tomarkdown$/, limit: 50 * 1000 * 1000, field: 'files' },
   // The two files of a fine-tuned model.
   { path: /^\/accounts\/[0-9a-f]{32}\/ai\/finetunes\/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\/finetune-assets$/, limit: 300 * 1000 * 1000, field: 'file', names: ['adapter_config.json', 'adapter_model.safetensors'] },
+  // A file for the storage of an AI Search instance. Cloudflare takes 4 MiB for most kinds, and 10 MiB for plain text.
+  { path: /^\/accounts\/[0-9a-f]{32}\/ai-search\/namespaces\/[a-z0-9]([a-z0-9-]{0,26}[a-z0-9])?\/instances\/[a-z0-9_]+(-[a-z0-9_]+)*\/items$/, limit: 10 * 1024 * 1024, field: 'file' },
 ];
 export const fileTarget = (path: string) => FILE_TARGETS.find((t) => t.path.test(path));
 
@@ -300,7 +302,7 @@ export class Uploads {
     const token = this.token();
     const { size } = await stat(this.file.path);
     if (!size) throw new Error('This file is empty.');
-    if (size > target.limit) throw new Error(`This file is larger than ${target.limit / 1e6} MB, the most that can be uploaded here.`);
+    if (size > target.limit) throw new Error(`This file is larger than ${Math.floor(target.limit / 1e6)} MB, the most that can be uploaded here.`);
     const name = basename(this.file.path);
     if (target.names && !target.names.includes(name)) throw new Error(`Only files called ${target.names.join(' or ')} can be uploaded here.`);
     let body: Buffer = await readFile(this.file.path);

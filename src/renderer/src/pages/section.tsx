@@ -31,7 +31,7 @@ export function Section({ page, tab, child, sub, more }: { page: string; tab?: s
   const Item = ITEMS[`${page}/${def.id}`], Gate = GATES[page];
   if (!part && child && Item) return <Item key={child} id={child} tab={sub} sub={more} />;
   if (!part && child && def.child) return <Child page={page} def={def} id={child} />;
-  const { above: Above, below: Below, toolbar: Toolbar } = EXTRA[`${page}/${def.id}`] ?? {};
+  const { above: Above, below: Below, list: List, toolbar: Toolbar, columns } = EXTRA[`${page}/${def.id}`] ?? {};
   const choices: [string, string][] = [...first.map((p): [string, string] => [p.id, p.label]), ...tabs.map((r): [string, string] => [r.id, r.title]), ...parts.filter((p) => !p.first).map((p): [string, string] => [p.id, p.label])];
   const content = (
     <>
@@ -39,7 +39,7 @@ export function Section({ page, tab, child, sub, more }: { page: string; tab?: s
       {part ? <part.body key={part.id} id={child} sub={sub} /> : (
         <>
           {Above && <Above />}
-          <ResourceCard key={def.id} def={def} place={[page, def.id]} toolbar={Toolbar && <Toolbar />} />
+          {List ? <List /> : <ResourceCard key={def.id} def={def} place={[page, def.id]} toolbar={Toolbar && <Toolbar />} more={columns} />}
           {Below && <Below />}
         </>
       )}

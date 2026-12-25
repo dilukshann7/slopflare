@@ -7,7 +7,7 @@ import { basename, join } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { pathToFileURL } from 'node:url';
-import type { ApiRequest, ApiResponse, AuthResult, AuthStatus, BucketChoice, BucketPlan, DataPlace, Running, SqlChoice, UnfinishedUpload, Upload, UploadTarget } from '../shared/types';
+import type { ApiRequest, ApiResponse, AuthResult, AuthStatus, BucketChoice, BucketPlan, DataPlace, Running, SqlChoice, TailTarget, UnfinishedUpload, Upload, UploadTarget } from '../shared/types';
 import { Background, desktop, IN_TRAY, type Desktop } from './background';
 import { CloudflareClient, DEFAULT_BASE } from './client';
 import { checkToken } from './connect';
@@ -15,6 +15,7 @@ import { isPage, markAsDownloaded, safeName } from './files';
 import { typeOf } from './mime';
 import { Moves } from './moves';
 import { Downloads } from './r2-download';
+import { picture } from './picture';
 import { Refused } from './refused';
 import { sendWith } from './send';
 import { Session, Sessions } from './session';
@@ -525,6 +526,8 @@ if (!app.requestSingleInstanceLock()) {
     handle('auth:running', () => sessions.current?.work ?? NOTHING);
     handle('auth:reload', reload);
     handleWork('api:request', ({ client }, req: ApiRequest) => client.request(req));
+    // A test server has no such pictures, and tests never ask the real servers.
+    handleWork('api:picture', (_session, url: unknown) => (base === DEFAULT_BASE ? picture(url, ownFetch) : null));
     handleWork('api:download', download);
     handleWork('r2:upload', (session, target: UploadTarget) => answered(uploadToR2(session, target)));
     handleWork('r2:choose-folder', (session, target: UploadTarget) => answered(chooseForR2(session, target)));
@@ -554,7 +557,7 @@ if (!app.requestSingleInstanceLock()) {
     handleWork('data:import-pairs', (session, id: string, existing: 'replace' | 'keep') => session.transfer('imported', (signal) => session.moves!.importPairs(id, existing !== 'replace', signal)));
     handleWork('data:cancel', ({ moves }, id: string) => moves!.cancel(id));
     handle('app:save-text', saveText);
-    handleWork('tail:start', ({ tails }, accountId: string, script: string) => tails.start(accountId, script));
+    handleWork('tail:start', ({ tails }, accountId: string, target: TailTarget) => tails.start(accountId, target));
     handleWork('tail:stop', ({ tails }, id: string) => tails.stop(id));
     handle('updates:state', () => updates.state);
     handle('updates:check', () => updates.check());

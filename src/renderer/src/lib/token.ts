@@ -70,6 +70,7 @@ const IN_FORM: Record<string, string> = {
   Origin: 'Origin Rules',
   'Page Shield': 'Client-side security',
   Pipelines: 'Workers Pipelines',
+  Realtime: 'Cloudflare Realtime',
   'Turnstile Sites': 'Turnstile',
   'Waiting Rooms': 'Waiting Room',
   'Workers CI': 'Workers Builds Configuration',
@@ -92,16 +93,21 @@ export function permissionName(needs: string, level?: 'Read' | 'Edit'): string {
 export interface ByHand {
   scope: 'Account' | 'Zone';
   name: string;
-  access: 'Read' | 'Edit' | 'Admin' | 'Purge';
+  access: 'Read' | 'Edit' | 'Admin' | 'Purge' | 'Edit and Run';
   uses: string[];
 }
 
 /** Pages that are not described in data/resources.ts. */
 const OTHER: [ByHand['scope'], group: string, use: string, level?: Access][] = [
   ['Account', 'Workers AI', 'Workers AI'],
-  ['Account', 'Workers Observability', 'Stored logs of Workers', 'read'],
+  ['Account', 'Workers Observability', 'Logs, traces and issues of Workers'],
+  ['Account', 'Workers Observability', 'Logs of AI Gateway', 'read'],
+  ['Account', 'Workers Observability', 'Logs of containers', 'read'],
+  ['Account', 'Secrets Store', 'Provider keys of AI Gateway'],
+  ['Account', 'Workers AI', 'Names of models for AI Gateway', 'read'],
   ['Account', 'Workers CI', 'Builds of Workers from Git'],
   ['Account', 'Workers R2 Data Catalog', 'Data catalog of R2 buckets'],
+  ['Account', 'Connectivity Directory', 'Private services for Hyperdrive', 'read'],
   ['Account', 'Mass URL Redirects', 'Turning on lists of redirects'],
   ['Account', 'Cloudflare Tunnel', 'Tunnels'],
   ['Account', 'Cloudflare One Connectors', 'Mesh nodes'],
@@ -149,5 +155,7 @@ export function byHand(access: Access): ByHand[] {
     add('Account', 'Logs', 'Logpush, which Cloudflare shows only with Edit', 'edit');
     add('Account', 'Workers Tail', 'Live logs of Workers');
   }
+  // Searching and asking have a level of their own there, beside Edit.
+  if (access === 'edit') Object.assign(list.get('Account AI Search')!, { access: 'Edit and Run', uses: ['AI Search, with Run for trying searches and answers'] });
   return [...list.values()].sort((a, b) => a.scope.localeCompare(b.scope) || a.name.localeCompare(b.name));
 }

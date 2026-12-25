@@ -97,7 +97,7 @@ async function save(): Promise<string | undefined> {
   const last = await vi.waitFor(() => { const all = client.getMutationCache().getAll(); if (all.length === before || all.at(-1)!.state.status === 'pending') throw new Error('still saving'); return all.at(-1)!; });
   return last.state.error?.message;
 }
-const writes = () => mock.log.filter((r) => r.method !== 'GET').map((r) => ({ [r.method]: r.body }));
+const writes = () => mock.log.filter((r) => r.method !== 'GET' && r.path !== '/graphql').map((r) => ({ [r.method]: r.body }));
 const stream = () => mock.db.moving.streams[0], sink = () => mock.db.moving.sinks[0], container = () => mock.db.products.get('containers/applications')[0];
 
 describe('a form that somebody else overtakes', () => {
@@ -124,7 +124,7 @@ describe('a form that somebody else overtakes', () => {
 
   it('sends only the limit of a container that was edited', async () => {
     await open('Section', { page: 'containers' });
-    await open('ContainerPage', { id: container().id });
+    await open('ContainerPage', { id: container().id, tab: 'settings' });
     await press('Edit limits');
     await fill('Time for a clean end', '601');
     container().max_instances = 50;
@@ -140,7 +140,7 @@ describe('consumers of a queue', () => {
   it('are listed with the name of their Worker, and keep it when they are edited', async () => {
     await open('Section', { page: 'queues', tab: 'queues' });
     const [queue] = mock.db.products.get('queues');
-    expect(await open('Section', { page: 'queues', tab: 'queues', child: queue.queue_id })).toContain('nightly-report');
+    expect(await open('Section', { page: 'queues', tab: 'queues', child: queue.queue_id, sub: 'consumers' })).toContain('nightly-report');
     expect(await press('Edit nightly-report')).toContain('Edit nightly-report');
     await fill('Messages per batch', '20');
     expect(await save()).toBeUndefined();
@@ -151,7 +151,7 @@ describe('consumers of a queue', () => {
   });
   it('are named whichever way Cloudflare answers', async () => {
     await open('Section', { page: 'queues', tab: 'queues' });
-    const [queue] = mock.db.products.get('queues'), child = { page: 'queues', tab: 'queues', child: queue.queue_id };
+    const [queue] = mock.db.products.get('queues'), child = { page: 'queues', tab: 'queues', child: queue.queue_id, sub: 'consumers' };
     await open('Section', child);
     const [row] = mock.db.products.get(`queues/${queue.queue_id}/consumers`) as Row[];
     for (const [old, field] of [['script', 'service'], ['service', 'script_name']]) {
@@ -167,7 +167,7 @@ describe('containers', () => {
   const observed = () => container().observability;
   it('ask before the share of instances that write logs is lost, and keep it otherwise', async () => {
     await open('Section', { page: 'containers' });
-    await open('ContainerPage', { id: container().id });
+    await open('ContainerPage', { id: container().id, tab: 'settings' });
     const logs = () => ui.drawn.findLast(({ props }) => props?.label === 'Keep logs')!.props.onChange as unknown as (on: boolean) => Promise<void>;
     const done = async (n: number) => { await vi.waitFor(() => expect(writes()).toHaveLength(n)); await vi.waitFor(() => expect(client.isMutating()).toBe(0)); await client.refetchQueries(); await show(); };
     await logs()(true);

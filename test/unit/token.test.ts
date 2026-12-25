@@ -45,7 +45,8 @@ describe('permissions to add by hand', () => {
   it('asks for Edit only where something can be changed', () => {
     const access = (list: ReturnType<typeof byHand>, name: string) => list.find((p) => p.name === name)?.access;
     expect(access(byHand('edit'), 'Hyperdrive')).toBe('Edit');
-    expect(access(byHand('edit'), 'Workers Observability')).toBe('Read');
+    expect(access(byHand('edit'), 'Workers Observability')).toBe('Edit');
+    expect(access(byHand('edit'), 'Allow Request Tracer')).toBe('Read');
     expect(access(byHand('edit'), 'Registrar Domains')).not.toBe('Edit');
     expect(byHand('read').filter((p) => p.access === 'Edit').map((p) => `${p.scope} ${p.name}`)).toEqual(['Account Logs', 'Zone Logs']);
   });

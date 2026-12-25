@@ -100,8 +100,10 @@ export interface Edit extends Write, Asks {
 
 export interface Action extends Write {
   label: string;
-  icon: 'play' | 'pause' | 'stop' | 'restart' | 'key' | 'send' | 'clear' | 'dismiss' | 'refresh' | 'signout';
+  icon: 'play' | 'pause' | 'stop' | 'restart' | 'key' | 'send' | 'clear' | 'dismiss' | 'refresh' | 'signout' | 'copy';
   fields?: Field[];
+  /** Fields that start with what the item has. */
+  takes?: string[];
   /** Asked before running. */
   confirm?: string;
   done?: string;

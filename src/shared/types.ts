@@ -344,6 +344,9 @@ export interface TailEvent {
   exceptions?: { name?: string; message?: string; stack?: string }[];
 }
 
+/** Whose live log is read: a Worker by its name, or the Functions of one deployment of a Pages project. */
+export type TailTarget = string | { project: string; deployment: string };
+
 export type TailMessage = { id: string } & ({ kind: 'event'; event: TailEvent } | { kind: 'open' } | { kind: 'closed'; error?: string });
 
 /** Where the app stands with its own new versions. */
@@ -427,6 +430,8 @@ export interface Bridge {
     reload(): Promise<boolean>;
   };
   request<T = unknown>(req: ApiRequest): Promise<ApiResponse<T>>;
+  /** A small picture from the public servers where Cloudflare delivers videos and pictures. Null if it is none. */
+  picture(url: string): Promise<{ type: string; base64: string } | null>;
   /** Asks where to save, then streams the response there. Resolves to null if cancelled. */
   download(req: ApiRequest, suggestedName: string): Promise<{ ok: boolean; path?: string; error?: string } | null>;
   /** Asks for files and uploads them to R2. If there is something to decide first, for example about existing files, nothing is sent, and the plan is for `sendToR2`. The result is null if cancelled. */
@@ -484,8 +489,8 @@ export interface Bridge {
   /** Asks where to save the text. Resolves to null if cancelled. */
   saveText(text: string, suggestedName: string): Promise<{ ok: boolean; path?: string; error?: string } | null>;
   tail: {
-    /** Starts streaming a Worker's live logs and resolves to an ID for `stop`. */
-    start(accountId: string, script: string): Promise<{ id?: string; /** Cloudflare sends nothing after this time, without closing the stream. */ expiresAt?: string; error?: string; status?: number }>;
+    /** Starts streaming the live logs of a Worker or of a Pages deployment and resolves to an ID for `stop`. */
+    start(accountId: string, target: TailTarget): Promise<{ id?: string; /** Cloudflare sends nothing after this time, without closing the stream. */ expiresAt?: string; error?: string; status?: number }>;
     stop(id: string): Promise<void>;
     onMessage(cb: (m: TailMessage) => void): () => void;
   };

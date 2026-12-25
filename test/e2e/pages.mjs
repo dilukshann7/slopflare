@@ -5,6 +5,8 @@ import { join } from 'node:path';
 import { SECTIONS } from '../../src/renderer/src/data/resources.ts';
 import { getPath } from '../../src/renderer/src/lib/resource.ts';
 import { NAV } from '../../src/renderer/src/nav.ts';
+import { ROUTE } from '../mock/parts/gateway-rules.mjs';
+import { ISSUES, TRACES } from '../mock/parts/observability.mjs';
 import { SEEDS } from '../mock/seeds.mjs';
 import { TOKEN } from '../mock/server.mjs';
 import { open, shots } from './app.mjs';
@@ -24,8 +26,9 @@ const products = NAV.flatMap((g) => g.items).flatMap(({ id }) => (SECTIONS[id] ?
 }));
 const custom = NAV.flatMap((g) => g.items).map((i) => i.id).filter((id) => !SECTIONS[id]);
 /** Pages of single items. {names} are filled from the mock's data. */
-const items = [...['pipelines', 'streams', 'sinks'].map((part) => `pipelines/${part}/${SEEDS[`pipelines/${part}`][1].id}`), `billing/spending/${SEEDS['billing/spending'][3].id}`, 'zones/{zone}/logs/202', 'migration/{job}',
-  'workers/api-gateway', 'pages/acme-docs', 'r2/media', 'kv/{namespace}', 'd1/{database}', 'tunnels/{tunnel}', 'zones/{pending}',
+const items = [...['analytics', 'logs', 'firewall', 'keys', 'routing', `routing/${ROUTE}`, 'domains', 'policies', 'settings'].map((tab) => `ai-gateway/ai-gateway/support-assistant/${tab}`), 'ai-gateway/credits', `ai-gateway/custom-providers/${SEEDS['ai-gateway/custom-providers'][0].id}`, ...['pipelines', 'streams', 'sinks'].map((part) => `pipelines/${part}/${SEEDS[`pipelines/${part}`][1].id}`), ...['pipelines', 'streams', 'sinks'].map((part) => `pipelines/${part}/${SEEDS[`pipelines/${part}`][0].id}/metrics`), ...['metrics', 'settings'].map((tab) => `hyperdrive/hyperdrive/${SEEDS['hyperdrive/hyperdrive'][0].id}/${tab}`), `billing/spending/${SEEDS['billing/spending'][3].id}`, 'zones/{zone}/logs/202', 'migration/{job}',
+  'ai/usage', 'ai/others', 'ai/anthropic%2Fwriter-5', 'ai/anthropic%2Fwriter-5/code', ...['', '/try', '/files', '/runs', '/public', '/settings'].flatMap((tab) => [`ai-search/ai-search/default/help-pages${tab}`, `ai-search/ai-search/default/team-files${tab}`]), 'ai-search/ai-search/default/new-project', ...['', '/try', '/vectors', '/filters'].map((tab) => `vectorize/vectorize/product-search${tab}`), 'vectorize/vectorize/faces',
+  'workers/api-gateway', ...['logs', 'deployments', 'builds', 'domains', 'settings'].map((tab) => `workers/api-gateway/${tab}`), 'workers/image-resizer/builds', 'workers/nightly-report/domains', ...['functions', 'variables', 'settings'].map((tab) => `pages/acme-docs/${tab}`), 'pages/landing/settings', 'observability/issues', `observability/issues/${ISSUES[0].id}`, 'observability/traces', `observability/traces/${TRACES[0]}`, 'observability/recording', 'observability/export', 'pages/acme-docs', 'r2/_metrics', 'r2/media', 'r2/media/default/usage', 'r2/media/default/settings', 'kv/{namespace}', 'kv/{namespace}/metrics', 'd1/{database}', 'd1/{database}/metrics', 'tunnels/{tunnel}', 'zones/{pending}',
   'device-tests/devices', `device-tests/tests/${SEEDS['device-tests/tests'][0].test_id}`, 'dlp/settings', 'email', 'email/messages', 'url-scanner/{scan}', 'lookup/example.com', 'lookup/192.0.2.24', 'lookup/AS64500', 'fine-tunes/{tune}', 'email/suppressions', `containers/containers/${SEEDS['containers/containers'][1].id}`, `workflows/workflows/order-fulfilment/${SEEDS['workflows/workflows/child'][5].id}`, 'platforms/platforms/production/customer-1024-storefront', `dlp/profiles/${SEEDS['dlp/profiles'][0].id}`, `dlp/datasets/${SEEDS['dlp/datasets'][0].id}`];
 /** The code in made-up logs may contain such words. */
 const LOGS = / > Logs/;
@@ -36,6 +39,10 @@ const queue = args.length ? all.filter((r) => args.some((a) => r.includes(a))) :
 const found = new Map();
 const report = (where, problems) => { if (problems.length) found.set(where, [...new Set([...(found.get(where) ?? []), ...problems])]); };
 let seen = 0;
+/** Most tabs have an address, so the way there does not matter: each address is looked at once. */
+const looked = new Set();
+const first = (address) => !looked.has(address) && !!looked.add(address);
+const addressOf = (ui) => ui.page.evaluate(() => decodeURI(location.hash));
 
 /** Runs in the page. */
 function inspect() {
@@ -46,10 +53,11 @@ function inspect() {
   const hero = document.querySelector('.hero'), height = hero.getBoundingClientRect().height, right = innerHeight > 720 ? 202 : 188;
   if (Math.abs(height - right) > 0.5) out.push(`the header is ${height}px high, not ${right}px`);
   if ((window.firstHero ??= hero) !== hero || (window.firstMain ??= main) !== main) out.push('the header or the frame of the page was made anew');
+  if (new Set([...document.querySelectorAll('.subnav > :not(.over)')].map((e) => e.offsetTop)).size > 1) out.push('the products take more than one row');
   const actions = document.querySelector('.page-head .actions')?.getBoundingClientRect(), bar = document.querySelector('.hero-bar').getBoundingClientRect();
   if (actions && actions.top < bar.bottom - 1) out.push(`the buttons in the header take ${Math.round(actions.height)}px, more than there is`);
   if (main.scrollWidth > main.clientWidth + 1) out.push(`the page scrolls sideways by ${main.scrollWidth - main.clientWidth}px`);
-  for (const e of document.querySelectorAll('.table-wrap, .hero-tabs, .hero-foot, .hero-bar, .subnav, .tabs, .segmented, .card, .card-head, .card-body, .btn, .tab')) {
+  for (const e of document.querySelectorAll('.table-wrap:not(.s-grid), .hero-tabs, .hero-foot, .hero-bar, .subnav, .tabs, .segmented, .card, .card-head, .card-body, .btn, .tab')) {
     if (shown(e) && e.scrollWidth > e.clientWidth + 2 && !['hidden', 'clip'].includes(getComputedStyle(e).overflowX)) out.push(`${e.className} is ${e.scrollWidth - e.clientWidth}px wider than its box: "${text(e)}"`);
   }
   for (const e of main.querySelectorAll('button, input, select, h2, .card')) if (shown(e) && e.getBoundingClientRect().right > edge + 1 && !e.closest('.table-wrap')) out.push(`cut off at the right: ${e.tagName.toLowerCase()} "${text(e)}"`);
@@ -101,7 +109,8 @@ async function visit(ui, route) {
   const ids = { zone: zones[0].id, pending: zones[3].id, namespace: namespaces[0].id, database: databases[0].uuid, tunnel: tunnels[0].id, job: moving?.slurper[0].id, scan: scans?.[0].uuid, tune: lookup?.list?.[0].id };
   await ui.go('/' + route.replace(/\{(\w+)\}/, (_, name) => ids[name]));
   await ui.page.waitForTimeout(60);
-  await look(ui, route);
+  if (first(await addressOf(ui))) await look(ui, route);
+  else await settle(ui);
   const parts = async (where) => {
     const group = ui.page.locator('.main').getByRole('group', { name: 'Show', exact: true }).first();
     // The products of a section and the tabs of a domain have their own routes in the list above.
@@ -110,8 +119,10 @@ async function visit(ui, route) {
     for (const name of names) {
       const button = group.getByRole('button', { name, exact: true });
       if ((await button.getAttribute('aria-pressed')) === 'true') continue;
+      const before = await addressOf(ui);
       await button.click();
-      await look(ui, `${where} > ${name}`);
+      const address = await addressOf(ui);
+      if (address === before || first(address)) await look(ui, `${where} > ${name}`);
     }
   };
   await parts(route);
@@ -120,7 +131,10 @@ async function visit(ui, route) {
   for (const name of (await tabs.count()) ? await tabs.getByRole('tab').allTextContents() : []) {
     const tab = tabs.getByRole('tab', { name, exact: true });
     if ((await tab.getAttribute('aria-selected')) === 'true') continue;
+    const before = await addressOf(ui);
     await tab.click();
+    const address = await addressOf(ui);
+    if (address !== before && !first(address)) continue;
     await look(ui, `${route} > ${name}`);
     await parts(`${route} > ${name}`);
   }

@@ -137,7 +137,7 @@ const FIRST = 8;
 /** Ranked horizontal bars. Every value is printed, so no tooltip is needed to read it. With `onPick`, a click on one can filter the page. */
 export function BarList<T extends { label: string; value: number; id?: string }>({ title, items, format = num, empty, onPick, pickLabel = 'Show only', actions }: { title: string; items: T[]; format?: (n: number) => string; empty: string; onPick?: (item: T) => void; pickLabel?: string; actions?: ReactNode }) {
   const [all, setAll] = useState(false);
-  const max = Math.max(1, ...items.map((i) => i.value));
+  const max = Math.max(...items.map((i) => i.value)) || 1;
   // One more is shown instead of a button for it.
   const shown = all || items.length <= FIRST + 1 ? items : items.slice(0, FIRST);
   return (

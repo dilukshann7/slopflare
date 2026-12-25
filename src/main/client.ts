@@ -164,7 +164,8 @@ export class CloudflareClient {
         const body = JSON.parse(buffer.toString('utf8'));
         if (body && typeof body === 'object' && 'success' in body && ('errors' in body || 'result' in body)) {
           out.ok = res.ok && body.success !== false;
-          out.result = body.result;
+          // The routes of AI Gateway come as `data`.
+          out.result = 'result' in body ? body.result : body.data;
           out.resultInfo = body.result_info ?? undefined;
           out.meta = body.meta ?? undefined;
           out.errors = normalizeErrors(body.errors);
@@ -190,7 +191,7 @@ export class CloudflareClient {
       out.entrypoint = res.headers.get('cf-entrypoint') ?? undefined;
     } else {
       out.text = decode(buffer);
-      if (out.text === undefined) out.binary = { bytes: buffer.length, contentType, ...(/^image\/(png|jpeg|gif|webp)\b/.test(contentType) && { base64: buffer.toString('base64') }) };
+      if (out.text === undefined) out.binary = { bytes: buffer.length, contentType, ...(/^(image\/(png|jpeg|gif|webp)|audio\/(mpeg|wav|x-wav|ogg|webm|aac|flac|mp4))\b/.test(contentType) && { base64: buffer.toString('base64') }) };
       else out.entrypoint = res.headers.get('cf-entrypoint') ?? undefined;
     }
 

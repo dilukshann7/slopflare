@@ -5,8 +5,11 @@ import { onChange } from './route';
 
 const ORDER = NAV.flatMap((g) => g.items.map((i) => i.id));
 
+/** Products with parts like those in data/resources.ts, but with pages of their own. */
+const PARTS = new Set(['observability']);
+
 /** What stays on screen while its parts change. In most products the second part of the address is an item. In the others it chooses a list, and the third is the item. */
-export const viewOf = ([page, first = '', second = '']: string[]) => (SECTIONS[page] ? (second ? `${page}/${first}/${second}` : page) : `${page}/${first}`);
+export const viewOf = ([page, first = '', second = '']: string[]) => (SECTIONS[page] || PARTS.has(page) ? (second ? `${page}/${first}/${second}` : page) : `${page}/${first}`);
 
 /** Where the next page comes from: `same` for another tab, `in` and `out` for an item and back, and the side on which the product stands in the menu. */
 export function wayOf(from: string[], to: string[]): 'same' | 'in' | 'out' | 'left' | 'right' {

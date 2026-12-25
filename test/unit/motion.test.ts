@@ -14,6 +14,8 @@ describe('what stays on screen', () => {
     ['an item and its list', ['kv'], ['kv', 'n1'], false],
     ['another product', ['r2'], ['kv'], false],
     ['another list of one product', ['ai-gateway'], ['ai-gateway', 'x'], true],
+    ['another part of Observability', ['observability'], ['observability', 'issues'], true],
+    ['an issue and the list of issues', ['observability', 'issues'], ['observability', 'issues', 'i1'], false],
     ['an item in a list of one product', ['turnstile', 'widgets'], ['turnstile', 'widgets', 'w1'], false],
   ])('%s', (_, from, to, same) => expect(motion.viewOf(from) === motion.viewOf(to)).toBe(same));
 });

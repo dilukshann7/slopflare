@@ -1,6 +1,6 @@
 import { useQueryClient, type QueryKey } from '@tanstack/react-query';
-import { ArrowDown, ArrowUp, ArrowUpRight, BellOff, CircleStop, Download, Eraser, ExternalLink, Info, KeyRound, LogOut, Pause, Pencil, Play, Plus, RefreshCw, RotateCcw, Save, Send, Trash2, type LucideIcon } from 'lucide-react';
-import { useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { ArrowDown, ArrowUp, ArrowUpRight, BellOff, CircleStop, Copy, Download, Eraser, ExternalLink, Info, KeyRound, LogOut, Pause, Pencil, Play, Plus, RefreshCw, RotateCcw, Save, Send, Trash2, type LucideIcon } from 'lucide-react';
+import { useDeferredValue, useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from 'react';
 import type { ApiRequest } from '../../../shared/types';
 import { useAccount } from '../lib/account';
 import { bridge, call, CfError, copy, useAction, useApi } from '../lib/api';
@@ -15,7 +15,7 @@ import { ask, Async, Badge, Button, Card, CopyButton, Dialog, Empty, Field, Form
 import { RowPin } from './pin';
 import { toast } from './toast';
 
-const ICONS: Record<Action['icon'], LucideIcon> = { play: Play, pause: Pause, stop: CircleStop, signout: LogOut, restart: RotateCcw, key: KeyRound, send: Send, clear: Eraser, dismiss: BellOff, refresh: RefreshCw };
+const ICONS: Record<Action['icon'], LucideIcon> = { play: Play, pause: Pause, stop: CircleStop, signout: LogOut, restart: RotateCcw, key: KeyRound, send: Send, clear: Eraser, dismiss: BellOff, refresh: RefreshCw, copy: Copy };
 
 /* ---------- Loading ---------- */
 
@@ -389,7 +389,10 @@ export const rowActions = (def: Resource, row: Row, act: (row: Row, action: Acti
 const editable = (def: Resource, row: Row) => !!def.edit && !!def.fields && (!def.edit.when || def.edit.when(row));
 
 /** List of one product, with everything that can be done to its items. */
-export function ResourceCard({ def, zone, parent, place, onOpen = place && ((id) => go(...place, id)), toolbar, refresh = [] }: { def: Resource; zone?: Zone; parent?: Row; /** The address of the page that each item has, without the item. */ place?: string[]; /** For items that open in another way. */ onOpen?: (key: string) => void; toolbar?: ReactNode; /** What else a change here makes old. */ refresh?: QueryKey[] }) {
+/** A column whose values come from somewhere else than the list, such as figures. */
+export interface MoreColumn { label: string; cell: ComponentType<{ row: Row }> }
+
+export function ResourceCard({ def, zone, parent, place, onOpen = place && ((id) => go(...place, id)), toolbar, more, refresh = [] }: { def: Resource; zone?: Zone; parent?: Row; /** The address of the page that each item has, without the item. */ place?: string[]; /** For items that open in another way. */ onOpen?: (key: string) => void; toolbar?: ReactNode; /** Numbers beside the columns of the definition. */ more?: MoreColumn[]; /** What else a change here makes old. */ refresh?: QueryKey[] }) {
   const account = useAccount();
   const { key, resolve, query, reload } = useResource(def, zone);
   const [text, setText] = useState('');
@@ -513,6 +516,7 @@ export function ResourceCard({ def, zone, parent, place, onOpen = place && ((id)
                 <thead>
                   <tr>
                     {def.columns.map((c) => <th key={c.label} className={NUMERIC.has(c.as ?? '') ? 'num' : ''}>{c.label}</th>)}
+                    {more?.map((m) => <th key={m.label} className="num">{m.label}</th>)}
                     {def.toggle && <th>{def.toggle.label}</th>}
                     <th><span className="sr">Actions</span></th>
                   </tr>
@@ -534,6 +538,7 @@ export function ResourceCard({ def, zone, parent, place, onOpen = place && ((id)
                             </td>
                           );
                         })}
+                        {more?.map(({ label, cell: Cell }) => <td key={label} className="num"><Cell row={row} /></td>)}
                         {def.toggle && <td>{def.toggle.when && !def.toggle.when(row) ? stateOf(def, row) : <Switch label={`${def.toggle.label}: ${name}`} checked={isOn(def, row)} disabled={run.isPending} onChange={(on) => toggle(row, on)} />}</td>}
                           <td className="end">
                             <RowPin pin={pinOf(row)} pins={pins} />
@@ -579,7 +584,8 @@ export function ResourceCard({ def, zone, parent, place, onOpen = place && ((id)
       )}
       {dialog?.kind === 'action' && (
         <FormDialog
-          title={dialog.action.label} note={dialog.action.confirm} action={dialog.action.label.split(' ')[0]} mode="create" fields={dialog.action.fields!}
+          title={dialog.action.label} note={dialog.action.confirm} action={dialog.action.label.split(' ')[0]} mode="create"
+          fields={dialog.action.fields!.map((f) => (dialog.action.takes?.includes(f.path) ? { ...f, value: toForm([f], dialog.row)[f.path] ?? undefined } : f))}
           body={(form, picked) => { const body = createBody(dialog.action.fields!, form, dialog.action.fixed); return dialog.action.prepare ? dialog.action.prepare(body, { row: dialog.row, picked, zone, parent }) : body; }}
           send={(body) => run.mutateAsync({ dialog, req: () => request(dialog.action, 'POST', `${def.path}/${fillPath(dialog.action.path!, dialog.row)}`, body), write: dialog.action, title: dialog.action.label, done: dialog.action.done ?? 'Done' })}
           onClose={() => setDialog(null)}

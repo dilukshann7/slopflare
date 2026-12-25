@@ -1,4 +1,4 @@
-import { Activity, AppWindow, BadgeCheck, BellRing, BookSearch, Boxes, BrainCircuit, Building2, Cable, CircuitBoard, Clapperboard, Container, CreditCard, Database, FileClock, FileText, Gauge, Globe, HardDrive, House, Image, Import, KeyRound, Laptop, Layers, Link2, ListChecks, ListTree, LockKeyhole, Mail, MailWarning, MonitorCheck, Network, PanelsTopLeft, Phone, Radar, RadioTower, ReceiptText, Route, Router, ScanSearch, ScrollText, SearchCheck, Server, ShieldAlert, ShieldCheck, SlidersHorizontal, Sparkles, Split, Terminal, UserCheck, Users, Vault, Waypoints, Workflow, type LucideIcon } from 'lucide-react';
+import { Activity, AppWindow, AudioWaveform, BadgeCheck, BellRing, BookSearch, Boxes, BrainCircuit, Building2, Cable, CircuitBoard, Clapperboard, Container, CreditCard, Database, FileClock, FileText, Gauge, Globe, HardDrive, House, Image, Import, KeyRound, Laptop, Layers, Link2, ListChecks, ListTree, LockKeyhole, Mail, MailWarning, MonitorCheck, Network, PanelsTopLeft, Phone, Radar, RadioTower, ReceiptText, Route, Router, ScanSearch, ScrollText, SearchCheck, Server, ShieldAlert, ShieldCheck, SlidersHorizontal, Sparkles, Split, Terminal, UserCheck, Users, Vault, Waypoints, Workflow, type LucideIcon } from 'lucide-react';
 
 /** Colour of the header artwork. Each area of Cloudflare has its own. */
 export type Tone = 'moss' | 'violet' | 'amber' | 'teal' | 'rose' | 'blue' | 'ember' | 'slate';
@@ -26,6 +26,7 @@ export const NAV: NavGroup[] = [
     items: [
       { id: 'workers', label: 'Workers', icon: Workflow, about: 'Code that runs on Cloudflare’s network.' },
       { id: 'pages', label: 'Pages', icon: PanelsTopLeft, about: 'Websites that are built from Git or uploaded from a folder.' },
+      { id: 'observability', label: 'Observability', icon: AudioWaveform, about: 'What your Workers did, what went wrong, and where the time went.' },
       { id: 'queues', label: 'Queues', icon: Layers, about: 'Messages that one Worker leaves for another.' },
       { id: 'workflows', label: 'Workflows', icon: ListChecks, about: 'Work in several steps that goes on after an error or a pause.' },
       { id: 'durable-objects', label: 'Durable Objects', icon: CircuitBoard, about: 'Workers that keep their own data and connections.' },

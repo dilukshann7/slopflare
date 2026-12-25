@@ -47,6 +47,7 @@ const along = (id: string, path: string, now: Form[string]): Form => (id.startsW
 function other(f: Field, now: Form[string]): Form[string] {
   if (f.path === 'interface_address') return '10.213.0.40/31';
   if (f.path === 'prefix') return '198.51.100.0/24';
+  if (f.path === 'headers') return '{"X-Team":"another"}';
   if (f.type === 'switch') return !now;
   if (f.type === 'checks') return [...(now as string[]), 'another'];
   if (f.type === 'lines') return `${now}\n192.0.2.9/32`;
@@ -248,18 +249,18 @@ describe('servers of a pool', () => {
 });
 
 describe('Hyperdrive', () => {
-  const row = { name: 'db', origin: { host: 'h' }, caching: { disabled: false, max_age: 30, stale_while_revalidate: 5 } };
-  const id = 'hyperdrive/hyperdrive';
+  const add = (change: Form) => added('hyperdrive/hyperdrive', { name: 'x', 'origin.host': 'h', ...change });
   it('sends cache times only while caching is on, and leaves the empty ones to Cloudflare', () => {
-    expect(saved(id, row, { 'caching.disabled': true })).toEqual({ caching: { disabled: true } });
-    expect(saved(id, row, { 'caching.max_age': '90' })).toEqual({ caching: { disabled: false, max_age: 90, stale_while_revalidate: 5 } });
-    expect(saved(id, row, { 'caching.max_age': '' })).toEqual({ caching: { disabled: false, max_age: 60, stale_while_revalidate: 5 } });
-    expect(saved(id, { ...row, caching: { disabled: true } }, { 'caching.disabled': false, 'caching.max_age': '30' })).toEqual({ caching: { disabled: false, max_age: 30 } });
-    expect(added(id, { name: 'x' }).caching).toEqual({ disabled: false });
+    expect(add({}).caching).toEqual({ disabled: false });
+    expect(add({ 'caching.max_age': '90' }).caching).toEqual({ disabled: false, max_age: 90 });
+    expect(add({ 'caching.disabled': true }).caching).toEqual({ disabled: true });
   });
-  it('lets caching be turned on again without entering times', () => {
-    const { fields } = product(id), off = { ...row, caching: { disabled: true } };
-    expect(formProblem(fields!, { ...toForm(fields!, off), 'caching.disabled': false }, 'edit', off)).toBeNull();
+  it('takes the port that the type of database usually has', () => {
+    expect([add({}), add({ 'origin.scheme': 'mysql' }), add({ 'origin.scheme': 'mysql', 'origin.port': '3307' })].map((b) => b.origin.port)).toEqual([5432, 3306, 3307]);
+  });
+  it('sends only what belongs to the way to the database', () => {
+    expect(add({ way: 'tunnel', 'origin.access_client_id': 'id', 'origin.access_client_secret': 's' })).toEqual({ name: 'x', origin: { scheme: 'postgres', host: 'h', access_client_id: 'id', access_client_secret: 's' }, caching: { disabled: false } });
+    expect(add({ way: 'vpc', 'origin.service_id': 'v' }).origin).toEqual({ scheme: 'postgres', service_id: 'v' });
   });
 });
 

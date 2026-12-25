@@ -1,5 +1,6 @@
 import type { Field, Form, Resource, Row, Source, Write } from '../lib/resource.ts';
 import { fromOrigins, fromRules, toOrigins, toRules } from '../lib/access.ts';
+import { MEANING_MODELS } from '../lib/ai-search-forms.ts';
 import { hasClient, loginBody } from '../lib/zerotrust.ts';
 import { labels, schemas, tokenConfigs, tokenRules } from './api-shield.ts';
 import { brand } from './brand.ts';
@@ -44,7 +45,7 @@ const instances = (workflow: Row): Resource => ({
 });
 
 const queues: Resource = {
-  id: 'queues', title: 'Queues', noun: 'queue', about: 'Queues pass messages between Workers.', path: 'queues', perPage: 100, key: 'queue_id', name: 'queue_name', needs: 'Queues',
+  id: 'queues', title: 'Queues', noun: 'queue', about: 'Queues pass messages between Workers.', path: 'queues', perPage: 100, key: 'queue_id', name: 'queue_name', needs: 'Queues', opens: true,
   columns: [{ label: 'Name', path: 'queue_name' }, { label: 'Producers', path: 'producers_total_count', as: 'num' }, { label: 'Consumers', path: 'consumers_total_count', as: 'num' }, { label: 'Keeps messages', path: 'settings.message_retention_period', as: 'seconds' }, { label: 'Created', path: 'created_on', as: 'date' }],
   fields: [
     { path: 'queue_name', label: 'Name', hint: 'Lowercase letters, numbers and hyphens' },
@@ -96,7 +97,7 @@ const workflows: Resource = {
 
 const durableObjects: Resource = {
   id: 'durable-objects', title: 'Durable Objects', noun: 'namespace', about: 'Classes that Workers use to coordinate state appear here after they are deployed.',
-  path: 'workers/durable_objects/namespaces', perPage: 1000, key: 'id', name: 'name', needs: 'Workers Scripts',
+  path: 'workers/durable_objects/namespaces', perPage: 1000, key: 'id', name: 'name', needs: 'Workers Scripts', opens: true,
   columns: [{ label: 'Name', path: 'name', or: 'id' }, { label: 'Class', path: 'class', as: 'mono' }, { label: 'Worker', path: 'script' }, { label: 'SQLite storage', path: 'use_sqlite', as: 'yesno' }],
   child: (ns) => ({
     id: 'objects', title: 'Objects', noun: 'object', about: 'Objects appear once a Worker has used them.', path: `workers/durable_objects/namespaces/${encodeURIComponent(ns.id)}/objects`,
@@ -156,14 +157,19 @@ const workerDomains: Resource = {
 const CACHE_DEFAULTS: Row = { max_age: 60, stale_while_revalidate: 15 };
 const cacheTimes = (body: Row): Row => (body.caching ? { ...body, caching: body.caching.disabled ? { disabled: true } : Object.fromEntries(Object.entries(body.caching).map(([k, v]) => [k, v ?? CACHE_DEFAULTS[k]]).filter(([, v]) => v !== undefined)) } : body);
 const caches = (f: Form) => f['caching.disabled'] !== true;
+const behind = (way: string) => (f: Form) => (f.way ?? 'public') === way;
 const hyperdrive: Resource = {
-  id: 'hyperdrive', title: 'Hyperdrive', noun: 'connection', about: 'Hyperdrive keeps connections to your own database open, so that Workers reach it quickly.', path: 'hyperdrive/configs', perPage: 100, key: 'id', name: 'name', needs: 'Hyperdrive',
+  id: 'hyperdrive', title: 'Hyperdrive', noun: 'connection', about: 'Hyperdrive keeps connections to your own database open, so that Workers reach it quickly.', path: 'hyperdrive/configs', perPage: 100, key: 'id', name: 'name', needs: 'Hyperdrive', opens: true,
   columns: [{ label: 'Name', path: 'name', sub: 'id' }, { label: 'Type', path: 'origin.scheme', labels: { postgresql: 'PostgreSQL' } }, { label: 'Host', path: 'origin.host', as: 'mono' }, { label: 'Database', path: 'origin.database', as: 'mono' }, { label: 'Created', path: 'created_on', as: 'date' }],
   fields: [
     NAME,
     { path: 'origin.scheme', label: 'Type', type: 'select', options: [['postgres', 'PostgreSQL'], ['mysql', 'MySQL']], value: 'postgres' },
-    { path: 'origin.host', label: 'Host', placeholder: 'db.example.com' },
-    { path: 'origin.port', label: 'Port', type: 'number', value: '5432', optional: true },
+    { path: 'way', label: 'Where the database is', type: 'select', options: [['public', 'On the internet'], ['tunnel', 'Behind a tunnel, with a service token of Access'], ['vpc', 'In a private network, with a service of Workers VPC']], value: 'public' },
+    { path: 'origin.host', label: 'Host', placeholder: 'db.example.com', when: (f) => f.way !== 'vpc' },
+    { path: 'origin.port', label: 'Port', type: 'number', optional: true, hint: 'Empty means 5432 for PostgreSQL and 3306 for MySQL', when: behind('public') },
+    { path: 'origin.access_client_id', label: 'Client ID of the service token', when: behind('tunnel') },
+    { path: 'origin.access_client_secret', label: 'Client Secret of the service token', type: 'secret', when: behind('tunnel') },
+    { path: 'origin.service_id', label: 'Service', type: 'select', from: { path: 'connectivity/directory/services', value: 'service_id', label: 'name', query: { type: 'tcp' } }, when: behind('vpc') },
     { path: 'origin.database', label: 'Database' },
     { path: 'origin.user', label: 'User' },
     { path: 'origin.password', label: 'Password', type: 'secret', hint: 'Cloudflare never shows it again' },
@@ -171,9 +177,14 @@ const hyperdrive: Resource = {
     { path: 'caching.max_age', label: 'Cache answers for, in seconds', type: 'number', optional: true, hint: 'Empty means 60', when: caches },
     { path: 'caching.stale_while_revalidate', label: 'Use an old answer while a new one is loaded, in seconds', type: 'number', optional: true, hint: 'Empty means 15', when: caches },
   ],
-  create: { prepare: cacheTimes }, edit: { method: 'PATCH', prepare: cacheTimes }, remove: { warning: 'Workers that use this connection can no longer reach the database.', typed: true },
+  create: {
+    path: 'hyperdrive/configs',
+    prepare: ({ way, ...body }) => ({ ...cacheTimes(body), origin: { ...body.origin, ...(way === 'public' && { port: body.origin.port ?? (body.origin.scheme === 'mysql' ? 3306 : 5432) }) } }),
+  },
+  remove: { warning: 'Workers that use this connection can no longer reach the database.', typed: true },
 };
 
+const USERS: Field = { path: 'scopes', label: 'Usable by', type: 'checks', options: [['workers', 'Workers'], ['ai_gateway', 'AI Gateway'], ['containers', 'Containers'], ['access', 'Access'], ['dex', 'DEX'], ['websearch', 'Web search'], ['agents', 'Agents']], value: ['workers'] };
 const secretStores: Resource = {
   id: 'secrets', title: 'Secrets store', noun: 'store', about: 'A store holds secrets that several Workers can share.', path: 'secrets_store/stores', perPage: 100, key: 'id', name: 'name', needs: 'Secrets Store',
   columns: [{ label: 'Name', path: 'name', sub: 'id' }, { label: 'Created', path: 'created', as: 'date' }, { label: 'Changed', path: 'modified', as: 'date' }],
@@ -181,17 +192,28 @@ const secretStores: Resource = {
   child: (store) => ({
     id: 'secrets', title: 'Secrets', noun: 'secret', about: 'Values are encrypted and can never be read back.', path: `secrets_store/stores/${encodeURIComponent(store.id)}/secrets`, perPage: 100, key: 'id', name: 'name',
     columns: [{ label: 'Name', path: 'name', sub: 'comment' }, { label: 'Status', path: 'status', as: 'badge' }, { label: 'Usable by', path: 'scopes', as: 'list' }, { label: 'Changed', path: 'modified', as: 'date' }],
-    fields: [{ ...NAME, on: 'create' }, { path: 'value', label: 'Value', type: 'secret' }, { path: 'scopes', label: 'Usable by', type: 'checks', options: [['workers', 'Workers'], ['ai_gateway', 'AI Gateway'], ['containers', 'Containers'], ['access', 'Access']], value: ['workers'] }, COMMENT],
+    fields: [{ ...NAME, on: 'create' }, { path: 'value', label: 'Value', type: 'secret' }, USERS, COMMENT],
     create: { prepare: (body) => [body] }, edit: { method: 'PATCH' }, remove: { warning: 'Workers that read this secret may fail.', typed: true },
+    actions: [{ label: 'Duplicate', icon: 'copy', path: '{id}/duplicate', takes: ['scopes', 'comment'], fields: [{ ...NAME, label: 'New name', hint: 'The new secret gets the same value. If you change the value of one later, the other one stays as it is.' }, USERS, COMMENT], done: 'Secret duplicated' }],
   }),
 };
 
 /* ---------- AI ---------- */
 
+function checkedProvider(body: Row): Row {
+  if (body.slug !== undefined && !/^[a-zA-Z0-9_-]+$/.test(body.slug)) throw new Error('The name in requests can only have letters, numbers, hyphens and underscores.');
+  if (body.base_url !== undefined && !/^https:\/\/[^\s/]+/.test(body.base_url)) throw new Error('The address must start with https://.');
+  if (body.headers) {
+    let headers: unknown;
+    try { headers = JSON.parse(body.headers); } catch { throw new Error('The extra headers are not valid JSON.'); }
+    if (typeof headers !== 'object' || headers === null || Array.isArray(headers) || Object.values(headers).some((v) => typeof v !== 'string')) throw new Error('Write the extra headers as {"Name": "value"}, with a text for each.');
+  }
+  return body;
+}
 const GATEWAY_KEEP = ['authentication', 'byok_only', 'cache_invalidate_on_update', 'cache_ttl', 'collect_logs', 'dlp', 'guardrails', 'log_classification', 'log_management', 'log_management_strategy', 'logpush', 'logpush_public_key', 'multiprovider_enabled', 'otel', 'rate_limiting_interval', 'rate_limiting_limit', 'rate_limiting_technique', 'retry_backoff', 'retry_delay', 'retry_max_attempts', 'spend_limits', 'store_id', 'stripe', 'workers_ai_billing_mode', 'zdr'];
 const aiGateways: Resource = {
-  id: 'ai-gateway', title: 'AI Gateway', noun: 'gateway', about: 'A gateway sits in front of AI providers to log, cache and limit requests.', path: 'ai-gateway/gateways', perPage: 100, key: 'id', name: 'id', needs: 'AI Gateway',
-  columns: [{ label: 'Name', path: 'id' }, { label: 'Logs requests', path: 'collect_logs', as: 'yesno' }, { label: 'Caches for', path: 'cache_ttl', as: 'seconds' }, { label: 'Request limit', path: 'rate_limiting_limit', as: 'num', labels: { 0: 'None' } }, { label: 'Created', path: 'created_at', as: 'date' }],
+  id: 'ai-gateway', title: 'AI Gateway', noun: 'gateway', about: 'A gateway sits in front of AI providers to log, cache and limit requests.', path: 'ai-gateway/gateways', perPage: 100, key: 'id', name: 'id', needs: 'AI Gateway', opens: true,
+  columns: [{ label: 'Name', path: 'id' }, { label: 'Logs requests', path: 'collect_logs', as: 'yesno' }, { label: 'Caches for', path: 'cache_ttl', as: 'seconds' }],
   fields: [
     { path: 'id', label: 'Name', on: 'create', hint: 'Lowercase letters, numbers and hyphens' },
     { path: 'collect_logs', label: 'Log requests and answers', type: 'switch', value: true },
@@ -203,50 +225,72 @@ const aiGateways: Resource = {
   ],
   create: { fixed: { cache_invalidate_on_update: false }, note: 'Apps need a Cloudflare API token to send requests through a new gateway.' }, // Cloudflare requires these three in an update, also when they are empty.
   edit: { method: 'PUT', keep: GATEWAY_KEEP, prepare: (body) => ({ cache_ttl: null, rate_limiting_interval: null, rate_limiting_limit: null, ...body }) }, remove: { warning: 'Apps that send requests through this gateway fail. Its logs are deleted.', typed: true },
-  child: (gateway) => ({
-    id: 'logs', title: 'Requests', noun: 'request', about: 'Requests sent through this gateway appear here.', path: `ai-gateway/gateways/${encodeURIComponent(gateway.id)}/logs`, perPage: 50, max: 200, query: { order_by: 'created_at', order_by_direction: 'desc' }, key: 'id', name: 'id',
-    columns: [{ label: 'Time', path: 'created_at', as: 'date' }, { label: 'Model', path: 'model', sub: 'provider' }, { label: 'Status', path: 'status_code', as: 'num' }, { label: 'Tokens in', path: 'tokens_in', as: 'num' }, { label: 'Tokens out', path: 'tokens_out', as: 'num' }, { label: 'Took', path: 'duration', as: 'ms' }, { label: 'From cache', path: 'cached', as: 'yesno' }],
-  }),
+};
+/** Providers that Cloudflare does not know. Their prices are on their page. */
+const customProviders: Resource = {
+  id: 'custom-providers', title: 'Custom providers', noun: 'provider', about: 'Use gateways for a provider that Cloudflare does not know, or for models of your own.', path: 'ai-gateway/custom-providers', perPage: 100, key: 'id', name: 'name', needs: 'AI Gateway', opens: true, hide: ['headers', 'logo'],
+  columns: [{ label: 'Name', path: 'name', sub: 'description' }, { label: 'Name in requests', path: 'slug', as: 'mono' }, { label: 'Address', path: 'base_url', as: 'mono' }],
+  fields: [
+    { ...NAME, placeholder: 'Our own models' },
+    { path: 'slug', label: 'Name in requests', placeholder: 'our-models', hint: 'Letters, numbers, hyphens and underscores. Apps write it with custom- in front of it.' },
+    { path: 'base_url', label: 'Address', placeholder: 'https://models.example.com', hint: 'Where the provider answers, over HTTPS.' },
+    { ...NOTE },
+    { path: 'headers', label: 'Extra headers', type: 'secret', optional: true, hint: 'As JSON, for example {"X-Team": "search"}. Cloudflare sends them to the provider with every request, and Slopflare never shows them again.' },
+  ],
+  create: { fixed: { enable: true }, prepare: checkedProvider },
+  edit: { method: 'PATCH', prepare: checkedProvider, confirm: (body, row) => (row && body.slug !== undefined && body.slug !== row.slug ? `Apps that ask for custom-${row.slug} fail at once, until they ask for custom-${body.slug}.` : row && body.base_url !== undefined && body.base_url !== row.base_url ? `New requests go to ${body.base_url} at once, with the key that the app sends or that is stored in the gateway.` : undefined) },
+  toggle: { path: 'enable', label: 'On', on: true, off: false, warnOff: (row, turningOn) => (turningOn ? undefined : `Requests to custom-${row.slug} fail in all gateways until you turn it on again.`) },
+  remove: { warning: 'Apps that send requests to it through a gateway fail at once. Its prices are deleted too.', typed: true },
 };
 
 const vectorize: Resource = {
-  id: 'vectorize', title: 'Vectorize', noun: 'index', about: 'A vector index finds similar items, for example for semantic search.', path: 'vectorize/v2/indexes', paging: 'none', key: 'name', name: 'name', needs: 'Vectorize',
+  id: 'vectorize', title: 'Vectorize', noun: 'index', about: 'A vector index finds similar items, for example for semantic search.', path: 'vectorize/v2/indexes', paging: 'none', key: 'name', name: 'name', needs: 'Vectorize', opens: true,
   columns: [{ label: 'Name', path: 'name', sub: 'description' }, { label: 'Dimensions', path: 'config.dimensions', as: 'num' }, { label: 'Metric', path: 'config.metric' }, { label: 'Created', path: 'created_on', as: 'date' }],
-  fields: [NAME, NOTE, { path: 'config.dimensions', label: 'Dimensions', type: 'number', value: '768', hint: 'Must match your embedding model, and cannot change later' }, { path: 'config.metric', label: 'Metric', type: 'select', options: [['cosine', 'Cosine'], ['euclidean', 'Euclidean'], ['dot-product', 'Dot product']], value: 'cosine' }],
+  fields: [
+    { ...NAME, hint: 'Lowercase letters, numbers, hyphens and underscores. It begins with a letter, and cannot change later.' }, NOTE,
+    { path: 'config.preset', label: 'Made for', type: 'select', optional: true, options: [['', 'Another model'], ['@cf/baai/bge-small-en-v1.5', 'BGE Small, 384 dimensions'], ['@cf/baai/bge-base-en-v1.5', 'BGE Base, 768 dimensions'], ['@cf/baai/bge-large-en-v1.5', 'BGE Large, 1,024 dimensions'], ['openai/text-embedding-ada-002', 'OpenAI Ada 002, 1,536 dimensions'], ['cohere/embed-multilingual-v2.0', 'Cohere Multilingual 2.0, 768 dimensions']], hint: 'The model that turns your texts into numbers' },
+    { path: 'config.dimensions', label: 'Dimensions', type: 'number', value: '768', when: (f) => !f['config.preset'], hint: 'How many numbers your model gives, at most 1,536. It cannot change later.' },
+    { path: 'config.metric', label: 'Metric', type: 'select', options: [['cosine', 'Cosine'], ['euclidean', 'Euclidean'], ['dot-product', 'Dot product']], value: 'cosine', when: (f) => !f['config.preset'], hint: 'How two vectors are compared. Cosine is right for most texts.' },
+  ],
   create: {}, remove: { warning: 'All vectors in this index are deleted.', typed: true },
 };
 
 const aiSearch: Resource = {
-  id: 'ai-search', title: 'AI Search', noun: 'namespace', about: 'AI Search answers questions from your own documents.', path: 'ai-search/namespaces', perPage: 100, key: 'name', name: 'name', needs: 'AI Search',
+  id: 'ai-search', title: 'Namespaces', noun: 'namespace', about: 'A namespace keeps instances apart, for example by customer.', path: 'ai-search/namespaces', perPage: 100, key: 'name', name: 'name', needs: 'AI Search',
   columns: [{ label: 'Name', path: 'name', sub: 'description' }, { label: 'Created', path: 'created_at', as: 'date' }],
   fields: [{ ...NAME, on: 'create' }, NOTE], create: {}, remove: { warning: 'The namespace and its search instances are deleted.', typed: true },
   child: (namespace) => ({
-    id: 'instances', title: 'Search instances', noun: 'instance', about: 'An instance indexes a bucket, a website or a database, and answers questions about it.',
-    path: `ai-search/namespaces/${encodeURIComponent(namespace.name)}/instances`, perPage: 100, key: 'id', name: 'id', needs: 'AI Search',
-    columns: [{ label: 'Name', path: 'id' }, { label: 'Kind', path: 'type' }, { label: 'Source', path: 'source', as: 'mono' }, { label: 'Status', path: 'status', as: 'badge' }, { label: 'Paused', path: 'paused', as: 'yesno' }, { label: 'Last activity', path: 'last_activity', as: 'date' }, { label: 'Created', path: 'created_at', as: 'date' }],
+    id: 'instances', title: 'Search instances', noun: 'instance', about: 'An instance reads files, a website, a bucket or a database, and answers questions about them.',
+    path: `ai-search/namespaces/${encodeURIComponent(namespace.name)}/instances`, perPage: 100, key: 'id', name: 'id', needs: 'AI Search', opens: true,
+    // An instance without a source has only the files that were uploaded to it.
+    tidy: (row) => { row.type ??= 'upload'; },
+    columns: [{ label: 'Name', path: 'id' }, { label: 'Reads', path: 'type', sub: 'source' }, { label: 'Status', path: 'status', as: 'badge' }, { label: 'Paused', path: 'paused', as: 'yesno' }, { label: 'Public address', path: 'public_endpoint_params.enabled', as: 'yesno' }, { label: 'Last activity', path: 'last_activity', as: 'date' }],
     fields: [
-      { path: 'id', label: 'Name', hint: 'Lowercase letters, numbers, hyphens and underscores' },
-      { path: 'type', label: 'Kind', type: 'select', options: [['r2', 'R2 bucket'], ['web-crawler', 'Website'], ['d1', 'D1 database']], value: 'r2' },
+      { path: 'id', label: 'Name', hint: 'Lowercase letters, numbers, hyphens and underscores. It cannot change later.' },
+      { path: 'type', label: 'Reads', type: 'select', options: [['upload', 'Uploaded files'], ['r2', 'R2 bucket'], ['web-crawler', 'Website'], ['d1', 'D1 database']], value: 'upload', hint: 'You can upload files to every instance. 5 million tokens a month are indexed for free.' },
       { path: 'source', label: 'Bucket', type: 'select', from: { path: 'r2/buckets', at: 'buckets', value: 'name', label: 'name', query: { per_page: 1000 } }, when: (f) => f.type === 'r2' },
       { path: 'source', label: 'Address of the website', placeholder: 'https://example.com', when: (f) => f.type === 'web-crawler', hint: 'One of your domains on Cloudflare, with a sitemap' },
       { path: 'source', label: 'Database', type: 'select', from: { path: 'd1/database', value: 'uuid', label: 'name', perPage: 100 }, when: (f) => f.type === 'd1' },
       { path: 'source_params.d1.query', label: 'Query', type: 'area', placeholder: 'SELECT id, title, content FROM articles', when: (f) => f.type === 'd1', hint: 'It must return a column with the name id.' },
       { path: 'token_id', label: 'Service token of AI Search', type: 'select', from: { path: 'ai-search/tokens', value: 'id', label: 'name', perPage: 100 }, when: (f) => f.type === 'd1', hint: 'It needs the permission D1 Read. AI Search in Cloudflare can make one.' },
+      { path: 'embedding_model', label: 'Model for the meaning', type: 'select', optional: true, options: [['', 'Chosen by Cloudflare'], ...MEANING_MODELS], hint: 'It cannot change later. Models of other companies need AI Gateway.' },
     ],
-    create: {}, actions: [{ label: 'Index now', icon: 'refresh', path: '{id}/jobs', fixed: {}, done: 'Indexing started' }], remove: { warning: 'Its index is deleted. The bucket, website or database stays.', typed: true },
+    create: { prepare: ({ type, ...body }) => (type === 'upload' ? body : { ...body, type }) },
+    actions: [{ label: 'Index now', icon: 'refresh', path: '{id}/jobs', fixed: {}, done: 'Indexing started', when: (row) => row.type !== 'upload' }], remove: { warning: 'Its index and all files that were uploaded to it are deleted. The bucket, website or database stays.', typed: true },
   }),
 };
 
 /* ---------- Media ---------- */
 
+/** pages/images.tsx draws this list and pages/stream.tsx the one of videos. What they need to add an item is here. */
 const images: Resource = {
-  id: 'images', title: 'Images', noun: 'image', about: 'Cloudflare stores your pictures and delivers them in the right size.', path: 'images/v1', at: 'images', perPage: 100, max: 1000, key: 'id', name: 'filename', needs: 'Images', link: 'variants.0',
-  columns: [{ label: 'File', path: 'filename', or: 'id', sub: 'id' }, { label: 'Variants', path: 'variants', as: 'count' }, { label: 'Private', path: 'requireSignedURLs', as: 'yesno' }, { label: 'Uploaded', path: 'uploaded', as: 'date' }],
-  fields: [{ path: 'url', label: 'Address of the picture', placeholder: 'https://example.com/photo.jpg', on: 'create' }, { path: 'id', label: 'Custom ID', optional: true, on: 'create' }, { path: 'requireSignedURLs', label: 'Private: require signed URLs', type: 'switch' }],
-  create: { form: true, label: 'Add from URL' }, edit: { method: 'PATCH' }, remove: { warning: 'The picture stops loading everywhere it is used.' },
+  id: 'images', title: 'Images', noun: 'image', about: 'Cloudflare stores your pictures and delivers them in the right size.', path: 'images/v1', listPath: 'images/v2', at: 'images', paging: 'none', key: 'id', name: 'filename', needs: 'Images', opens: true,
+  columns: [{ label: 'Picture', path: 'filename', or: 'id', sub: 'id' }, { label: 'Uploaded', path: 'uploaded', as: 'date' }],
+  fields: [{ path: 'url', label: 'Address of the picture', placeholder: 'https://example.com/photo.jpg', on: 'create' }, { path: 'id', label: 'Custom ID', optional: true, on: 'create' }, { path: 'requireSignedURLs', label: 'Private: require signed URLs', type: 'switch', on: 'create' }],
+  create: { form: true, label: 'Add from URL' },
 };
 const variants: Resource = {
-  id: 'variants', title: 'Image variants', noun: 'variant', about: 'A variant is a named size that every picture is available in.', path: 'images/v1/variants', at: 'variants', paging: 'none', key: 'id', name: 'id', needs: 'Images',
+  id: 'variants', title: 'Variants', noun: 'variant', about: 'A variant is a named size that every picture is available in.', path: 'images/v1/variants', at: 'variants', paging: 'none', key: 'id', name: 'id', needs: 'Images',
   columns: [{ label: 'Name', path: 'id' }, { label: 'Fit', path: 'options.fit' }, { label: 'Width', path: 'options.width', as: 'num' }, { label: 'Height', path: 'options.height', as: 'num' }, { label: 'Always public', path: 'neverRequireSignedURLs', as: 'yesno' }],
   fields: [
     { path: 'id', label: 'Name', on: 'create', hint: 'Letters and numbers only' },
@@ -260,16 +304,16 @@ const variants: Resource = {
 };
 
 const videos: Resource = {
-  id: 'videos', title: 'Stream videos', noun: 'video', about: 'Stream stores, encodes and plays videos. Upload one from this computer, or add it from a URL.', path: 'stream', paging: 'none', query: { limit: 1000 }, key: 'uid', name: 'meta.name', needs: 'Stream', link: 'preview',
-  columns: [{ label: 'Video', path: 'meta.name', or: 'uid', sub: 'uid' }, { label: 'Status', path: 'status.state', as: 'badge', labels: { pendingupload: 'Waiting for upload', downloading: 'Downloading', inprogress: 'Processing', 'live-inprogress': 'Live now' } }, { label: 'Length', path: 'duration', as: 'seconds', labels: { '-1': '–', 0: '–' } }, { label: 'Size', path: 'size', as: 'bytes' }, { label: 'Added', path: 'created', as: 'date' }],
+  id: 'videos', title: 'Videos', noun: 'video', about: 'Stream stores, encodes and plays videos. Upload one from this computer, or add it from a URL.', path: 'stream', paging: 'none', key: 'uid', name: 'meta.name', needs: 'Stream', opens: true,
+  columns: [{ label: 'Video', path: 'meta.name', or: 'uid', sub: 'uid' }, { label: 'Added', path: 'created', as: 'date' }],
   fields: [{ path: 'url', label: 'Address of the video file', placeholder: 'https://example.com/clip.mp4', on: 'create' }, { path: 'meta.name', label: 'Name', optional: true }, { path: 'requireSignedURLs', label: 'Private: require signed URLs', type: 'switch' }, { path: 'allowedOrigins', label: 'Sites that may play it', type: 'lines', optional: true, hint: 'One per line. Empty allows every site.' }, { path: 'watermark.uid', label: 'Watermark', type: 'select', optional: true, from: { path: 'stream/watermarks', value: 'uid', label: 'name' }, on: 'create' }],
-  create: { path: 'stream/copy', label: 'Add from URL' }, edit: { method: 'POST' }, remove: { warning: 'The video and all of its encoded versions are deleted.' },
+  create: { path: 'stream/copy', label: 'Add from URL' },
 };
 const liveInputs: Resource = {
-  id: 'live', title: 'Live inputs', noun: 'live input', about: 'Send a live stream from OBS or another encoder to a live input.', path: 'stream/live_inputs', at: 'liveInputs', paging: 'none', key: 'uid', name: 'meta.name', needs: 'Stream',
-  columns: [{ label: 'Name', path: 'meta.name', or: 'uid', sub: 'uid' }, { label: 'Created', path: 'created', as: 'date' }, { label: 'Changed', path: 'modified', as: 'date' }],
-  fields: [{ path: 'meta.name', label: 'Name' }, { path: 'recording.mode', label: 'Recording', type: 'select', options: [['automatic', 'Record every stream'], ['off', 'Do not record']], value: 'automatic', on: 'create' }],
-  create: { reveal: [['rtmps.url', 'Server'], ['rtmps.streamKey', 'Stream key']] }, remove: { warning: 'Encoders can no longer connect. Recordings are kept.' },
+  id: 'live', title: 'Live inputs', noun: 'live input', about: 'Send a live stream from OBS or another encoder to a live input. Open one to see its address and key.', path: 'stream/live_inputs', at: 'liveInputs', paging: 'none', key: 'uid', name: 'meta.name', needs: 'Stream', opens: true,
+  columns: [{ label: 'Name', path: 'meta.name', or: 'uid', sub: 'uid' }, { label: 'Encoders', path: 'enabled', labels: { true: 'Can connect', false: 'Switched off' } }, { label: 'Created', path: 'created', as: 'date' }, { label: 'Changed', path: 'modified', as: 'date' }],
+  fields: [{ path: 'meta.name', label: 'Name' }, { path: 'recording.mode', label: 'Watching and recording', type: 'select', options: [['automatic', 'Can be watched, and is recorded'], ['off', 'Only passed on to outputs']], value: 'automatic', on: 'create' }],
+  create: {}, remove: { warning: 'Encoders can no longer connect. Recordings are kept.' },
   child: (input) => ({
     id: 'outputs', title: 'Outputs', noun: 'output', about: 'An output sends the live stream on to another service, such as YouTube or Twitch.',
     path: `stream/live_inputs/${encodeURIComponent(input.uid)}/outputs`, paging: 'none', key: 'uid', name: 'url', needs: 'Stream', hide: ['streamKey'],
@@ -287,14 +331,19 @@ const watermarks: Resource = {
   create: {}, remove: { warning: 'Videos that already have it keep it.' },
 };
 const calls: Resource = {
-  id: 'realtime', title: 'Realtime apps', noun: 'app', about: 'Realtime carries audio, video and data between people over WebRTC.', path: 'realtime/sfu_apps', paging: 'none', key: 'uid', name: 'name', needs: 'Calls',
+  id: 'realtime', title: 'Realtime apps', noun: 'app', about: 'Realtime carries audio, video and data between people over WebRTC.', path: 'realtime/sfu_apps', paging: 'none', key: 'uid', name: 'name', needs: 'Calls', opens: true,
   columns: [{ label: 'Name', path: 'name', sub: 'uid' }, { label: 'Created', path: 'created', as: 'date' }],
   fields: [NAME], create: { reveal: [['uid', 'App ID'], ['secret', 'App secret']] }, edit: { method: 'PUT', keep: ['name'] }, remove: { warning: 'Calls that use this app end.', typed: true },
 };
 const turnKeys: Resource = {
-  id: 'turn', title: 'TURN keys', noun: 'TURN key', about: 'TURN relays WebRTC traffic for people behind strict firewalls.', path: 'realtime/turn_keys', paging: 'none', key: 'uid', name: 'name', needs: 'Calls',
+  id: 'turn', title: 'TURN keys', noun: 'TURN key', about: 'TURN relays WebRTC traffic for people behind strict firewalls.', path: 'realtime/turn_keys', paging: 'none', key: 'uid', name: 'name', needs: 'Calls', opens: true,
   columns: [{ label: 'Name', path: 'name', sub: 'uid' }, { label: 'Created', path: 'created', as: 'date' }],
   fields: [NAME], create: { reveal: [['uid', 'Key ID'], ['secret', 'API token']] }, edit: { method: 'PUT', keep: ['name'] }, remove: { warning: 'Apps can no longer create TURN credentials with it.', typed: true },
+};
+const kitApps: Resource = {
+  id: 'kit', title: 'RealtimeKit', noun: 'RealtimeKit app', about: 'RealtimeKit has everything for video calls in your own app: rooms, roles, recordings and the look.', path: 'realtime/kit/apps', at: 'data', paging: 'none', query: { per_page: 100 }, key: 'id', name: 'name', needs: 'Realtime', opens: true,
+  columns: [{ label: 'Name', path: 'name', or: 'id', sub: 'id' }, { label: 'Created', path: 'created_at', as: 'date' }],
+  fields: [NAME], create: {}, edit: { method: 'PATCH', keep: ['name'] },
 };
 
 /* ---------- Zero Trust ---------- */
@@ -764,8 +813,8 @@ const errorPages: Resource = {
 export const SECTIONS: Record<string, Resource[]> = {
   queues: [queues], workflows: [workflows], 'durable-objects': [durableObjects], containers: [containers, registries], platforms: [platforms], 'worker-domains': [workerDomains], email: [suppressions],
   hyperdrive: [hyperdrive], secrets: [secretStores], pipelines: [pipelines, streams, sinks],
-  'ai-gateway': [aiGateways], vectorize: [vectorize], 'ai-search': [aiSearch],
-  images: [images, variants], stream: [videos, liveInputs, watermarks], realtime: [calls, turnKeys],
+  'ai-gateway': [aiGateways, customProviders], vectorize: [vectorize], 'ai-search': [aiSearch],
+  images: [images, variants], stream: [videos, liveInputs, watermarks], realtime: [calls, turnKeys, kitApps],
   access: [accessApps, accessPolicies, accessGroups, serviceTokens, identity, accessUsers, signIns, accessTags, blockPages], 'email-security': emailLists, gateway: [gatewayRules, gatewayLists, locations, inspection], networks: [routes, hostnameRoutes, virtualNetworks, servers], devices: [devices, posture, connections, profiles, knownNetworks], 'device-tests': [deviceTests, testRules], dlp: [dlpProfiles, datasets],
   turnstile: [turnstile], firewall: [accessRules('account'), ruleLists], insights: [insights, abuseReports], brand, 'load-balancing': [pools, monitors],
   members: [members, groups], notifications: [alerts, webhooks, history], tokens: [tokens], billing: [subscriptions, usage, bills, spending], registrar: [registrations, nameservers], network, 'web-analytics': [webAnalytics], logpush: [logpush],

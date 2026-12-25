@@ -296,7 +296,7 @@ const scenarios = {
     await ui.btn('Run', true).click();
     await ui.dialog().getByRole('button', { name: 'Run statement' }).click();
     await page.getByText('1 changed').waitFor();
-    await sql.fill('SELECT oops');
+    await sql.fill('SELECT FROM customers');
     await ui.btn('Run', true).click();
     await page.getByText('syntax error').waitFor();
     rmSync(local, { recursive: true, force: true });

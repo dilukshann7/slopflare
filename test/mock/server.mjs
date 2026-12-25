@@ -6,6 +6,7 @@ import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { resourceStore } from './resources.mjs';
+import { problems } from './graphql.mjs';
 import { createS3 } from './s3.mjs';
 
 export const TOKEN = 'mock-token-0123456789-abcdefghij';
@@ -138,6 +139,8 @@ export async function startMock({ port = 0 } = {}) {
     for (const part of parts) if (await part({ is: match, A, Z, path, q, body, raw, headers: req.headers, method: req.method, db, ok, fail, paged, bytes, send, res, hex, daysAgo })) return;
 
     if (route === 'POST /graphql') {
+      const wrong = problems(body.query, body.variables);
+      if (wrong.length) { console.error(`GraphQL: ${wrong.join('; ')} (${body.query.replace(/\s+/g, ' ').slice(0, 160)})`); return send(200, { data: null, errors: wrong.map((message) => ({ message })) }); }
       const data = modules.reduce((hit, m) => hit ?? m.graphql?.(body.query, body.variables, db), undefined);
       return send(200, { data: data ?? graphql(db, body), errors: null });
     }

@@ -752,6 +752,16 @@ describe('uploadFile', () => {
     expect(seen).toHaveLength(2);
   });
 
+  it('sends a file to an instance of AI Search, and nowhere else there', async () => {
+    answer = (_req, res) => json(res, {});
+    const items = `/accounts/${ACCOUNT}/ai-search/namespaces/default/instances/team-files/items`;
+    await uploads.sendFile((await uploads.remember(file('Price list.pdf', 'made-up words'))).id, items);
+    const form = await new Response(new Uint8Array(seen[0].body), { headers: { 'content-type': String(seen[0].headers['content-type']) } }).formData(), sent = form.get('file') as File;
+    expect([seen[0].method, sent.name, sent.type, await sent.text(), form.get('file_name')]).toEqual(['POST', 'Price list.pdf', 'application/pdf', 'made-up words', null]);
+    expect(fileTarget(items)?.limit).toBe(10 * 1024 * 1024);
+    for (const other of [`${items}/1`, `${items}/`, items.replace('/items', ''), items.replace('/items', '/search'), items.replace('default', '..'), items.replace('team-files', '..'), items.replace('team-files', 'a%2Fb'), items.replace('team-files', '-a'), items.replace('default', 'a'.repeat(29)), `${items}?a=1`, `${items}\n`]) expect(fileTarget(other), other).toBeUndefined();
+  });
+
   it('refuses every other address, and files that were not chosen', async () => {
     const { id } = await uploads.remember(file('words.txt'));
     for (const other of [

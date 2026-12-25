@@ -12,7 +12,7 @@ import { SEEDS } from '../mock/seeds.mjs';
  */
 const MERGES = ['logpush/logpush', 'logs/logpush'];
 /** Cloudflare documents these as deprecated, so the catalogue leaves them out. They still answer. */
-const DEPRECATED = ['GET /accounts/{}/images/v1', 'POST /accounts/{}/devices/physical-devices/{}/revoke'];
+const DEPRECATED = ['POST /accounts/{}/devices/physical-devices/{}/revoke'];
 
 interface Entry { id: string; def: Resource }
 const roots: Entry[] = [...Object.entries(SECTIONS), ...Object.entries(ZONE)].flatMap(([group, defs]) => defs.map((def) => ({ id: `${group}/${def.id}`, def })));

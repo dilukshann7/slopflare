@@ -199,7 +199,7 @@ describe('permission names', () => {
   });
   it('asks for reading only where nothing can be changed, and warns about the power over tokens', () => {
     const edit = byHand('edit');
-    expect(edit.find((p) => p.name === 'Workers Observability')?.access).toBe('Read');
+    expect(edit.find((p) => p.name === 'Allow Request Tracer')?.access).toBe('Read');
     expect(edit.filter((p) => ['Bulk URL Redirects', 'Workers Builds Configuration'].includes(p.name)).map((p) => p.access)).toEqual(['Edit', 'Edit']);
     expect(edit.find((p) => p.name === 'Account API Tokens')?.uses.join()).toContain('Only for revoking');
     expect(edit.map((p) => p.name)).not.toContain('Access: Audit Logs');

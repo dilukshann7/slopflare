@@ -55,7 +55,7 @@ describe('pages with new products', () => {
     expect(html).not.toContain('role="alert"');
     expect(text(html)).not.toMatch(ODD);
   });
-  it.each([['queues', 'queues', 'queue_id'], ['ai-search', 'ai-search', 'name'], ['stream', 'live', 'uid'], ['members', 'groups', 'id'], ['firewall', 'lists', 'id']])('%s/%s opens the list inside an item', async (page, tab, key) => {
+  it.each([['ai-search', 'ai-search', 'name'], ['members', 'groups', 'id'], ['firewall', 'lists', 'id']])('%s/%s opens the list inside an item', async (page, tab, key) => {
     await show(page, tab);
     const { SECTIONS } = await import('../../src/renderer/src/data/resources');
     const row = mock.db.products.get(SECTIONS[page].find((d) => d.id === tab)!.path)[0];

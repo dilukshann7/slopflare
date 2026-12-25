@@ -45,6 +45,10 @@ export interface WorkerScript {
   last_deployed_from?: string;
   compatibility_date?: string;
   usage_model?: string;
+  tags?: string[] | null;
+  routes?: { id: string; pattern: string; script?: string }[] | null;
+  /** Classes that the code exports, such as entrypoints. */
+  named_handlers?: { name?: string; handlers?: string[] }[] | null;
 }
 
 export interface PagesDeployment {
@@ -55,8 +59,13 @@ export interface PagesDeployment {
   created_on: string;
   aliases?: string[] | null;
   is_skipped?: boolean;
+  /** Why nothing was built. */
+  skip_reason?: string | null;
   latest_stage: { name: string; status: string; ended_on?: string | null } | null;
-  deployment_trigger?: { type: string; metadata?: { branch?: string; commit_hash?: string; commit_message?: string } };
+  stages?: { name: string; status: string; started_on?: string | null; ended_on?: string | null }[] | null;
+  /** Null as long as the build has not said it. */
+  uses_functions?: boolean | null;
+  deployment_trigger?: { type: string; metadata?: { branch?: string; commit_hash?: string; commit_message?: string; commit_dirty?: boolean } };
 }
 
 export interface PagesProject {
