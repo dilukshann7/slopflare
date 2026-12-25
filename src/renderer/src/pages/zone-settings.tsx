@@ -6,6 +6,7 @@ import { ago, lines, ttl } from '../lib/format';
 import type { Zone } from '../lib/types';
 import { ask, Button, Card, ErrorBox, Field, Segmented, Switch } from '../ui/kit';
 import { WordPress } from './domain-settings';
+import { TransformedPictures } from './images-transform';
 import './zone.css';
 
 export interface Setting {
@@ -99,7 +100,7 @@ export function SettingsGate({ zone, probe, children }: { zone: Zone; probe: str
   return children;
 }
 
-const Group = ({ zone, title, defs }: { zone: Zone; title: string; defs: SettingDef[] }) => <Card title={title}>{defs.map((def) => <SettingRow key={def.id} zone={zone} def={def} />)}</Card>;
+const Group = ({ zone, title, defs, children }: { zone: Zone; title: string; defs: SettingDef[]; children?: ReactNode }) => <Card title={title}>{defs.map((def) => <SettingRow key={def.id} zone={zone} def={def} />)}{children}</Card>;
 
 /* ---------- Speed and network ---------- */
 
@@ -115,12 +116,6 @@ const IMAGES: SettingDef[] = [
   { id: 'polish', label: 'Polish', help: 'Compresses images on their way to the visitor.', plan: 'Pro', options: [['off', 'Off'], ['lossless', 'Lossless'], ['lossy', 'Lossy']] },
   { id: 'webp', label: 'Convert to WebP', help: 'With Polish, sends WebP if it is smaller and the browser supports it.', plan: 'Pro' },
   { id: 'avif', label: 'Convert to AVIF', help: 'With Polish, sends AVIF if it is smaller and the browser supports it.', plan: 'Pro' },
-  {
-    id: 'transformations', label: 'Image transformations', help: 'Resizes and converts images through addresses that start with /cdn-cgi/image/.', options: [['off', 'Off'], ['on', 'Images from this domain'], ['open', 'Images from any site']],
-    warn: (next, zone) => next === 'open'
-      ? { title: 'Transform images from any site?', body: `Anyone can then use ${zone.name} to resize images from other sites. This counts toward your account, which has 5,000 transformations a month for free. With a paid Images plan, Cloudflare bills more than that.`, action: 'Allow any site' }
-      : next === 'off' ? { title: 'Turn off image transformations?', body: 'Images on your pages that use such an address stop loading.', action: 'Turn off' } : undefined,
-  },
 ];
 
 const PASSAGE = [300, 900, 1800, 2700, 3600, 7200, 10_800, 14_400, 28_800, 57_600, 86_400, 604_800, 2_592_000, 31_536_000];
@@ -158,7 +153,7 @@ export function Speed({ zone }: { zone: Zone }) {
       <div className="zone-columns">
         <div className="stack">
           <Group zone={zone} title="Faster pages" defs={PAGES} />
-          <Group zone={zone} title="Images" defs={IMAGES} />
+          <Group zone={zone} title="Images" defs={IMAGES}><TransformedPictures zone={zone} /></Group>
           <WordPress zone={zone} />
           <Group zone={zone} title="Protection" defs={PROTECTION} />
         </div>
