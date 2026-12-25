@@ -24,10 +24,12 @@ const products = NAV.flatMap((g) => g.items).flatMap(({ id }) => (SECTIONS[id] ?
 }));
 const custom = NAV.flatMap((g) => g.items).map((i) => i.id).filter((id) => !SECTIONS[id]);
 /** Pages of single items. {names} are filled from the mock's data. */
-const items = ['workers/api-gateway', 'pages/acme-docs', 'r2/media', 'kv/{namespace}', 'd1/{database}', 'tunnels/{tunnel}', 'zones/{pending}'];
+const items = [...['pipelines', 'streams', 'sinks'].map((part) => `pipelines/${part}/${SEEDS[`pipelines/${part}`][1].id}`), `billing/spending/${SEEDS['billing/spending'][3].id}`, 'zones/{zone}/logs/202', 'migration/{job}',
+  'workers/api-gateway', 'pages/acme-docs', 'r2/media', 'kv/{namespace}', 'd1/{database}', 'tunnels/{tunnel}', 'zones/{pending}',
+  'device-tests/devices', `device-tests/tests/${SEEDS['device-tests/tests'][0].test_id}`, 'dlp/settings', 'email', 'email/messages', 'url-scanner/{scan}', 'email/suppressions', `containers/containers/${SEEDS['containers/containers'][1].id}`, `workflows/workflows/order-fulfilment/${SEEDS['workflows/workflows/child'][5].id}`, 'platforms/platforms/production/customer-1024-storefront', `dlp/profiles/${SEEDS['dlp/profiles'][0].id}`, `dlp/datasets/${SEEDS['dlp/datasets'][0].id}`];
 /** The code in made-up logs may contain such words. */
 const LOGS = / > Logs/;
-const zone = ['analytics', 'dns', 'ssl', 'security', 'rules', 'caching', 'speed', 'email', 'balancing', 'hostnames'].map((tab) => `zones/{zone}/${tab}`);
+const zone = ['analytics', 'dns', 'ssl', 'security', 'api-shield', 'rules', 'caching', 'speed', 'email', 'balancing', 'hostnames', 'zaraz', 'logs'].map((tab) => `zones/{zone}/${tab}`);
 const all = [...zone, ...items, ...custom, ...products];
 const queue = args.length ? all.filter((r) => args.some((a) => r.includes(a))) : all;
 
@@ -86,8 +88,10 @@ async function look(ui, where) {
 async function visit(ui, route) {
   // Some of the made-up data only exists once its list was read.
   if (route.includes('{tunnel}')) { await ui.go('/tunnels'); await settle(ui); }
-  const { zones, namespaces, databases, tunnels } = ui.mock.db;
-  const ids = { zone: zones[0].id, pending: zones[3].id, namespace: namespaces[0].id, database: databases[0].uuid, tunnel: tunnels[0].id };
+  if (route.includes('{job}')) { await ui.go('/migration'); await settle(ui); }
+  if (route.includes('{scan}')) { await ui.go('/url-scanner'); await settle(ui); }
+  const { zones, namespaces, databases, tunnels, moving, scans } = ui.mock.db;
+  const ids = { zone: zones[0].id, pending: zones[3].id, namespace: namespaces[0].id, database: databases[0].uuid, tunnel: tunnels[0].id, job: moving?.slurper[0].id, scan: scans?.[0].uuid };
   await ui.go('/' + route.replace(/\{(\w+)\}/, (_, name) => ids[name]));
   await ui.page.waitForTimeout(60);
   await look(ui, route);

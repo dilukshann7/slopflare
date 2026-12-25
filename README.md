@@ -19,17 +19,17 @@ To look around without an account, run `npm run dev:mock`. It uses made-up data 
 | Area | What you can do |
 | --- | --- |
 | Overview | Requests, bandwidth and Workers traffic compared with the days before, and a table of all domains with CSV export |
-| Domains | Traffic charts, DNS records (add, edit, delete, proxy, import, export, scan), DNSSEC, certificates, security events, custom rules, rate limits, managed rules, bots, redirects, URL rewrites, header, cache, origin and compression rules, page rules, Worker routes, caching, speed and network settings, email routing, load balancing, custom hostnames |
-| Compute | Workers with metrics, live and stored logs, a code editor, builds from Git, deployments, rollback, variables, secrets, bindings, cron triggers and domains. Pages with build logs, variables, bindings and domains. Queues, Workflows, Durable Objects and Containers. |
-| Storage | R2 files, usage, lifecycle, CORS and domains (uploads up to 300 MB per file, set by the API). KV keys and values. D1 tables, SQL console and backups. Hyperdrive, Secrets Store and Pipelines. |
+| Domains | Traffic charts, DNS records (add, edit, delete, proxy, import, export, scan), DNSSEC, certificates, security events, custom rules, rate limits, managed rules, bots, redirects, URL rewrites, header, cache, origin and compression rules, page rules, snippets, Worker routes, caching, speed and network settings, speed tests, email routing, sending domains, DMARC and SPF, DNS settings and zone transfers, API Shield, Zaraz, leaked passwords, `security.txt`, load balancing, custom hostnames, Logpush |
+| Compute | Workers with metrics, live and stored logs, a code editor, builds from Git, deployments, rollback, variables, secrets, bindings, cron triggers and domains. Pages with uploads of finished sites, build logs, variables, bindings and domains. Queues with waiting messages and consumers, Workflows with the steps of each run, Workers for Platforms, Durable Objects, Containers, and sending email. |
+| Storage | R2 files, usage, lifecycle, CORS and domains (uploads up to 300 MB per file, set by the API). KV keys and values. D1 tables, SQL console and backups. Hyperdrive, Secrets Store, Pipelines with streams and sinks, and copying from S3, Google Cloud Storage or R2. |
 | AI | Try the models of Workers AI, AI Gateway with its logs, Vectorize, AI Search |
-| Media | Images, Stream, Realtime |
-| Zero Trust | Tunnels with public hostnames, Access applications, policies, groups, login methods and sign-ins, Gateway policies and lists, private networks, devices |
-| Security | Turnstile, IP rules and lists, bulk redirects, security insights, load balancing pools and monitors |
-| Account | Members, audit log, notifications, API tokens, billing, registered domains, Web Analytics, Logpush |
+| Media | Images, Stream with video uploads up to 30 GB, Realtime |
+| Zero Trust | Tunnels with public hostnames, Access applications, policies, groups, login methods and sign-ins, Gateway policies and lists, private networks, devices, posture checks, data loss prevention, device tests |
+| Security | Turnstile, IP rules and lists, bulk redirects, security insights, Trace, URL Scanner, load balancing pools and monitors |
+| Account | Members, audit log, notifications, API tokens, billing, spending limits, registered domains, Web Analytics, Logpush |
 | Everything else | The API explorer lists every non-deprecated endpoint in Cloudflare's OpenAPI schema and sends JSON requests to them |
 
-Some things are only shown, or open the Cloudflare dashboard: buying anything, uploading files to Pages, snippets, and members whose access is limited to single domains.
+Some things are only shown, or open the Cloudflare dashboard: buying anything, building Pages Functions, creating containers, Zaraz tools of other vendors, encrypted lists for data loss prevention, and members whose access is limited to single domains.
 
 Cloudflare's link cannot fill in every permission. The connect page lists the ones to add by hand under "More permissions", with the pages that need them. A page that lacks a permission says which one.
 
@@ -41,7 +41,7 @@ Shortcuts: `Ctrl K` to jump anywhere, `F5` to refresh, `Ctrl Enter` to run SQL.
 
 - It is encrypted with Windows DPAPI for your user account, in `%APPDATA%\Slopflare\credentials.bin`. If encryption is unavailable or the file cannot be written, it is kept in memory only.
 - Only the main process holds it. The interface gets the last four characters, runs sandboxed, and cannot make network requests.
-- Requests only go to `api.cloudflare.com`, and redirects are refused. Paths that would resolve to a different resource, such as an R2 object named `..`, are rejected.
+- Requests only go to `api.cloudflare.com`, and redirects are refused. The parts of a large video go to the address that Cloudflare names for the upload, and another host never gets the token. Paths that would resolve to a different resource, such as an R2 object named `..`, are rejected.
 - Downloaded files carry Windows' mark for files from the internet, and secrets copied with a copy button stay out of the clipboard history.
 - Uninstalling deletes the saved token from the computer. It does not revoke it, so also delete it at Cloudflare if you no longer need it.
 
