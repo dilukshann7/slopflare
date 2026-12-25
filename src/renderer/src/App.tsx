@@ -22,6 +22,7 @@ import { R2 } from './pages/r2';
 import { Section } from './pages/section';
 import { Tunnels } from './pages/tunnels';
 import { Workers } from './pages/workers';
+import { uploadsRunning } from './pages/uploads';
 import { ZonePage } from './pages/zone';
 import { Boundary } from './ui/boundary';
 import { HeroArt } from './ui/hero';
@@ -103,7 +104,7 @@ function Shell({ auth, onDisconnected }: { auth: AuthStatus; onDisconnected: (st
   const disconnect = async () => {
     const yes = await ask({
       title: 'Disconnect from Cloudflare?',
-      body: 'This removes the saved API token from this computer. The token itself stays valid until you delete it in Cloudflare.',
+      body: `This removes the saved API token from this computer. The token itself stays valid until you delete it in Cloudflare.${uploadsRunning() ? ' The upload that is still running stops.' : ''}`,
       action: 'Disconnect',
     });
     if (!yes) return;

@@ -13,6 +13,7 @@ import { useResource } from '../ui/resource';
 import { toast } from '../ui/toast';
 import { RedirectSwitches } from './redirects';
 import { SiteFigures, siteName } from './site-figures';
+import { UploadVideo, VideoUploads } from './uploads';
 import './ai.css';
 
 const def = (page: string, id = page) => SECTIONS[page].find((r) => r.id === id)!;
@@ -423,7 +424,7 @@ export interface Extra {
 /** What a product needs besides its list, by "page/resource". */
 export const EXTRA: Record<string, Extra> = {
   'images/images': { toolbar: UploadPictures, above: ImagesUsage },
-  'stream/videos': { above: StreamUsage },
+  'stream/videos': { toolbar: UploadVideo, above: () => <><VideoUploads /><StreamUsage /></> },
   'ai-gateway/ai-gateway': { below: GatewayRequests },
   'vectorize/vectorize': { below: VectorCounts },
   'access/apps': { above: TeamDomain },

@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import type { Bridge, TailMessage, UploadProgress } from '../shared/types';
+import type { Bridge, TailMessage, Upload, UploadProgress } from '../shared/types';
 
 /** Electron puts the name of the channel in front of every error, which means nothing to people. */
 const invoke = (channel: string, ...args: unknown[]) =>
@@ -22,6 +22,17 @@ const bridge: Bridge = {
     return () => ipcRenderer.off('r2:progress', listener);
   },
   uploadImages: (accountId) => invoke('images:upload', accountId),
+  uploadVideos: (accountId) => invoke('uploads:videos', accountId),
+  chooseSite: (target) => invoke('uploads:choose-site', target),
+  deploySite: (site) => invoke('uploads:deploy-site', site),
+  onUpload: (cb) => {
+    const listener = (_: unknown, u: Upload) => cb(u);
+    ipcRenderer.on('uploads:progress', listener);
+    return () => ipcRenderer.off('uploads:progress', listener);
+  },
+  cancelUpload: (id) => invoke('uploads:cancel', id),
+  chooseFile: (extensions) => invoke('uploads:choose-file', extensions),
+  uploadFile: (id, path) => invoke('uploads:file', id, path),
   saveText: (text, name) => invoke('app:save-text', text, name),
   tail: {
     start: (accountId, script) => invoke('tail:start', accountId, script),

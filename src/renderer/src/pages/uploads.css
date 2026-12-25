@@ -1,0 +1,19 @@
+/* Files on their way to Cloudflare, and the folder that is about to go there. */
+.up-row { display: flex; align-items: center; gap: 16px; }
+.up-row .upload { margin-top: 6px; }
+.up-state { flex: none; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+/* Nobody knows how long this step takes. */
+.up-wait i { animation: up-wait 1.6s ease-in-out infinite; }
+@keyframes up-wait { 50% { opacity: 0.35; } }
+
+.up-icon { flex: none; color: var(--accent); }
+.up-files { display: flex; flex: none; flex-direction: column; gap: 7px; max-height: 172px; overflow-y: auto; font-size: 12.5px; }
+.up-files > div { display: flex; align-items: center; gap: 9px; }
+.up-files svg { flex: none; color: var(--ink-3); }
+.up-files .truncate { flex: 1; }
+.up-files .muted { flex: none; }
+.up-skipped { flex: none; }
+.up-skipped summary { width: fit-content; color: var(--ink-2); cursor: pointer; }
+.up-skipped .kv-list { max-height: 150px; margin-top: 8px; overflow-y: auto; grid-template-columns: minmax(90px, max-content) 1fr; }
+.up-skipped .kv-list > div { display: contents; }
+.up-skipped .kv-list dt { min-width: 0; }

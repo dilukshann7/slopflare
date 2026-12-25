@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { ExternalLink, FileText, GitBranch, Globe, Pencil, Plus, RefreshCw, Rocket, RotateCcw, Trash2, Undo2 } from 'lucide-react';
+import { ExternalLink, FileText, GitBranch, Globe, Pencil, Plus, RefreshCw, Rocket, RotateCcw, Trash2, Undo2, Upload } from 'lucide-react';
 import { useState } from 'react';
 import { useAccount, useZones } from '../lib/account';
 import { bridge, call, copy, enc, explain, get, getAll, useAction, useApi } from '../lib/api';
@@ -12,19 +12,22 @@ import { bindingLabel, BINDINGS, changedElsewhere, lostBindings, PAGES_KINDS, pa
 import { ask, Async, Badge, Button, Card, CopyButton, Dialog, Empty, Field, IconButton, Page, SearchBox, Segmented, Switch, Tabs } from '../ui/kit';
 import { toast } from '../ui/toast';
 import './storage.css';
+import { SiteUploads, UploadSite, useSending } from './uploads';
 import { LogText, useEnded } from './worker-builds';
 import { BindingDialog, Target } from './workers';
 
 type Tab = 'deployments' | 'domains' | 'variables' | 'settings';
 const TABS: [Tab, string][] = [['deployments', 'Deployments'], ['domains', 'Custom domains'], ['variables', 'Variables and bindings'], ['settings', 'Settings']];
 const NEEDS = 'Cloudflare Pages';
+/** Opens a project and asks for the folder with its site. */
+const UPLOAD = 'upload';
 /** Projects are connected to Git only there. */
 const Dashboard = ({ children }: { children: string }) => <button type="button" className="link go" onClick={() => bridge.openExternal('https://dash.cloudflare.com/?to=/:account/workers-and-pages')}>{children}</button>;
 const running = (d: PagesDeployment) => ['queued', 'building'].includes(deploymentState(d));
 const subject = (d: PagesDeployment) => d.deployment_trigger?.metadata?.commit_message?.split('\n')[0] || 'Direct upload';
 
 export function PagesProjects({ name, tab }: { name?: string; tab?: string }) {
-  return name ? <Project name={name} tab={TABS.find(([id]) => id === tab)?.[0] ?? 'deployments'} /> : <List />;
+  return name ? <Project name={name} tab={TABS.find(([id]) => id === tab)?.[0] ?? 'deployments'} upload={tab === UPLOAD} /> : <List />;
 }
 
 /* ---------- Projects ---------- */
@@ -35,7 +38,7 @@ function List() {
   const query = useApi(['pages', account.id], () => getAll<PagesProject>(path, {}, 10));
   const [text, setText] = useState('');
   const [form, setForm] = useState<{ name: string; branch: string } | null>(null);
-  const create = useAction((body: { name: string; production_branch: string }) => call({ method: 'POST', path, body }), { success: 'Project created', refresh: [['pages', account.id]], needs: NEEDS, onDone: (body) => leave(['pages'], 'pages', body.name) });
+  const create = useAction((body: { name: string; production_branch: string }) => call({ method: 'POST', path, body }), { success: 'Project created', refresh: [['pages', account.id]], needs: NEEDS, onDone: (body) => leave(['pages'], 'pages', body.name, UPLOAD) });
   const words = text.trim().toLowerCase();
   const shown = query.data?.filter((p) => p.name.includes(words) || p.domains?.some((d) => d.includes(words))) ?? [];
   const add = <Button kind="primary" onClick={() => setForm({ name: '', branch: 'main' })}><Plus size={15} /> Create project</Button>;
@@ -43,7 +46,7 @@ function List() {
     <Page title="Pages" actions={add}>
       {((query.data?.length ?? 0) > 9 || text) && <div className="s-filter"><SearchBox value={text} onChange={setText} placeholder="Filter projects" /></div>}
       <Async query={query} bare needs={NEEDS}>
-        {(list) => !list.length ? <Card><Empty title="No Pages projects yet" action={add}>Pages hosts websites. Create a project here and send its files with Wrangler, or connect a repository <Dashboard>in the Cloudflare dashboard</Dashboard>.</Empty></Card> : !shown.length ? <Card><Empty title={`No project is named like “${text}”`} /></Card> : (
+        {(list) => !list.length ? <Card><Empty title="No Pages projects yet" action={add}>Pages hosts websites. Create a project here and upload the folder with your site, or connect a repository <Dashboard>in the Cloudflare dashboard</Dashboard>.</Empty></Card> : !shown.length ? <Card><Empty title={`No project is named like “${text}”`} /></Card> : (
           <div className="grid">
             {shown.map((p) => (
               <button key={p.id} className="card zone-card pick" onClick={() => go('pages', p.name)}>
@@ -57,7 +60,7 @@ function List() {
       </Async>
       {form && (
         <Dialog title="Create project" onClose={() => setForm(null)} onSubmit={() => create.mutate({ name: form.name, production_branch: form.branch.trim() })} footer={<><Button onClick={() => setForm(null)}>Cancel</Button><Button type="submit" kind="primary" busy={create.isPending} disabled={!/^[a-z0-9]([a-z0-9-]{0,56}[a-z0-9])?$/.test(form.name) || !form.branch.trim()}>Create project</Button></>}>
-          <p className="muted">This makes an empty project for files that you upload with Wrangler. To build from a Git repository instead, create the project <Dashboard>in the Cloudflare dashboard</Dashboard>, because it cannot be connected later.</p>
+          <p className="muted">This makes an empty project. Next, you choose the folder with your site. To build from a Git repository instead, create the project <Dashboard>in the Cloudflare dashboard</Dashboard>, because it cannot be connected later.</p>
           <Field label="Name" hint={`Lowercase letters, numbers and hyphens. The site gets the address ${form.name || 'name'}.pages.dev, if it is free.`}><input className="mono" value={form.name} spellCheck={false} onChange={(e) => setForm({ ...form, name: e.target.value })} /></Field>
           <Field label="Production branch" hint="Uploads for this branch become the live site. Others become previews."><input className="mono" value={form.branch} spellCheck={false} onChange={(e) => setForm({ ...form, branch: e.target.value })} /></Field>
         </Dialog>
@@ -75,7 +78,7 @@ interface Open {
   refresh: string[][];
 }
 
-function Project({ name, tab }: { name: string; tab: Tab }) {
+function Project({ name, tab, upload }: { name: string; tab: Tab; upload: boolean }) {
   const account = useAccount();
   const path = `/accounts/${account.id}/pages/projects/${enc(name)}`;
   const project = useApi(['pages-project', path], () => get<PagesDetail>(path));
@@ -94,10 +97,11 @@ function Project({ name, tab }: { name: string; tab: Tab }) {
           <span className="break">{repo?.repo_name ? `${repo.owner}/${repo.repo_name}` : 'Direct upload'}</span>
         </div>
       )}
-      actions={p?.subdomain && p.latest_deployment && <Button kind="primary" onClick={() => bridge.openExternal(`https://${p.subdomain}`)}>Open site <ExternalLink size={13} /></Button>}
+      actions={p?.subdomain && live && <Button kind="primary" onClick={() => bridge.openExternal(`https://${p.subdomain}`)}>Open site <ExternalLink size={13} /></Button>}
     >
       <Tabs value={tab} onChange={(t) => go('pages', name, t)} tabs={TABS} />
-      {tab === 'deployments' ? <Deployments open={open} project={p} />
+      <SiteUploads project={name} live={p} />
+      {tab === 'deployments' ? <Deployments open={open} project={p} upload={upload} />
         : tab === 'domains' ? <ProjectDomains open={open} target={p?.subdomain ?? `${name}.pages.dev`} />
         : <Async query={project} bare needs={NEEDS}>{(data) => (tab === 'variables' ? <Variables open={open} project={data} /> : <Settings key={JSON.stringify(data.build_config)} open={open} project={data} />)}</Async>}
     </Page>
@@ -106,13 +110,14 @@ function Project({ name, tab }: { name: string; tab: Tab }) {
 
 /* ---------- Deployments ---------- */
 
-function Deployments({ open: { path, name, refresh }, project }: { open: Open; project?: PagesDetail }) {
+function Deployments({ open: { path, name, refresh }, project, upload }: { open: Open; project?: PagesDetail; upload: boolean }) {
   const client = useQueryClient();
   const key = ['pages-deployments', path];
   const [env, setEnv] = useState<'all' | PagesEnv>('all');
   const [count, setCount] = useState(1);
   const [clicked, setLogs] = useState<PagesDeployment | null>(null);
   const [branch, setBranch] = useState<string | null>(null);
+  const [uploading, setUploading] = useState(upload);
   const query = useApi([...key, env, count], async () => {
     const pages = await Promise.all(Array.from({ length: count }, (_, i) => call<PagesDeployment[]>({ path: `${path}/deployments`, query: { page: i + 1, per_page: 25, env: env === 'all' ? undefined : env } })));
     return { items: pages.flatMap((p) => p.result ?? []), total: pages[0].resultInfo?.total_count ?? 0 };
@@ -132,14 +137,16 @@ function Deployments({ open: { path, name, refresh }, project }: { open: Open; p
   const rollback = useAction((d: PagesDeployment) => call({ method: 'POST', path: `${path}/deployments/${enc(d.id)}/rollback` }), { success: 'Earlier deployment is live again', ...options });
   // Cloudflare asks for "force" when a preview is still reachable under the name of its branch.
   const remove = useAction((d: PagesDeployment) => call({ method: 'DELETE', path: `${path}/deployments/${enc(d.id)}`, query: d.environment !== 'production' && d.aliases?.length ? { force: true } : undefined }), { success: 'Deployment deleted', ...options });
+  const sending = useSending(name);
+  const add = <Button kind={project && !project.latest_deployment ? 'primary' : undefined} disabled={sending} onClick={() => setUploading(true)}><Upload size={14} /> Upload a site</Button>;
   return (
     <Card
       title={<Segmented label="Environment" value={env} onChange={(v) => { setEnv(v); setCount(1); }} options={[['all', 'All'], ['production', 'Production'], ['preview', 'Preview']]} />}
-      actions={builds && <Button onClick={() => setBranch(project?.production_branch ?? '')}><Rocket size={14} /> Deploy now</Button>}
+      actions={project && (builds ? <Button onClick={() => setBranch(project.production_branch ?? '')}><Rocket size={14} /> Deploy now</Button> : add)}
     >
       <Async query={query} rows={6} needs={NEEDS}>
         {({ items, total }) => !items.length ? (
-          <Empty title={env === 'all' ? 'No deployments yet' : `No ${env} deployments`}>{project && !builds && <>Send a folder with your site to this project from a terminal: <span className="s-command inset"><code>npx wrangler pages deploy ./dist --project-name={name}</code><CopyButton text={`npx wrangler pages deploy ./dist --project-name=${name}`} label="Copy command" /></span></>}</Empty>
+          <Empty title={env === 'all' ? 'No deployments yet' : `No ${env} deployments`}>{project && !builds && <>Upload the folder with your finished site, or send it from a terminal: <span className="s-command inset"><code>npx wrangler pages deploy ./dist --project-name={name}</code><CopyButton text={`npx wrangler pages deploy ./dist --project-name=${name}`} label="Copy command" /></span></>}</Empty>
         ) : (
           <>
             <div className="table-wrap"><table>
@@ -177,6 +184,8 @@ function Deployments({ open: { path, name, refresh }, project }: { open: Open; p
           </>
         )}
       </Async>
+      {builds && <p className="s-none small muted">This project is built from Git, so a folder cannot be uploaded to it. Create a new project for that.</p>}
+      {project && !builds && uploading && <UploadSite project={project} refresh={() => { for (const queryKey of options.refresh) void client.invalidateQueries({ queryKey }); }} onClose={() => { setUploading(false); if (upload) go('pages', name, 'deployments'); }} />}
       {logs && <Logs path={path} deployment={logs} onClose={() => setLogs(null)} />}
       {branch !== null && (
         <Dialog title="Deploy now" onClose={() => setBranch(null)} onSubmit={() => start.mutate(branch.trim())} footer={<><Button onClick={() => setBranch(null)}>Cancel</Button><Button type="submit" kind="primary" busy={start.isPending} disabled={!branch.trim()}>Deploy</Button></>}>

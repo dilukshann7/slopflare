@@ -48,6 +48,7 @@ export interface ApiResponse<T = unknown> {
     total_pages?: number;
     cursor?: string;
     cursors?: { after?: string };
+    next_cursor?: string | null;
     delimited?: string[];
     is_truncated?: boolean;
   };
@@ -114,6 +115,18 @@ export interface Bridge {
   uploadToR2(target: UploadTarget): Promise<{ uploaded: number; failed: number } | null>;
   /** Asks for pictures, then adds them to Cloudflare Images. Resolves to null if cancelled. */
   uploadImages(accountId: string): Promise<{ uploaded: number; errors: string[] } | null>;
+  /** Asks for videos, then adds them to Stream one after the other. Resolves to null if cancelled before that. */
+  uploadVideos(accountId: string): Promise<Upload[] | null>;
+  /** Asks for the folder of a finished site and looks into it, without sending anything. Resolves to null if cancelled. */
+  chooseSite(target: { accountId: string; project: string }): Promise<SitePlan | null>;
+  /** Uploads a folder from `chooseSite` to a Pages project and publishes it. Uploads for the project's production branch replace the live site. */
+  deploySite(site: { id: string; accountId: string; project: string; branch: string; message?: string }): Promise<Upload>;
+  onUpload(cb: (upload: Upload) => void): () => void;
+  cancelUpload(id: string): Promise<void>;
+  /** Asks for a file, for `uploadFile`. `extensions` without the dot, for example `['txt']`. Resolves to null if cancelled. */
+  chooseFile(extensions: string[]): Promise<ChosenFile | null>;
+  /** Sends a file from `chooseFile` as the body of a POST request, byte for byte. Only the paths listed in `src/main/uploads.ts` are allowed. Every other path is refused. */
+  uploadFile<T = unknown>(id: string, path: string): Promise<ApiResponse<T>>;
   /** Asks where to save the text. Resolves to null if cancelled. */
   saveText(text: string, suggestedName: string): Promise<{ ok: boolean; path?: string; error?: string } | null>;
   tail: {

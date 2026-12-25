@@ -20,7 +20,7 @@ const emptied = (...names: string[]) => (body: Row, { row }: { row?: Row }): Row
 const instances = (workflow: Row): Resource => ({
   id: 'instances', title: 'Runs', noun: 'run', about: 'Every start of this workflow is listed here.',
   path: `workflows/${encodeURIComponent(workflow.name)}/instances`, perPage: 100, max: 300, key: 'id', name: 'id', needs: 'Workers Scripts',
-  columns: [{ label: 'Run', path: 'id', as: 'mono' }, { label: 'Status', path: 'status', as: 'badge' }, { label: 'Started by', path: 'trigger_source', labels: { api: 'API', binding: 'A Worker', event: 'An event', cron: 'Schedule', unknown: '–' } }, { label: 'Started', path: 'started_on', as: 'date' }, { label: 'Ended', path: 'ended_on', as: 'date' }],
+  columns: [{ label: 'Run', path: 'id', as: 'mono' }, { label: 'Status', path: 'status', as: 'badge', labels: RUN_STATUS }, { label: 'Started by', path: 'trigger_source', labels: STARTED_BY }, { label: 'Started', path: 'started_on', as: 'date' }, { label: 'Ended', path: 'ended_on', as: 'date' }],
   actions: [
     { label: 'Pause', icon: 'pause', method: 'PATCH', path: '{id}/status', fixed: { status: 'pause' }, done: 'Pausing the run', when: (r) => canPause(r.status) },
     { label: 'Resume', icon: 'play', method: 'PATCH', path: '{id}/status', fixed: { status: 'resume' }, done: 'Resuming the run', when: (r) => r.status === 'paused' },
@@ -223,7 +223,7 @@ const variants: Resource = {
 };
 
 const videos: Resource = {
-  id: 'videos', title: 'Stream videos', noun: 'video', about: 'Stream stores, encodes and plays videos.', path: 'stream', paging: 'none', query: { limit: 1000 }, key: 'uid', name: 'meta.name', needs: 'Stream', link: 'preview',
+  id: 'videos', title: 'Stream videos', noun: 'video', about: 'Stream stores, encodes and plays videos. Upload one from this computer, or add it from a URL.', path: 'stream', paging: 'none', query: { limit: 1000 }, key: 'uid', name: 'meta.name', needs: 'Stream', link: 'preview',
   columns: [{ label: 'Video', path: 'meta.name', or: 'uid', sub: 'uid' }, { label: 'Status', path: 'status.state', as: 'badge', labels: { pendingupload: 'Waiting for upload', downloading: 'Downloading', inprogress: 'Processing', 'live-inprogress': 'Live now' } }, { label: 'Length', path: 'duration', as: 'seconds', labels: { '-1': '–', 0: '–' } }, { label: 'Size', path: 'size', as: 'bytes' }, { label: 'Added', path: 'created', as: 'date' }],
   fields: [{ path: 'url', label: 'Address of the video file', placeholder: 'https://example.com/clip.mp4', on: 'create' }, { path: 'meta.name', label: 'Name', optional: true }, { path: 'requireSignedURLs', label: 'Private: require signed URLs', type: 'switch' }, { path: 'allowedOrigins', label: 'Sites that may play it', type: 'lines', optional: true, hint: 'One per line. Empty allows every site.' }, { path: 'watermark.uid', label: 'Watermark', type: 'select', optional: true, from: { path: 'stream/watermarks', value: 'uid', label: 'name' }, on: 'create' }],
   create: { path: 'stream/copy', label: 'Add from URL' }, edit: { method: 'POST' }, remove: { warning: 'The video and all of its encoded versions are deleted.' },

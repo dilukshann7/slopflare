@@ -23,7 +23,7 @@ beforeAll(async () => {
   mock = await startMock();
   account = mock.db.accounts[0];
   cloudflare = new CloudflareClient(() => TOKEN, mock.base);
-  (globalThis as Row).window = { slopflare: { request: (req: Parameters<CloudflareClient['request']>[0]) => cloudflare.request(req) } };
+  (globalThis as Row).window = { slopflare: { request: (req: Parameters<CloudflareClient['request']>[0]) => cloudflare.request(req), onUpload: () => () => {} } };
   const { Section } = await import('../../src/renderer/src/pages/section');
   const { AccountContext } = await import('../../src/renderer/src/lib/account');
   show = async (page, tab, child) => {

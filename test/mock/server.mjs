@@ -90,7 +90,8 @@ export async function startMock({ port = 0 } = {}) {
   const log = [];
   const server = createServer(async (req, res) => {
     const chunks = [];
-    for await (const c of req) chunks.push(c);
+    // The app may cancel an upload in the middle.
+    try { for await (const c of req) chunks.push(c); } catch { return; }
     const raw = Buffer.concat(chunks);
     const url = new URL(req.url, 'http://x');
     const path = url.pathname.replace('/client/v4', '');
@@ -108,7 +109,8 @@ export async function startMock({ port = 0 } = {}) {
     };
     const bytes = (data, contentType = 'application/octet-stream') => { res.writeHead(200, { 'content-type': contentType }); res.end(data); };
 
-    if (req.headers.authorization !== `Bearer ${TOKEN}`) return fail(path === '/user/tokens/verify' ? 401 : 403, 1000, 'Invalid API Token');
+    // Files of a Pages site take a login of their own instead of the token (parts/direct-uploads.mjs).
+    if (path.startsWith('/pages/assets/') ? !req.headers.authorization?.startsWith('Bearer mock.') : req.headers.authorization !== `Bearer ${TOKEN}`) return fail(path === '/user/tokens/verify' ? 401 : 403, 1000, 'Invalid API Token');
     const route = `${req.method} ${path}`;
     let m;
     const is = (pattern) => (m = route.match(new RegExp(`^${pattern}$`)));

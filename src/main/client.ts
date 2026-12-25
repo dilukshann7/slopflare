@@ -122,11 +122,12 @@ export class CloudflareClient {
     });
   }
 
-  request<T = unknown>(req: ApiRequest, token?: string): Promise<ApiResponse<T>> {
-    return this.answer<T>((signal) => this.raw(req, token, signal), req.raw);
+  request<T = unknown>(req: ApiRequest, token?: string, cancel?: AbortSignal): Promise<ApiResponse<T>> {
+    return this.answer<T>((signal) => this.raw(req, token, cancel ? AbortSignal.any([signal, cancel]) : signal), req.raw);
   }
 
-  private async answer<T = unknown>(send: (signal: AbortSignal) => Promise<Response>, raw = false): Promise<ApiResponse<T>> {
+  /** Reads the answer to a request that was sent in another way, for example a large upload. */
+  async answer<T = unknown>(send: (signal: AbortSignal) => Promise<Response>, raw = false): Promise<ApiResponse<T>> {
     const started = performance.now();
     const elapsed = () => Math.round(performance.now() - started);
     const transfer = new AbortController();

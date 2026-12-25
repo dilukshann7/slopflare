@@ -10,7 +10,9 @@ import type { ApiRequest, UploadProgress, UploadTarget } from '../shared/types';
 import { buildUrl, CloudflareClient, DEFAULT_BASE } from './client';
 import { checkToken } from './connect';
 import { isPage, markAsDownloaded, safeName } from './files';
+import { sendWith } from './send';
 import { Tails } from './tail';
+import { Uploads } from './uploads';
 import { Vault } from './vault';
 
 /** Limit of Cloudflare's object upload endpoint. */
@@ -25,6 +27,7 @@ let win: BrowserWindow | null = null;
 let vault: Vault;
 let client: CloudflareClient;
 let tails: Tails;
+let uploads: Uploads;
 
 const boundsFile = () => join(app.getPath('userData'), 'window.json');
 
@@ -64,8 +67,9 @@ function createWindow() {
   });
   if (maximized) win.maximize();
   win.once('ready-to-show', () => win?.show());
-  win.on('close', () => {
+  win.on('close', (event) => {
     if (!win) return;
+    if (uploads.running && !mayStopUploads(win)) return event.preventDefault();
     const { width, height } = win.getNormalBounds();
     try {
       writeFileSync(boundsFile(), JSON.stringify({ width, height, maximized: win.isMaximized() }));
@@ -89,6 +93,16 @@ function createWindow() {
   void win.loadURL(devUrl ?? pathToFileURL(rendererFile).href);
 }
 
+const mayStopUploads = (window: BrowserWindow) => dialog.showMessageBoxSync(window, {
+  type: 'question',
+  message: 'An upload is still running.',
+  detail: 'If you close Slopflare now, the upload stops and has to start again from the beginning.',
+  buttons: ['Stop the upload and close', 'Keep Slopflare open'],
+  defaultId: 1,
+  cancelId: 1,
+  noLink: true,
+}) === 0;
+
 /** Registers a handler that only answers the bundled interface. */
 function handle<A extends unknown[]>(channel: string, fn: (...args: A) => unknown) {
   ipcMain.handle(channel, (event: IpcMainInvokeEvent, ...args) => {
@@ -105,12 +119,12 @@ async function connect(input: string) {
   return { ok: true, status: vault.status() };
 }
 
-/** Closes the live logs, but never waits long for the network. */
-const endTails = () => Promise.race([tails.stopAll().catch(() => {}), new Promise((done) => setTimeout(done, 1500))]);
+/** Closes the live logs and stops uploads, but never waits long for the network. */
+const endWork = () => Promise.race([Promise.allSettled([tails.stopAll(), uploads.cancelAll()]), new Promise((done) => setTimeout(done, 1500))]);
 
 async function disconnect() {
-  // The requests that end the logs take the token as they start, so nothing has to wait for them.
-  const ended = endTails();
+  // The requests that end the logs and uploads have the token already, so nothing has to wait for them.
+  const ended = endWork();
   const warning = await vault.clear().then(
     () => undefined,
     () => `The saved token could not be deleted from this computer. Delete this file yourself, or Slopflare connects again at the next start: ${vault.file}`,
@@ -232,6 +246,24 @@ async function uploadImages(accountId: string) {
   return { uploaded: picked.filePaths.length - errors.length, errors };
 }
 
+/** What Stream takes: https://developers.cloudflare.com/stream/uploading-videos/ */
+const VIDEOS = ['mp4', 'm4v', 'mov', 'qt', 'mkv', 'webm', 'avi', 'flv', 'mpg', 'mpeg', 'ts', 'm2ts', 'mts', 'mxf', 'lxf', 'gxf', '3gp'];
+
+async function uploadVideos(accountId: string) {
+  const picked = await dialog.showOpenDialog(win!, { title: 'Upload videos', buttonLabel: 'Upload', properties: ['openFile', 'multiSelections'], filters: [{ name: 'Videos', extensions: VIDEOS }, { name: 'All files', extensions: ['*'] }] });
+  return picked.canceled ? null : uploads.videos(accountId, picked.filePaths);
+}
+
+async function chooseSite(target: { accountId: string; project: string }) {
+  const picked = await dialog.showOpenDialog(win!, { title: 'Choose the folder of your site', buttonLabel: 'Choose folder', properties: ['openDirectory'] });
+  return picked.canceled ? null : uploads.lookInto(picked.filePaths[0], target);
+}
+
+async function chooseFile(extensions: string[]) {
+  const picked = await dialog.showOpenDialog(win!, { properties: ['openFile'], filters: [{ name: 'Files', extensions: extensions.map(String) }] });
+  return picked.canceled ? null : uploads.remember(picked.filePaths[0]);
+}
+
 async function saveText(text: string, suggestedName: string) {
   const picked = await dialog.showSaveDialog(win!, { defaultPath: join(app.getPath('downloads'), safeName(suggestedName)) });
   if (picked.canceled || !picked.filePath) return null;
@@ -308,7 +340,7 @@ if (!app.requestSingleInstanceLock()) {
     if (ending || !tails) return;
     ending = true;
     event.preventDefault();
-    void endTails().finally(() => app.exit());
+    void endWork().finally(() => app.exit());
   });
 
   void app.whenReady().then(async () => {
@@ -319,6 +351,7 @@ if (!app.requestSingleInstanceLock()) {
       net.fetch(url, { ...init, credentials: 'omit', cache: 'no-store' })) as typeof fetch);
 
     tails = new Tails(client, base === DEFAULT_BASE, (message) => win?.webContents.send('tail:message', message));
+    uploads = new Uploads({ client, send: sendWith((options) => net.request(options)), token: () => vault.token, tell: (upload) => win?.webContents.send('uploads:progress', upload) });
 
     handle('auth:status', () => vault.status());
     handle('auth:connect', connect);
@@ -327,6 +360,12 @@ if (!app.requestSingleInstanceLock()) {
     handle('api:download', download);
     handle('r2:upload', uploadToR2);
     handle('images:upload', uploadImages);
+    handle('uploads:videos', uploadVideos);
+    handle('uploads:choose-site', chooseSite);
+    handle('uploads:deploy-site', (site: Parameters<Uploads['deploy']>[0]) => uploads.deploy(site));
+    handle('uploads:cancel', (id: string) => uploads.cancel(id));
+    handle('uploads:choose-file', chooseFile);
+    handle('uploads:file', (id: string, path: string) => uploads.sendFile(id, path));
     handle('app:save-text', saveText);
     handle('tail:start', (accountId: string, script: string) => tails.start(accountId, script));
     handle('tail:stop', (id: string) => tails.stop(id));
