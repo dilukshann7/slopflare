@@ -1,13 +1,13 @@
 import { ArrowUpRight, FlaskConical, Send, Undo2 } from 'lucide-react';
 import { useState } from 'react';
-import { countOf, type Change, type Doc } from '../lib/zaraz';
+import { countOf, hasSecrets, type Change, type Doc } from '../lib/zaraz';
 import type { Zone } from '../lib/types';
 import { ask, Async, Button, CopyButton, Dialog, Field, FormError, Segmented } from '../ui/kit';
 import { Versions } from './zaraz-history';
 import { ConsentPart, SettingsPart } from './zaraz-options';
 import { Tools } from './zaraz-tools';
 import { Triggers, Variables } from './zaraz-triggers';
-import { dashboard, READS, useDiscard, useDraft, usePublish, useSetup, useWorkflow, type Setup } from './zaraz-use';
+import { dashboard, READS, useBusy, useDiscard, useDraft, usePublish, useSetup, useWorkflow, type Setup } from './zaraz-use';
 import './zaraz.css';
 import './zone.css';
 
@@ -52,10 +52,12 @@ export function Zaraz({ zone, part, onPart }: { zone: Zone; part?: string; onPar
 function Mode({ zone, setup }: PartProps) {
   const { live } = setup;
   const { published, changes } = useDraft(zone, setup);
-  const [open, setOpen] = useState<{ kind: 'publish' | 'test'; seen: Setup } | null>(null);
+  const [open, setOpen] = useState<{ kind: 'publish' | 'test' | 'live'; seen: Setup } | null>(null);
   const workflow = useWorkflow(zone), discard = useDiscard(zone);
-  const busy = workflow.isPending || discard.isPending;
+  const busy = useBusy(zone);
   const n = changes?.length ?? 0;
+  // Cloudflare never returns the private values of a draft, so a new one looks like no change at all.
+  const unsure = !live && hasSecrets(setup.doc.config), unpublished = n > 0 || !changes || unsure;
 
   const change = async (next: boolean) => {
     if (next === live) return;
@@ -63,18 +65,20 @@ function Mode({ zone, setup }: PartProps) {
       if (await ask({ title: 'Work with a draft?', body: 'From now on, visitors do not notice your changes until you publish them. Cloudflare also keeps a history of what you published. What runs now goes on.', action: 'Work with a draft', safe: true })) workflow.mutate({ seen: setup, live: false });
     } else if (n) {
       if (await ask({ title: 'Publish or discard your draft first', body: `The draft has ${countOf(n, 'change')} that visitors do not have yet. Cloudflare does not say what happens to them, so decide about them first.`, action: 'See the changes', safe: true })) setOpen({ kind: 'publish', seen: setup });
-    } else if (await ask({ title: 'Let changes go live at once?', body: `${changes ? '' : 'Slopflare could not compare your draft with what is published. If it has changes, they may go live now. '}From then on, visitors get every change as soon as you save it.`, action: 'Go live at once' })) workflow.mutate({ seen: setup, live: true });
+    } else if (unsure) setOpen({ kind: 'live', seen: setup });
+    else if (await ask({ title: 'Let changes go live at once?', body: `${changes ? '' : 'Slopflare could not compare your draft with what is published. If it has changes, they may go live now. '}From then on, visitors get every change as soon as you save it.`, action: 'Go live at once' })) workflow.mutate({ seen: setup, live: true });
   };
   const askDiscard = async () => {
-    if (await ask({ title: 'Discard the draft?', body: `${countOf(n, 'change')} will be lost. The draft becomes the same as what your visitors have now.`, action: 'Discard draft' })) discard.mutate(setup);
+    if (await ask({ title: 'Discard the draft?', body: `${n ? `${countOf(n, 'change')} will be lost${unsure ? ', and so will every new value of a private variable' : ''}.` : unsure ? 'Every new value of a private variable will be lost, and so will any other change that is not published.' : 'Every change that is not published will be lost.'} The draft becomes the same as what your visitors have now.`, action: 'Discard draft' })) discard.mutate(setup);
   };
 
   return (
     <section className="card zaraz-mode" aria-label="When changes go live">
       <div className="grow">
-        <h2>{live ? 'Changes go live at once' : changes ? (n ? `${countOf(n, 'change')} not published` : 'Your draft is published') : 'You work with a draft'}</h2>
+        <h2>{live ? 'Changes go live at once' : changes ? (n ? `${countOf(n, 'change')} not published` : unsure ? 'No difference found' : 'Your draft is published') : 'You work with a draft'}</h2>
         <p className="muted small">
           {live ? 'Your visitors get everything that you save here right away.' : 'Your visitors keep what was published last.'}
+          {unsure && changes && !n && ' Slopflare cannot see a new value of a private variable. If you entered one, publish it.'}
           {!live && published.error && ` Slopflare could not compare it with your draft: ${published.error.message}`}
         </p>
       </div>
@@ -82,15 +86,26 @@ function Mode({ zone, setup }: PartProps) {
         {!live && (
           <>
             <Button onClick={() => setOpen({ kind: 'test', seen: setup })}><FlaskConical size={14} /> Try the draft</Button>
-            {n > 0 && <Button disabled={busy} busy={discard.isPending} onClick={askDiscard}><Undo2 size={14} /> Discard</Button>}
-            {(n > 0 || !changes) && <Button kind="primary" disabled={busy} onClick={() => setOpen({ kind: 'publish', seen: setup })}><Send size={14} /> Publish</Button>}
+            {unpublished && published.error?.status !== 404 && <Button disabled={busy || published.isLoading} busy={discard.isPending} onClick={askDiscard}><Undo2 size={14} /> Discard</Button>}
+            {unpublished && <Button kind="primary" disabled={busy || published.isLoading} onClick={() => setOpen({ kind: 'publish', seen: setup })}><Send size={14} /> Publish</Button>}
           </>
         )}
-        <Segmented label="When changes go live" value={live ? 'live' : 'draft'} onChange={(v) => !busy && change(v === 'live')} options={[['live', 'Live at once'], ['draft', 'Draft first']]} />
+        <fieldset disabled={busy || published.isLoading}><Segmented label="When changes go live" value={live ? 'live' : 'draft'} onChange={(v) => change(v === 'live')} options={[['live', 'Live at once'], ['draft', 'Draft first']]} /></fieldset>
       </div>
       {open?.kind === 'publish' && <PublishDialog zone={zone} setup={open.seen} list={changes} onClose={() => setOpen(null)} />}
+      {open?.kind === 'live' && <LiveDialog compared={!!changes} onClose={() => setOpen(null)} onPublish={() => setOpen({ kind: 'publish', seen: open.seen })} onLive={() => { setOpen(null); workflow.mutate({ seen: open.seen, live: true }); }} />}
       {open?.kind === 'test' && <TestDialog zone={zone} doc={open.seen.doc} onClose={() => setOpen(null)} />}
     </section>
+  );
+}
+
+/** Asks before changes go live at once, if the draft may have a private value that nobody can see. */
+export function LiveDialog({ compared, onClose, onPublish, onLive }: { /** Slopflare found no other difference. */ compared: boolean; onClose: () => void; onPublish: () => void; onLive: () => void }) {
+  return (
+    <Dialog title="Let changes go live at once?" onClose={onClose} footer={<><Button onClick={onClose}>Cancel</Button><Button onClick={onPublish}>Publish the draft first</Button><Button kind="danger" className="solid" onClick={onLive}>Go live at once</Button></>}>
+      <p>{compared ? 'Slopflare found no difference between your draft and what is published, but it cannot see a new value of a private variable.' : 'Slopflare could not compare your draft with what is published, and it can never see a new value of a private variable.'} If your draft has one, it may be lost or replaced by the published one. Publish the draft first if you are not sure.</p>
+      <p className="muted">Once changes go live at once, visitors get every change as soon as you save it.</p>
+    </Dialog>
   );
 }
 

@@ -1,34 +1,30 @@
 import { Plus, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { NEEDS, tokenConfigs } from '../data/api-shield';
-import { call, get, useAction, useApi } from '../lib/api';
+import { useAction } from '../lib/api';
 import { claimName, claimOf, identifierProblem, MAX_IDENTIFIERS, sameIdentifier, type Identifier } from '../lib/api-shield';
 import type { Zone } from '../lib/types';
 import { ask, Async, Button, Card, Dialog, Empty, Field, FormError, IconButton, Segmented } from '../ui/kit';
 import { useResource } from '../ui/resource';
-import { AddOn, base, EDIT, keyOf, withoutAddOn } from './api-shield-parts';
-
-interface Configuration {
-  auth_id_characteristics?: Identifier[] | null;
-}
+import { AddOn, EDIT, keyOf, loadSessions, saveSessions, useSessions, withoutAddOn } from './api-shield-parts';
 
 const KINDS: Record<Identifier['type'], string> = { header: 'Header', cookie: 'Cookie', jwt: 'Claim of a token' };
 
+/** Cloudflare replaces the whole list, so it is read again right before every change. Entries stay as they came. */
+const useChange = (zone: Zone, options: { inline?: boolean; onDone?: () => void } = {}) => useAction(async ({ entry, add }: { entry: Identifier; add: boolean }) => {
+  const now = await loadSessions(zone), rest = now.filter((i) => !sameIdentifier(i, entry));
+  if (add) {
+    const problem = identifierProblem(entry, now);
+    if (problem) throw new Error(problem);
+  } else if (rest.length === now.length) return;
+  await saveSessions(zone, add ? [...now, entry] : rest);
+}, { success: ({ add }) => (add ? 'Identifier added' : 'Identifier removed'), refresh: [keyOf(zone, 'sessions')], needs: EDIT, ...options });
+
 export function SessionIdentifiers({ zone }: { zone: Zone }) {
-  const path = `${base(zone)}/configuration`;
-  const load = () => get<Configuration | null>(path).then((c) => c?.auth_id_characteristics ?? []);
-  const list = useApi(keyOf(zone, 'sessions'), load);
+  const list = useSessions(zone);
   const configs = useResource(tokenConfigs, zone);
   const [adding, setAdding] = useState(false);
-  // Cloudflare replaces the whole list, so it is read again right before every change. Entries stay as they came.
-  const change = useAction(async ({ entry, add }: { entry: Identifier; add: boolean }) => {
-    const now = await load(), rest = now.filter((i) => !sameIdentifier(i, entry));
-    if (add) {
-      const problem = identifierProblem(entry, now);
-      if (problem) throw new Error(problem);
-    } else if (rest.length === now.length) return;
-    await call({ method: 'PUT', path, body: { auth_id_characteristics: add ? [...now, entry] : rest } });
-  }, { success: ({ add }) => (add ? 'Identifier added' : 'Identifier removed'), refresh: [keyOf(zone, 'sessions')], needs: EDIT, inline: ({ add }) => add, onDone: () => setAdding(false) });
+  const change = useChange(zone);
 
   const claimText = (name: string) => {
     const claim = claimOf(name);
@@ -64,12 +60,13 @@ export function SessionIdentifiers({ zone }: { zone: Zone }) {
           )}
         </Async>
       </Card>
-      {adding && <AddIdentifier others={list.data ?? []} configs={(configs.query.data?.rows ?? []).map((c): [string, string] => [c.id, c.title])} busy={change.isPending} failed={change.error} onSend={(entry) => change.mutate({ entry, add: true })} onClose={() => { setAdding(false); change.reset(); }} />}
+      {adding && <AddIdentifier zone={zone} others={list.data ?? []} configs={(configs.query.data?.rows ?? []).map((c): [string, string] => [c.id, c.title])} onClose={() => setAdding(false)} />}
     </>
   );
 }
 
-function AddIdentifier({ others, configs, busy, failed, onSend, onClose }: { others: Identifier[]; configs: [string, string][]; busy: boolean; failed: Error | null; onSend: (entry: Identifier) => void; onClose: () => void }) {
+function AddIdentifier({ zone, others, configs, onClose }: { zone: Zone; others: Identifier[]; configs: [string, string][]; onClose: () => void }) {
+  const save = useChange(zone, { inline: true, onDone: onClose });
   const [type, setType] = useState<Identifier['type']>('header');
   const [name, setName] = useState('');
   const [chosen, setConfig] = useState('');
@@ -81,11 +78,11 @@ function AddIdentifier({ others, configs, busy, failed, onSend, onClose }: { oth
     const wrong = identifierProblem(entry, others);
     setTries((n) => n + 1);
     setProblem(wrong ?? '');
-    if (!wrong) onSend(entry);
+    if (!wrong) save.mutate({ entry, add: true });
   };
   const noConfig = type === 'jwt' && !configs.length;
   return (
-    <Dialog title="Add identifier" onClose={onClose} onSubmit={submit} footer={<><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={busy} disabled={noConfig}>Add identifier</Button></>}>
+    <Dialog title="Add identifier" onClose={onClose} onSubmit={submit} footer={<><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={save.isPending} disabled={noConfig}>Add identifier</Button></>}>
       <Segmented label="Where it is" options={Object.entries(KINDS) as [Identifier['type'], string][]} value={type} onChange={(t) => { setType(t); setProblem(''); }} />
       {noConfig ? <p className="muted">This needs a token configuration. Add one under JWT checks first.</p> : (
         <>
@@ -98,7 +95,7 @@ function AddIdentifier({ others, configs, busy, failed, onSend, onClose }: { oth
           </Field>
         </>
       )}
-      <FormError error={problem || failed} attempt={tries} />
+      <FormError error={problem || save.error} attempt={tries} />
     </Dialog>
   );
 }

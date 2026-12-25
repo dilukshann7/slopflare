@@ -100,7 +100,7 @@ function open(config) {
   return out;
 }
 
-function problem(config, before) {
+function problem(config, before, live) {
   if (!config || typeof config !== 'object' || Array.isArray(config)) return 'Expected an object';
   for (const key of ['tools', 'triggers', 'variables', 'settings', 'dataLayer', 'debugKey', 'zarazVersion']) if (config[key] === undefined) return `${key}: Required`;
   if (typeof config.settings.autoInjectScript !== 'boolean') return 'settings.autoInjectScript: Required';
@@ -108,6 +108,7 @@ function problem(config, before) {
     const at = `tools.${id}`;
     if (!/^[A-Za-z0-9]+$/.test(id)) return `${at}: Invalid ID`;
     for (const key of ['enabled', 'blockingTriggers', 'name', 'defaultFields', 'component', 'settings', 'permissions', 'type']) if (t[key] === undefined) return `${at}.${key}: Required`;
+    if (config.consent?.tcfCompliant && t.defaultPurpose && (t.type === 'custom-mc' || t.component === 'html') && !(t.vendorName && t.vendorPolicyUrl)) return `${at}.vendorName: Required`;
     if (!t.actions && !t.neoEvents) return `${at}: Either actions or neoEvents is required`;
     for (const [key, v] of [...Object.entries(t.settings), ...Object.entries(t.defaultFields)]) if (!['string', 'boolean'].includes(typeof v)) return `${at}.${key}: Expected string or boolean`;
     for (const a of [...Object.values(t.actions ?? {}), ...(t.neoEvents ?? [])]) {
@@ -122,13 +123,14 @@ function problem(config, before) {
     for (const r of [...t.loadRules, ...t.excludeRules]) {
       if (!r.id && !t.system) return `triggers.${id}: Rule without an ID`;
       if (r.action ? NEEDED[r.action]?.some((key) => r.settings?.[key] === undefined) ?? true : !r.match || !r.op || typeof r.value !== 'string') return `triggers.${id}: Invalid rule`;
-      if (r.action === 'timer' && (!Number.isInteger(r.settings.interval) || r.settings.interval < 50 || !Number.isInteger(r.settings.limit))) return `triggers.${id}: Number must be greater than or equal to 50`;
+      if (r.action === 'timer' && (!Number.isInteger(r.settings.interval) || r.settings.interval < 50 || !Number.isInteger(r.settings.limit) || r.settings.limit < 0)) return `triggers.${id}: Number is too small`;
       if (r.action === 'clickListener' && !Number.isInteger(r.settings.waitForTags)) return `triggers.${id}: Expected integer`;
     }
   }
   for (const [id, v] of Object.entries(config.variables)) {
     if (!v.name || !['string', 'secret', 'worker'].includes(v.type)) return `variables.${id}: Invalid variable`;
-    if (v.type === 'secret' ? !v.value && before.variables[id]?.type !== 'secret' : !v.value) return `variables.${id}.value: Required`;
+    // The schema requires every value. A draft is let through, because the app cannot know its private values.
+    if (v.type === 'secret' ? !v.value && (live || before.variables[id]?.type !== 'secret') : !v.value) return `variables.${id}.value: Required`;
     if (v.type === 'worker' && v.value.mutableId && v.value.mutableId !== before.variables[id]?.value?.mutableId) return `variables.${id}: mutableId is read-only`;
   }
   if (config.consent && typeof config.consent.enabled !== 'boolean') return 'consent.enabled: Required';
@@ -154,10 +156,10 @@ export default async function ({ is, Z, q, body, raw, headers, db, ok, fail, sen
   else if (get && what === 'history/configs') ok(Object.fromEntries(q.get('ids').split(',').map((id) => { const v = z.versions.find((x) => x.id === Number(id)); return [id, v ? { ...v, description: undefined, config: open(v.config) } : null]; })));
   else if (get && what === 'history') { const from = Number(q.get('offset') ?? 0); ok(z.versions.slice(from, from + Number(q.get('limit') ?? 10)).map(({ config: _config, ...v }) => v)); }
   else if (route.startsWith('PUT') && what === 'config') {
-    const wrong = problem(body, z.draft);
+    const wrong = problem(body, z.draft, z.workflow === 'realtime');
     if (wrong) { fail(400, 9400, wrong); return true; }
     const next = clone(body);
-    // Not documented: the mock keeps the value of a private variable that comes without one, and counts it.
+    // Not documented: in a draft, the mock keeps the value of a private variable that comes without one, and counts it.
     for (const [id, v] of Object.entries(next.variables)) {
       if (v.type === 'secret' && !v.value) { v.value = z.draft.variables[id].value; db.zarazMissing = (db.zarazMissing ?? 0) + 1; }
       if (v.type === 'worker') v.value.mutableId ??= `m.mock-${v.value.escapedWorkerName}`;

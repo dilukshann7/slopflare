@@ -62,6 +62,9 @@ export const tidyHost = (host: string) => host.trim().replace(/\{[^{}]*\}|[A-Z]+
 /** The same for endpoints that Cloudflare treats as one: it renames every variable. */
 export const identity = ({ method, host, endpoint }: Endpoint) => `${method} ${host.toLowerCase()}${endpoint}`.replace(/\{[^{}]*\}/g, '{}');
 
+/** Files with such a list. A path can have commas, so a table with them is not one. */
+export const ENDPOINT_FILES = '.txt';
+
 /** Reads "GET api.example.com/users/{id}", one per line. A line without a host gets `host`. */
 export function parseEndpoints(text: string, host: string): Endpoint[] {
   const found = new Map<string, Endpoint>();
@@ -142,8 +145,8 @@ export interface Checks {
   validation_override_mitigation_action?: 'none' | null;
 }
 
-/** Whether a request can be refused, once nothing stops the checks. */
-export const canBlock = (checks: Checks | undefined, own: Iterable<Answer>) => checks?.validation_default_mitigation_action === 'block' || [...own].includes('block');
+/** Whether a request can be refused, once nothing stops the checks. What could not be loaded counts as Block, so that nobody is surprised by it. */
+export const canBlock = (checks: Checks | undefined, own: Iterable<Answer> | undefined) => !checks || !own || checks.validation_default_mitigation_action === 'block' || [...own].includes('block');
 
 export interface SchemaFacts {
   version: string;
@@ -356,3 +359,18 @@ export const selectorOf = (hosts: string[], excluded: string[]): Selector => ({ 
 
 /** Rules that ask for a token of this configuration. */
 export const rulesWith = (rules: Row[], config: string) => rules.filter((r) => String(r.expression ?? '').includes(config));
+
+const words = new Intl.ListFormat('en-GB');
+export const listed = (names: string[]) => words.format(names);
+
+/** What stops working without this token configuration. A list that is not loaded may name it too. */
+export function configWarning(config: string, rules: Row[] | undefined, sessions: Identifier[] | undefined): string {
+  const users = rulesWith(rules ?? [], config), one = users.length === 1;
+  const claims = (sessions ?? []).flatMap(({ type, name }) => { const claim = type === 'jwt' && claimOf(name); return claim && claim.config === config ? [claim.path] : []; });
+  return [
+    users.length ? `The ${one ? 'rule' : 'rules'} ${listed(users.map((r) => r.title))} ${one ? 'uses' : 'use'} it. Without it, requests with a good token may be ${users.some((r) => r.action === 'block' && r.enabled) ? 'refused' : 'logged'} as well, so change the ${one ? 'rule' : 'rules'} first.` : 'Cloudflare no longer checks tokens with it.',
+    !rules && 'Token rules may use it, but their list is not loaded.',
+    claims.length > 0 && `The session ${claims.length === 1 ? `identifier ${claims[0]} comes` : `identifiers ${listed(claims)} come`} from its tokens, so Cloudflare can no longer tell sessions apart by ${claims.length === 1 ? 'it' : 'them'}.`,
+    !sessions && 'Session identifiers may depend on it, but their list is not loaded.',
+  ].filter(Boolean).join(' ');
+}

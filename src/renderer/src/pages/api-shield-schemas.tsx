@@ -1,5 +1,5 @@
 import { Copy, Info, Save, Upload } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { NEEDS, schemas as SCHEMAS } from '../data/api-shield';
 import { bridge, call, copy, enc, get, getAll, useAction, useApi } from '../lib/api';
 import { ANSWERS, canBlock, readOpenApi, type Answer, type Checks, type Endpoint, type SchemaFacts } from '../lib/api-shield';
@@ -19,7 +19,7 @@ export function SchemaChecks({ zone }: { zone: Zone }) {
   return (
     <>
       <Action zone={zone} />
-      <ResourceCard def={SCHEMAS} zone={zone} onOpen={(id) => setOpen({ id })} toolbar={<Button kind="primary" onClick={() => setOpen('upload')}><Upload size={14} /> Upload schema</Button>} />
+      <ResourceCard def={SCHEMAS} zone={zone} refresh={[keyOf(zone, 'schema'), keyOf(zone, 'operations')]} onOpen={(id) => setOpen({ id })} toolbar={<Button kind="primary" onClick={() => setOpen('upload')}><Upload size={14} /> Upload schema</Button>} />
       {open === 'upload' && <UploadDialog zone={zone} onClose={() => setOpen(undefined)} onDone={(id) => setOpen({ id, fresh: true })} />}
       {open && open !== 'upload' && <SchemaDialog zone={zone} id={open.id} fresh={open.fresh} onClose={() => setOpen(undefined)} />}
     </>
@@ -35,7 +35,7 @@ function Action({ zone }: { zone: Zone }) {
     refresh: [keyOf(zone, 'checks')], needs: EDIT,
   });
   const pause = async (now: Checks, on: boolean) => {
-    const blocks = canBlock(now, own.data?.values() ?? []);
+    const blocks = canBlock(now, own.data?.values());
     const yes = on
       ? await ask({ title: 'Pause all schema checks?', body: `Nothing happens to requests that do not fit a schema${blocks ? ', so those that are blocked now reach your server again' : ''}. The schemas and actions stay as they are.`, action: 'Pause checks' })
       : !blocks || await ask({ title: 'Resume the schema checks?', body: 'Cloudflare again refuses requests that do not fit a schema where the action is Block.', action: 'Resume checks', safe: true });
@@ -89,10 +89,11 @@ function UploadDialog({ zone, onClose, onDone }: { zone: Zone; onClose: () => vo
   const [tries, setTries] = useState(0);
   const { key } = useResource(SCHEMAS, zone, false);
   const room = ROOM.find(([plan]) => plan.test(zone.plan.name));
+  const made = useRef('');
   const save = useAction(async () => {
     const { result } = await call<{ schema_id: string }>({ method: 'POST', path: `/zones/${zone.id}/${SCHEMAS.path}`, body: { kind: 'openapi_v3', name: name.trim(), source: text, validation_enabled: false } });
-    onDone(result!.schema_id);
-  }, { success: 'Schema uploaded', refresh: [key], needs: EDIT, inline: true });
+    made.current = result!.schema_id;
+  }, { success: 'Schema uploaded', refresh: [key], needs: EDIT, inline: true, onDone: () => onDone(made.current) });
   const facts = useMemo((): SchemaFacts | undefined => { try { return readOpenApi(text); } catch { return undefined; } }, [text]);
   const load = async (file?: File) => {
     if (!file) return;
@@ -150,7 +151,7 @@ function SchemaDialog({ zone, id, fresh, onClose }: { zone: Zone; id: string; /*
   const add = useAction((list: Endpoint[]) => saveEndpoints(zone, list), { success: (list) => `${many(list.length)} saved`, refresh: [keyOf(zone)], needs: EDIT, inline: true });
   const use = useAction((on: boolean) => call({ method: 'PATCH', path, body: { validation_enabled: on } }), { success: (on) => (on ? 'Schema is in use' : 'Schema is no longer in use'), refresh: [own, key, keyOf(zone, 'operations')], needs: EDIT, inline: true });
   const askUse = async (on: boolean) => {
-    const blocks = checks.data?.validation_override_mitigation_action !== 'none' && canBlock(checks.data, answersOf.data?.values() ?? []);
+    const blocks = checks.data?.validation_override_mitigation_action !== 'none' && canBlock(checks.data, answersOf.data?.values());
     const body = !on ? 'Requests to its endpoints are no longer compared with it, so requests that do not fit reach your server.' : `Requests to its saved endpoints are compared with it from now on.${blocks ? ' Where the action is Block, Cloudflare refuses requests that do not fit, and an app that sends them stops working.' : ''} If another schema in use describes the same endpoint, this one takes its place there.`;
     if (await ask({ title: on ? 'Use this schema?' : 'Stop using this schema?', body, action: on ? 'Use schema' : 'Stop using it', safe: on })) use.mutate(on);
   };

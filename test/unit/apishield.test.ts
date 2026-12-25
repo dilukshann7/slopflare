@@ -6,7 +6,7 @@ import { SEEDS } from '../mock/seeds.mjs';
 
 const [CONFIGS, RULES, SCHEMAS] = ['token-configs', 'token-rules', 'schemas'].map((id) => SEEDS[`apishield/${id}`] as Row[]);
 
-const { canBlock, claimName, claimOf, endpointLimit, endpointProblem, excludedOf, hostsOf, identifierProblem, identity, labelBody, parseEndpoints, policyText, readKeys, readOpenApi, readPolicy, readSource, selectorOf, sourceProblem, sourceText, sourceWords, span, tallyTraffic, tidyHost } = shield;
+const { canBlock, claimName, claimOf, configWarning, ENDPOINT_FILES, endpointLimit, endpointProblem, excludedOf, hostsOf, identifierProblem, identity, labelBody, parseEndpoints, policyText, readKeys, readOpenApi, readPolicy, readSource, selectorOf, sourceProblem, sourceText, sourceWords, span, tallyTraffic, tidyHost } = shield;
 const one = (method: string, host: string, endpoint: string) => ({ method, host, endpoint });
 
 describe('endpoints', () => {
@@ -24,6 +24,11 @@ describe('endpoints', () => {
     ['', 'Enter at least one endpoint.'], ['/users', 'Line 1: Start with a method'], ['GET /a\nFETCH /b', 'Line 2: Start with a method'], ['GET users', 'Line 1: Write the host and the path'],
     ['GET api.example.com', 'Line 1: Write the host and the path'], ['GET /a?page=1', 'Line 1: Leave out what follows the path'], ['GET /a/{id', 'Line 1: “/a/{id” has a brace'], ['GET /a b c', 'Line 1: Write the host'],
   ])('says what is wrong with %j', (text, message) => expect(() => parseEndpoints(text, 'example.com')).toThrow(message));
+  it('offers only files that it can read', () => {
+    expect(() => parseEndpoints('GET,api.example.com,/users', 'example.com')).toThrow('Start with a method');
+    expect(ENDPOINT_FILES).not.toContain('csv');
+    expect(parseEndpoints('GET api.example.com/map/{x},{y}', 'example.com')).toEqual([one('GET', 'api.example.com', '/map/{x},{y}')]);
+  });
   it('checks hosts', () => {
     expect(endpointProblem(one('GET', '{hostVar1}.example.com', '/'))).toBeNull();
     expect(endpointProblem(one('GET', 'foo-{hostVar1}.example.com', '/'))).toMatch(/whole part/);
@@ -69,7 +74,9 @@ describe('schemas', () => {
     expect(canBlock({ validation_default_mitigation_action: 'none' }, ['log'])).toBe(false);
     expect(canBlock({ validation_default_mitigation_action: 'log' }, ['none', 'block'])).toBe(true);
     expect(canBlock({ validation_default_mitigation_action: 'block' }, [])).toBe(true);
-    expect(canBlock(undefined, [])).toBe(false);
+    // What could not be loaded may be Block.
+    expect(canBlock(undefined, [])).toBe(true);
+    expect(canBlock({ validation_default_mitigation_action: 'log' }, undefined)).toBe(true);
   });
   it('asks before a schema is put in use, and before it is taken out', () => {
     expect(toggleWarning({}, schemas, true)).toMatch(/refuses requests/);
@@ -182,6 +189,20 @@ describe('rules for tokens', () => {
     expect(selectorOf(['x.example.com'], [])).toEqual({ include: [{ host: ['x.example.com'] }], exclude: [] });
     expect([hostsOf(RULES[1].selector), excludedOf(RULES[1].selector), hostsOf(null)]).toEqual([['{hostVar1}.partner-with-a-long-name.example.com'], [], []]);
     expect(excludedOf(RULES[0].selector)).toHaveLength(2);
+  });
+  it('says what a configuration is needed for before it is deleted', () => {
+    const [first, second] = CONFIGS.map((c) => c.id as string);
+    const claim = (path: string, config = first): shield.Identifier => ({ type: 'jwt', name: claimName(config, path) });
+    const header: shield.Identifier = { type: 'header', name: 'authorization' };
+    expect(configWarning(second, [], [header, claim('sub')])).toBe('Cloudflare no longer checks tokens with it.');
+    expect(configWarning(first, [], [header, claim('sub')])).toBe('Cloudflare no longer checks tokens with it. The session identifier $.sub comes from its tokens, so Cloudflare can no longer tell sessions apart by it.');
+    expect(configWarning(first, [], [claim('sub'), claim('$.user.id'), claim('sub', second)])).toContain('The session identifiers $.sub and $.user.id come from its tokens, so Cloudflare can no longer tell sessions apart by them.');
+    const both = configWarning(first, RULES, [claim('sub')]);
+    expect(both).toMatch(/^The rules Signed-in customers only and Feeds of partners use it\..*may be refused as well, so change the rules first\. The session identifier \$\.sub/);
+    expect(configWarning(first, [{ ...RULES[0], enabled: false }], [])).toMatch(/^The rule Signed-in customers only uses it\..*logged as well, so change the rule first\.$/);
+    // A list that is missing is not an empty one.
+    expect(configWarning(first, [], undefined)).toContain('Session identifiers may depend on it');
+    expect(configWarning(first, undefined, [])).toContain('Token rules may use it');
   });
   it('asks before a blocking rule is switched', () => {
     expect(toggleWarning({ action: 'block' }, tokenRules, true)).toMatch(/refuses/);

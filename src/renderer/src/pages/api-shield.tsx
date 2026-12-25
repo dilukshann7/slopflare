@@ -1,9 +1,8 @@
-import { useQueryClient } from '@tanstack/react-query';
 import { EyeOff, Plus, RotateCcw, Tag, Trash2 } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { labels as LABELS, NEEDS } from '../data/api-shield';
 import { call, enc, get, getAll, graphql, useAction, useApi } from '../lib/api';
-import { ANSWERS, endpointLimit, endpointProblem, identity, isRisk, labelBody, labelText, METHODS, parseEndpoints, span, tallyTraffic, tidyHost, type Answer, type Endpoint, type Found, type Operation } from '../lib/api-shield';
+import { ANSWERS, ENDPOINT_FILES, endpointLimit, endpointProblem, identity, isRisk, labelBody, labelText, METHODS, parseEndpoints, span, tallyTraffic, tidyHost, type Answer, type Endpoint, type Found, type Operation } from '../lib/api-shield';
 import { ago, dash, dateTime, num } from '../lib/format';
 import type { Row } from '../lib/resource';
 import { go } from '../lib/route';
@@ -287,7 +286,7 @@ function AddDialog({ zone, saved, onClose }: { zone: Zone; saved: Operation[]; o
           <Field label="Endpoints, one per line" hint={`Start each line with the method. A line without a host is taken for ${zone.name}. Endpoints that are saved already are left alone.`}>
             <textarea rows={7} value={text} spellCheck={false} placeholder={`GET ${zone.name}/users/{id}\nPOST ${zone.name}/orders`} onChange={(e) => { setProblem(''); setText(e.target.value); }} />
           </Field>
-          <Field label="Or read them from a file"><input type="file" accept=".txt,.csv" onChange={async (e) => { const file = e.target.files?.[0]; if (file) { setProblem(''); setText(await file.text()); } }} /></Field>
+          <Field label="Or read them from a file"><input type="file" accept={ENDPOINT_FILES} onChange={async (e) => { const file = e.target.files?.[0]; if (file) { setProblem(''); setText(await file.text()); } }} /></Field>
         </>
       )}
       <FormError error={problem || save.error} attempt={tries} />
@@ -297,7 +296,6 @@ function AddDialog({ zone, saved, onClose }: { zone: Zone; saved: Operation[]; o
 
 function LabelsDialog({ zone, list, onClose }: { zone: Zone; list: Operation[]; onClose: () => void }) {
   const labels = useResource(LABELS, zone);
-  const client = useQueryClient();
   const [mode, setMode] = useState<'add' | 'take'>('add');
   const [chosen, setChosen] = useState<string[]>([]);
   const [problem, setProblem] = useState('');
@@ -306,7 +304,7 @@ function LabelsDialog({ zone, list, onClose }: { zone: Zone; list: Operation[]; 
     for (const some of inParts(list, 50)) await call({ method: mode === 'add' ? 'POST' : 'DELETE', path: `${base(zone)}/operations/labels`, body: labelBody(some.map((o) => o.operation_id), picked as { name: string; source: string }[]) });
   }, {
     success: (picked) => `${many(picked.length, 'label')} ${mode === 'add' ? 'added to' : 'taken off'} ${many(list.length)}`,
-    refresh: [keyOf(zone, 'operations')], needs: EDIT, inline: true, onDone: () => { void client.invalidateQueries({ queryKey: labels.key }); onClose(); },
+    refresh: [keyOf(zone, 'operations'), labels.key], needs: EDIT, inline: true, onDone: onClose,
   });
   const submit = (rows: Row[]) => {
     const picked = rows.filter((l) => chosen.includes(l.name));

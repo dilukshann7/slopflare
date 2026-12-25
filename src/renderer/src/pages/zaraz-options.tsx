@@ -1,11 +1,12 @@
 import { ArrowUpRight, Download, Info, Pencil, Plus, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { bridge, saveAs } from '../lib/api';
-import { dropPurpose, GENERAL, isOn, languageOf, languagesOf, leftOut, listed, newId, PRIVACY, purposesOf, purposeUsers, same, setPurpose, setTexts, textsOf, turn, type Config, type Consent, type ConsentTexts, type Purpose, type SettingSwitch } from '../lib/zaraz';
+import { go } from '../lib/route';
+import { dropPurpose, GENERAL, isOn, languageOf, languagesOf, leftOut, listed, newId, PRIVACY, purposesOf, purposeUsers, same, setPurpose, setTexts, textsOf, turn, vendorProblem, type Config, type Consent, type ConsentTexts, type Purpose, type SettingSwitch } from '../lib/zaraz';
 import { ask, Button, Card, Dialog, Empty, Field, FormError, IconButton, Switch } from '../ui/kit';
 import { toast } from '../ui/toast';
 import type { PartProps } from './zaraz';
-import { baseOf, dashboard, READS, saveLabel, useSave, type Setup } from './zaraz-use';
+import { baseOf, dashboard, READS, saveLabel, useBusy, useSave, type Setup } from './zaraz-use';
 
 /* ---------- Consent ---------- */
 
@@ -24,7 +25,7 @@ const consentOf = (config: Config): Consent => (config.consent ??= { enabled: fa
 export function ConsentPart({ zone, setup }: PartProps) {
   const { config } = setup.doc, { consent } = config;
   const [open, setOpen] = useState<{ kind: 'texts' | 'purpose'; purpose?: Purpose; seen: Setup } | null>(null);
-  const save = useSave(zone);
+  const save = useSave(zone), busy = useBusy(zone);
   const purposes = purposesOf(consent), tools = Object.entries(config.tools ?? {});
   const free = tools.filter(([, t]) => t.enabled && !t.defaultPurpose).map(([, t]) => t.name);
   const on = !!consent?.enabled, others = languagesOf(consent).slice(1);
@@ -51,21 +52,26 @@ export function ConsentPart({ zone, setup }: PartProps) {
   };
   const assign = async (id: string, purpose: string) => {
     const tool = config.tools[id];
+    const missing = vendorProblem({ ...tool, defaultPurpose: purpose }, consent);
+    if (missing) {
+      if (await ask({ title: `${tool.name} needs more details`, body: `${missing} You can enter them in the tool, together with the purpose.`, action: 'Show the tools', safe: true })) go('zones', zone.id, 'zaraz', 'tools');
+      return;
+    }
     if (!purpose && on && setup.live && !(await ask({ title: `Run ${tool.name} without asking?`, body: 'It then runs for every visitor at once, also for those who refused.', action: 'Run without asking' }))) return;
     save.mutate({ seen: setup, done: `${tool.name} ${purpose ? 'waits for consent' : 'runs without asking'}`, change: (c) => { if (purpose) c.tools[id].defaultPurpose = purpose; else delete c.tools[id].defaultPurpose; } });
   };
-  const addPurpose = <Button onClick={() => setOpen({ kind: 'purpose', seen: setup })}><Plus size={14} /> Add purpose</Button>;
+  const addPurpose = <Button disabled={busy} onClick={() => setOpen({ kind: 'purpose', seen: setup })}><Plus size={14} /> Add purpose</Button>;
 
   return (
     <>
       <Card title="Consent" actions={<Button onClick={() => dashboard(zone, 'consent')}><ArrowUpRight size={14} /> More in the dashboard</Button>}>
         <div className="setting">
           <div className="grow"><h3>Ask visitors for consent</h3><p>Shows a window with your purposes. A tool with a purpose runs only after the visitor has agreed to it.</p></div>
-          <Switch label="Ask visitors for consent" checked={on} disabled={save.isPending} onChange={toggle} />
+          <Switch label="Ask visitors for consent" checked={on} disabled={busy} onChange={toggle} />
         </div>
         <div className="setting">
           <div className="grow"><h3>Texts of the window</h3><p className="zaraz-intro">{texts.intro.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim() || 'No text yet. Say here what the tools are for, and link to your privacy policy.'}</p></div>
-          <Button onClick={() => setOpen({ kind: 'texts', seen: setup })}><Pencil size={14} /> Edit texts</Button>
+          <Button disabled={busy} onClick={() => setOpen({ kind: 'texts', seen: setup })}><Pencil size={14} /> Edit texts</Button>
         </div>
         {on && consent?.hideModal && <div className="note-box zaraz-note"><Info size={16} /><div>The window does not open by itself. Your site has to open it with its own code. You can change this in the dashboard.</div></div>}
         {on && free.length > 0 && <div className="note-box zaraz-note"><Info size={16} /><div>{listed(free, 6)} {free.length === 1 ? 'runs' : 'run'} without asking. Choose a purpose below if {free.length === 1 ? 'it needs' : 'they need'} consent.</div></div>}
@@ -76,8 +82,8 @@ export function ConsentPart({ zone, setup }: PartProps) {
             <div className="setting" key={p.id}>
               <div className="grow break"><h3>{p.name}</h3><p>{p.description}</p>{!purposeUsers(config, p.id).length && <p className="small">Visitors do not see it, because no tool has it.</p>}</div>
               <div style={{ whiteSpace: 'nowrap' }}>
-                <IconButton label={`Edit ${p.name}`} onClick={() => setOpen({ kind: 'purpose', purpose: p, seen: setup })}><Pencil size={15} /></IconButton>
-                <IconButton label={`Delete ${p.name}`} danger disabled={save.isPending} onClick={() => remove(p)}><Trash2 size={15} /></IconButton>
+                <IconButton label={`Edit ${p.name}`} disabled={busy} onClick={() => setOpen({ kind: 'purpose', purpose: p, seen: setup })}><Pencil size={15} /></IconButton>
+                <IconButton label={`Delete ${p.name}`} danger disabled={busy} onClick={() => remove(p)}><Trash2 size={15} /></IconButton>
               </div>
             </div>
           ))}
@@ -86,7 +92,7 @@ export function ConsentPart({ zone, setup }: PartProps) {
           {!tools.length ? <Empty title="No tools yet">Add a tool first. Then choose here what it needs consent for.</Empty> : tools.map(([id, tool]) => (
             <div className="setting" key={id}>
               <div className="grow break"><h3>{tool.name}</h3>{!tool.enabled && <p>It is off now.</p>}</div>
-              <select aria-label={`Purpose of ${tool.name}`} value={tool.defaultPurpose ?? ''} disabled={save.isPending || (!purposes.length && !tool.defaultPurpose)} onChange={(e) => assign(id, e.target.value)}>
+              <select aria-label={`Purpose of ${tool.name}`} value={tool.defaultPurpose ?? ''} disabled={busy || (!purposes.length && !tool.defaultPurpose)} onChange={(e) => assign(id, e.target.value)}>
                 <option value="">Runs without asking</option>
                 {tool.defaultPurpose && !purposes.some((p) => p.id === tool.defaultPurpose) && <option value={tool.defaultPurpose}>A deleted purpose</option>}
                 {purposes.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
@@ -165,7 +171,7 @@ function TextsDialog({ zone, setup, onClose }: PartProps & { onClose: () => void
 export function SettingsPart({ zone, setup }: PartProps) {
   const { config } = setup.doc;
   const [saving, setSaving] = useState<Setup | null>(null);
-  const save = useSave(zone);
+  const save = useSave(zone), busy = useBusy(zone);
   const toggle = async (def: SettingSwitch, on: boolean) => {
     const text = on ? def.on : def.off;
     if (text && setup.live && !(await ask({ title: `Turn ${on ? 'on' : 'off'} “${def.label}”?`, body: text, action: on ? 'Turn on' : 'Turn off', safe: on }))) return;
@@ -176,7 +182,7 @@ export function SettingsPart({ zone, setup }: PartProps) {
       {defs.map((def) => (
         <div className="setting" key={def.key}>
           <div className="grow"><h3>{def.label}</h3><p>{def.about}</p></div>
-          <Switch label={def.label} checked={isOn(config, def)} disabled={save.isPending} onChange={(on) => toggle(def, on)} />
+          <Switch label={def.label} checked={isOn(config, def)} disabled={busy} onChange={(on) => toggle(def, on)} />
         </div>
       ))}
       {note && <p className="small muted zaraz-foot in-card">{note}</p>}

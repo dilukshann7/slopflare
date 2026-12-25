@@ -1,6 +1,7 @@
+import { useIsMutating, useQueryClient } from '@tanstack/react-query';
 import { bridge, call, CfError, get, useAction, useApi } from '../lib/api';
 import type { Zone } from '../lib/types';
-import { addSecrets, applyChange, changes, hasSecrets, hide, same, type Config, type Doc } from '../lib/zaraz';
+import { addSecrets, applyChange, changes, hasSecrets, hide, same, secretsProblem, type Config, type Doc } from '../lib/zaraz';
 
 /** Cloudflare asks for the highest level to publish, and it covers everything else. */
 export const NEEDS = 'Zaraz';
@@ -85,11 +86,26 @@ interface Save {
   dialog?: boolean;
 }
 
-const refresh = (zone: Zone) => [keyOf(zone)];
+/**
+ * Changes something, and looks at the domain again before the window closes. The next window would
+ * otherwise start from the old state, and take this change for one that somebody else made.
+ * `reaches` says whether visitors get something else now, so that the version they had is forgotten.
+ */
+function useChange<V>(zone: Zone, change: (vars: V) => Promise<unknown>, reaches: (vars: V) => boolean, options: Omit<NonNullable<Parameters<typeof useAction<V>>[1]>, 'refresh' | 'needs'>) {
+  const client = useQueryClient();
+  return useAction<V>(async (vars) => {
+    await change(vars);
+    if (reaches(vars)) void client.resetQueries({ queryKey: keyOf(zone, 'published') });
+    await client.refetchQueries({ queryKey: keyOf(zone, 'setup') });
+  }, { ...options, refresh: [keyOf(zone)], needs: NEEDS, tag: keyOf(zone) });
+}
+
+/** Something is being saved, in whichever part of the page. What is on the screen is old in a moment, so nothing else may start from it. */
+export const useBusy = (zone: Zone) => useIsMutating({ mutationKey: keyOf(zone) }) > 0;
 
 /** Replaces the document with itself plus one change. */
 export function useSave(zone: Zone, onDone?: () => void) {
-  return useAction<Save>(async ({ seen, change, dialog }) => {
+  return useChange<Save>(zone, async ({ seen, change, dialog }) => {
     const raw = await unchanged(zone, seen, dialog);
     if (same(applyChange(raw, seen.doc, change), raw)) return;
     // Cloudflare's answer lacks the values of private variables, and its documentation does not say that they stay if they are missing in a request. What is published is known. A draft can have newer ones, which must not be replaced.
@@ -99,38 +115,38 @@ export function useSave(zone: Zone, onDone?: () => void) {
         throw new Error('Slopflare could not read the private variables, which have to be sent back with every change. Nothing was saved.', { cause: error });
       }));
     }
-    await call({ method: 'PUT', path: `${baseOf(zone)}/config`, body: applyChange(raw, seen.doc, change) });
-  }, {
-    success: ({ done, seen }) => (seen.live ? done : `${done} in the draft`), refresh: refresh(zone), needs: NEEDS, inline: ({ dialog }) => !!dialog, onDone,
-  });
+    const next = applyChange(raw, seen.doc, change), problem = seen.live && secretsProblem(raw, next);
+    if (problem) throw new Error(problem);
+    await call({ method: 'PUT', path: `${baseOf(zone)}/config`, body: next });
+  }, ({ seen }) => seen.live, { success: ({ done, seen }) => (seen.live ? done : `${done} in the draft`), inline: ({ dialog }) => !!dialog, onDone });
 }
 
 export function usePublish(zone: Zone, onDone: () => void) {
-  return useAction<{ seen: Setup; note: string }>(async ({ seen, note }) => {
+  return useChange<{ seen: Setup; note: string }>(zone, async ({ seen, note }) => {
     await unchanged(zone, seen, true);
     await call({ method: 'POST', path: `${baseOf(zone)}/publish`, ...(note.trim() && { body: note.trim() }) });
-  }, { success: 'Published', refresh: refresh(zone), needs: NEEDS, inline: true, onDone });
+  }, () => true, { success: 'Published', inline: true, onDone });
 }
 
 /** Makes the draft the same as what visitors get. */
 export function useDiscard(zone: Zone) {
-  return useAction<Setup>(async (seen) => {
+  return useChange<Setup>(zone, async (seen) => {
     await unchanged(zone, seen);
     await call({ method: 'PUT', path: `${baseOf(zone)}/config`, body: await loadPublished(zone) });
-  }, { success: 'Draft discarded', refresh: refresh(zone), needs: NEEDS });
+  }, () => false, { success: 'Draft discarded' });
 }
 
 export function useWorkflow(zone: Zone) {
-  return useAction<{ seen: Setup; live: boolean }>(async ({ seen, live }) => {
+  return useChange<{ seen: Setup; live: boolean }>(zone, async ({ seen, live }) => {
     await unchanged(zone, seen);
     // Cloudflare takes the bare word here, without quotes.
     await call({ method: 'PUT', path: `${baseOf(zone)}/workflow`, text: live ? 'realtime' : 'preview', contentType: 'text/plain' });
-  }, { success: ({ live }) => (live ? 'Changes go live at once now' : 'Changes wait until you publish them now'), refresh: refresh(zone), needs: NEEDS });
+  }, () => true, { success: ({ live }) => (live ? 'Changes go live at once now' : 'Changes wait until you publish them now') });
 }
 
 export function useRestore(zone: Zone, onDone: () => void) {
-  return useAction<{ seen: Setup; id: number }>(async ({ seen, id }) => {
+  return useChange<{ seen: Setup; id: number }>(zone, async ({ seen, id }) => {
     await unchanged(zone, seen, true);
     await call({ method: 'PUT', path: `${baseOf(zone)}/history`, body: id });
-  }, { success: ({ seen }) => (seen.live ? 'Version restored' : 'Version restored as your draft'), refresh: refresh(zone), needs: NEEDS, inline: true, onDone });
+  }, ({ seen }) => seen.live, { success: ({ seen }) => (seen.live ? 'Version restored' : 'Version restored as your draft'), inline: true, onDone });
 }

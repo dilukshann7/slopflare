@@ -1,6 +1,8 @@
 /* Zaraz: everything that only this tab needs. */
 .zaraz-mode { display: flex; align-items: center; flex-wrap: wrap; gap: 12px 20px; padding: 16px 20px; }
 .zaraz-mode > .grow { flex: 1 1 300px; }
+.zaraz-mode fieldset { display: contents; }
+.zaraz-mode fieldset:disabled button { opacity: 0.5; cursor: default; }
 .zaraz-foot { margin: 0 20px; }
 .zaraz-foot.in-card { margin: 0; padding: 4px 20px 18px; }
 .zaraz-note { margin: 4px 20px 18px; }

@@ -2,7 +2,7 @@ import { ArrowUpRight } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { NEEDS } from '../data/api-shield';
 import { bridge, call, CfError, get, getAll, useApi } from '../lib/api';
-import { ANSWERS, identity, type Answer, type Checks, type Endpoint, type Operation } from '../lib/api-shield';
+import { ANSWERS, identity, type Answer, type Checks, type Endpoint, type Identifier, type Operation } from '../lib/api-shield';
 import type { Zone } from '../lib/types';
 import { ask, Button, Card, Empty } from '../ui/kit';
 import './api-shield.css';
@@ -21,6 +21,11 @@ export const useChecks = (zone: Zone) => useApi(keyOf(zone, 'checks'), () => get
 /** The endpoints that have an action of their own. */
 export const useOwnAnswers = (zone: Zone) => useApi(keyOf(zone, 'own'), async () => new Map((await getAll<{ operation_id: string; mitigation_action: Answer | null }>(`${checksPath(zone)}/operations`)).flatMap((o): [string, Answer][] => (o.mitigation_action ? [[o.operation_id, o.mitigation_action]] : []))));
 
+const sessionsPath = (zone: Zone) => `${base(zone)}/configuration`;
+export const loadSessions = (zone: Zone) => get<{ auth_id_characteristics?: Identifier[] | null } | null>(sessionsPath(zone)).then((c) => c?.auth_id_characteristics ?? []);
+export const saveSessions = (zone: Zone, all: Identifier[]) => call({ method: 'PUT', path: sessionsPath(zone), body: { auth_id_characteristics: all } });
+export const useSessions = (zone: Zone) => useApi(keyOf(zone, 'sessions'), () => loadSessions(zone));
+
 /** Endpoints in one request. Cloudflare may limit this, and does not say where. */
 const AT_ONCE = 20;
 export const inParts = <T,>(items: T[], size = AT_ONCE): T[][] => Array.from({ length: Math.ceil(items.length / size) }, (_, i) => items.slice(i * size, (i + 1) * size));
@@ -30,8 +35,6 @@ export async function saveEndpoints(zone: Zone, list: Endpoint[]) {
   for (const some of inParts(list)) await call({ method: 'POST', path: `${base(zone)}/operations`, body: some.map(({ method, host, endpoint }) => ({ method, host, endpoint })) });
 }
 
-const words = new Intl.ListFormat('en-GB');
-export const listed = (names: string[]) => words.format(names);
 export const many = (n: number, what = 'endpoint') => (n === 1 ? `1 ${what}` : `${n.toLocaleString('en-US')} ${what}s`);
 export const EndpointList = ({ list }: { list: Endpoint[] }) => <>{list.slice(0, 6).map((o) => <div key={identity(o)} className="mono">{o.method} {o.host}{o.endpoint}</div>)}{list.length > 6 && <div>and {(list.length - 6).toLocaleString('en-US')} more</div>}</>;
 

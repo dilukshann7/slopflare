@@ -2,13 +2,13 @@ import { Info, Plus, X } from 'lucide-react';
 import { useState } from 'react';
 import { NEEDS, tokenConfigs, tokenRules } from '../data/api-shield';
 import { call, enc, useAction } from '../lib/api';
-import { excludedOf, hostsOf, keysText, MAX_SOURCES, policyText, readKeys, readPolicy, readSource, rulesWith, selectorOf, sourceProblem, sourceText, type Key, type Policy, type Selector, type TokenSource } from '../lib/api-shield';
+import { configWarning, excludedOf, hostsOf, keysText, listed, MAX_SOURCES, policyText, readKeys, readPolicy, readSource, selectorOf, sourceProblem, sourceText, type Key, type Policy, type Selector, type TokenSource } from '../lib/api-shield';
 import { changedSince, type Row } from '../lib/resource';
 import { go } from '../lib/route';
 import type { Zone } from '../lib/types';
 import { ask, Async, Button, Dialog, Field, FormError, IconButton, SearchBox, Segmented, Switch } from '../ui/kit';
 import { ResourceCard, useResource } from '../ui/resource';
-import { AddOn, EDIT, listed, many, useOperations, withoutAddOn } from './api-shield-parts';
+import { AddOn, EDIT, many, useOperations, useSessions, withoutAddOn } from './api-shield-parts';
 
 interface Config {
   id: string;
@@ -28,17 +28,14 @@ interface Rule {
 }
 
 export function TokenChecks({ zone }: { zone: Zone }) {
-  const configs = useResource(tokenConfigs, zone), rules = useResource(tokenRules, zone);
+  const configs = useResource(tokenConfigs, zone), rules = useResource(tokenRules, zone), sessions = useSessions(zone);
   const [open, setOpen] = useState<{ kind: 'config' | 'rule'; id?: string }>();
   const close = () => setOpen(undefined);
   const find = <T,>(rows: Row[] | undefined) => rows?.find((r) => r.id === open?.id) as T | undefined;
   if (withoutAddOn(configs.query.error) && !configs.query.data) return <AddOn zone={zone} title="Token checks are not available here" error={configs.query.error!}>Cloudflare can check the JSON Web Tokens of your API before a request reaches your server.</AddOn>;
   const used = configs.query.data?.rows ?? [];
-  // A configuration that a rule asks for cannot go without breaking the rule.
-  const guarded = { ...tokenConfigs, remove: { ...tokenConfigs.remove, warning: (row: Row) => {
-    const names = rulesWith(rules.query.data?.rows ?? [], row.id).map((r) => r.title);
-    return names.length ? `The ${names.length === 1 ? 'rule' : 'rules'} ${listed(names)} ${names.length === 1 ? 'uses' : 'use'} it. Without it, requests with a good token may be ${rulesWith(rules.query.data!.rows, row.id).some((r) => r.action === 'block' && r.enabled) ? 'refused' : 'logged'} as well, so change the ${names.length === 1 ? 'rule' : 'rules'} first.` : tokenConfigs.remove!.warning as string;
-  } } };
+  // Rules and session identifiers that ask for a configuration break without it.
+  const guarded = { ...tokenConfigs, remove: { ...tokenConfigs.remove, warning: (row: Row) => configWarning(row.id, rules.query.data?.rows, sessions.data) } };
   return (
     <>
       <ResourceCard def={guarded} zone={zone} onOpen={(id) => setOpen({ kind: 'config', id })} toolbar={configs.query.data && <Button kind={used.length ? undefined : 'primary'} onClick={() => setOpen({ kind: 'config' })}><Plus size={15} /> Add configuration</Button>} />

@@ -157,6 +157,15 @@ export function addSecrets(config: Config, published: Config): void {
 
 export const hasSecrets = (config: Config) => Object.values(config.variables ?? {}).some((v) => v.type === 'secret');
 
+const withoutValue = (config: Config) => Object.values(config.variables ?? {}).filter((v) => v.type === 'secret' && !v.value).map((v) => v.name);
+
+/** Why this document must not go to Cloudflare, which wants the value of every private variable. Several can only be entered in a draft, because each change enters one. */
+export function secretsProblem(before: Config, next: Config): string | undefined {
+  const left = withoutValue(next), old = withoutValue(before), names = old.length > left.length ? old : left, one = names.length === 1;
+  if (!left.length) return undefined;
+  return `Cloudflare has no published value for the private ${one ? 'variable' : 'variables'} ${listed(names)}, but needs it with every change. Nothing was saved. ${one ? 'Under Variables, enter its value again or delete it first.' : 'Choose “Draft first” above, enter their values again under Variables, and publish.'}`;
+}
+
 /* ---------- Comparing and changing ---------- */
 
 /** The same text for the same content: neither the order of properties nor null counts. */
@@ -322,12 +331,16 @@ export function toolProblem(tool: Tool, before: Tool | undefined, consent?: Cons
     if (both && !(old && same(old, action))) return `“${name}” has the same trigger for running and for not running.`;
     if (content && action.actionType === 'event' && !String(action.data[content.key] ?? '').trim() && !(old && same(old.data, action.data))) return `${content.label} is required for “${name}”.`;
   }
-  if (tool.defaultPurpose && consent?.tcfCompliant && needsVendor(tool) && !(tool.vendorName?.trim() && tool.vendorPolicyUrl?.trim())) return 'Enter the name of the vendor and the address of its privacy policy. The consent window has to show both.';
+  const missing = vendorProblem(tool, consent);
+  if (missing) return missing;
   if (tool.vendorPolicyUrl && tool.vendorPolicyUrl !== before?.vendorPolicyUrl && !/^https?:\/\/[^\s/]+\.[^\s]+$/.test(tool.vendorPolicyUrl)) return 'The address of the privacy policy starts with https://.';
 }
 
 /** Cloudflare does not know who is behind these. */
 export const needsVendor = (tool: Tool) => tool.type === 'custom-mc' || tool.component === 'html';
+
+/** What a consent window that follows the IAB rules would lack. */
+export const vendorProblem = (tool: Tool, consent?: Consent) => (tool.defaultPurpose && consent?.tcfCompliant && needsVendor(tool) && !(tool.vendorName?.trim() && tool.vendorPolicyUrl?.trim()) ? 'Enter the name of the vendor and the address of its privacy policy. The consent window has to show both.' : undefined);
 
 /* ---------- Triggers ---------- */
 
@@ -436,7 +449,7 @@ export function ruleProblem(rule: Rule, valid: (selector: string) => boolean = (
     case 'event': return rule.value?.trim() ? undefined : 'Enter the name of the event.';
     case 'clickListener': return whole(s.waitForTags, 0) ? undefined : 'The waiting time is a whole number of milliseconds, 0 or more.';
     case 'scrollDepth': return /^\d+(\.\d+)?(px|%)$/.test(String(s.positions).trim()) ? undefined : 'Write the distance as a percentage such as 50%, or in pixels such as 300px.';
-    case 'timer': return !whole(s.interval, 50) ? 'The time is a whole number of milliseconds, at least 50.' : !whole(s.limit, 1) ? 'The number of times is a whole number, 1 or more.' : undefined;
+    case 'timer': return !whole(s.interval, 50) ? 'The time is a whole number of milliseconds, at least 50.' : !whole(s.limit, 0) ? 'The number of times is a whole number, 0 or more.' : undefined;
     case 'match': {
       const { id, name } = lookOf(rule.match);
       if (id === 'own' && !name.trim()) return 'Choose what the rule looks at.';
@@ -467,12 +480,15 @@ export const triggersOf = (config: Config, tool: Tool): string[] => [...new Set(
 
 /* ---------- Variables ---------- */
 
-/** Tools and triggers with an expression that names this variable. */
+/** What Cloudflare or an event provides, such as system.page.title. The names in it are not those of variables. */
+const PROVIDED = /(?<![\w$.-])(?:system|client)(?:\.(?:(?:(?!-variables\.)[\w$-])+|`[^`]*`))+/g;
+
+/** Tools and triggers with an expression that seems to name this variable. How Cloudflare writes one is not documented. */
 export function variableUsers(config: Config, id: string): string[] {
   const name = config.variables[id]?.name;
   const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const named = new RegExp(`(?<![\\w-])(?:${[id, name].filter(Boolean).map((t) => escape(t!)).join('|')})(?![\\w-])`);
-  const uses = (value: unknown): boolean => (typeof value === 'string' ? [...value.matchAll(/\{\{([^]*?)\}\}/g)].some((m) => named.test(m[1])) : isObject(value) && Object.values(value).some(uses));
+  const uses = (value: unknown): boolean => (typeof value === 'string' ? [...value.matchAll(/\{\{([^]*?)\}\}/g)].some((m) => named.test(m[1].replace(PROVIDED, ''))) : isObject(value) && Object.values(value).some(uses));
   return [...Object.values(config.tools ?? {}).filter(uses).map((t) => t.name), ...Object.values(config.triggers ?? {}).filter(uses).map((t) => `the trigger ${t.name}`)];
 }
 

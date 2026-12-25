@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   actionsOf, addSecrets, applyChange, changes, dropPurpose, firesTooOften, hide, isOld, KINDS, languagesOf, leftOut, listed, lookOf, matchOf, merge, newId, newRule, newTool, pageviewOf, pictureCode, productOf, purposesOf, purposeUsers, ruleKind,
-  ruleProblem, ruleWords, same, setPurpose, setTexts, textsOf, toolProblem, triggerProblem, triggersOf, triggerUsers, triggerWords, variableProblem, variableUsers, type Config, type Rule, type Tool,
+  ruleProblem, ruleWords, same, secretsProblem, setPurpose, setTexts, textsOf, toolProblem, triggerProblem, triggersOf, triggerUsers, triggerWords, variableProblem, variableUsers, type Config, type Rule, type Tool,
 } from '../../src/renderer/src/lib/zaraz';
 
 /** With properties that the app does not know: `dlp`, `mode`, `future`. */
@@ -66,6 +66,24 @@ describe('secrets', () => {
     expect(raw.variables.Priv.value).toBeUndefined();
     addSecrets(raw, {} as Config);
     expect(raw.variables.Priv.value).toBeUndefined();
+  });
+
+  it('does not send a private variable without its value', () => {
+    const raw = document();
+    raw.variables.More = { name: 'Mail key', type: 'secret', value: 'another' };
+    const problem = (edit: (c: Config) => void) => secretsProblem(raw, change(edit, raw));
+    expect(problem((c) => { c.tools.aaaa.enabled = false; })).toBeUndefined();
+    delete raw.variables.Priv.value;
+    expect(problem((c) => { c.tools.aaaa.enabled = false; })).toMatch(/for the private variable CRM key,.*enter its value again/);
+    expect(problem((c) => { c.variables.Priv.name = 'Key'; })).toContain('variable Key,');
+    expect(problem((c) => { c.variables.Priv.value = 'new'; })).toBeUndefined();
+    expect(problem((c) => { delete c.variables.Priv; })).toBeUndefined();
+    // Each change can only enter one, and Cloudflare wants all of them at once.
+    delete raw.variables.More.value;
+    expect(problem((c) => { c.tools.aaaa.enabled = false; })).toMatch(/variables CRM key and Mail key,.*Draft first/);
+    expect(problem((c) => { c.variables.Priv.value = 'new'; })).toContain('Draft first');
+    expect(problem((c) => { delete c.variables.More; })).toContain('Draft first');
+    expect(secretsProblem({} as Config, {} as Config)).toBeUndefined();
   });
 });
 
@@ -223,7 +241,9 @@ describe('triggers', () => {
     expect(problem({ action: 'clickListener', settings: { type: 'css', selector: 'a', waitForTags: 'soon' } })).toContain('waiting time');
     for (const [positions, ok] of [['50%', true], ['300px', true], ['12.5%', true], ['50', false], ['', false]] as const) expect(!problem({ action: 'scrollDepth', settings: { positions } })).toBe(ok);
     expect(problem({ action: 'timer', settings: { interval: 49, limit: 1 } })).toContain('at least 50');
-    expect(problem({ action: 'timer', settings: { interval: 50, limit: 0 } })).toContain('1 or more');
+    // Cloudflare repeats a timer without a limit for as long as the page is open.
+    expect(problem({ action: 'timer', settings: { interval: 50, limit: 0 } })).toBeUndefined();
+    for (const limit of [-1, 0.5, '', 'often']) expect(problem({ action: 'timer', settings: { interval: 50, limit } })).toContain('0 or more');
     expect(problem({ match: matchOf('path'), op: 'EQUALS', value: '' })).toContain('compare');
     expect(problem({ match: matchOf('path'), op: 'MATCH_REGEX', value: '(' })).toContain('regular expression');
     expect(problem({ match: matchOf('property', 'price'), op: 'GREATER_THAN', value: 'much' })).toContain('not a number');
@@ -239,7 +259,8 @@ describe('triggers', () => {
     expect(triggerProblem({ ...old, name: 'New' }, old)).toBeUndefined();
     expect(triggerProblem({ ...old, name: ' ' }, old)).toBe('Enter a name.');
     expect(triggerProblem({ ...old, loadRules: [] }, old)).toBe('Add at least one rule.');
-    expect(triggerProblem({ ...old, loadRules: [{ ...old.loadRules[0], settings: { interval: 1000, limit: 0.5 } }] }, old)).toContain('1 or more');
+    expect(triggerProblem({ ...old, loadRules: [{ ...old.loadRules[0], settings: { interval: 1000, limit: 0.5 } }] }, old)).toContain('0 or more');
+    expect(triggerProblem({ ...old, loadRules: [{ ...old.loadRules[0], settings: { interval: 2000, limit: 0 } }] }, old)).toBeUndefined();
   });
 
   it('knows which conditions also count for other events', () => {
@@ -267,6 +288,17 @@ describe('variables', () => {
     expect(variableUsers(config, 'Work')).toEqual([]);
     config.triggers.news.loadRules.push({ id: 'x', match: '{{ variables.Total }}', op: 'GREATER_THAN', value: '5' });
     expect(variableUsers(config, 'Work')).toEqual(['the trigger Newsletter']);
+  });
+
+  it('does not take a value of the page or of an event for a variable with the same name', () => {
+    const users = (name: string, match: string) => {
+      const config = document();
+      config.variables.Mine = { name, type: 'string', value: 'x' };
+      config.triggers.news.loadRules.push({ id: 'x', match, op: 'EQUALS', value: '1' });
+      return variableUsers(config, 'Mine');
+    };
+    for (const [name, match] of [['title', '{{ system.page.title }}'], ['currency', '{{client.currency}}'], ['ip', '{{ system.device.ip }}'], ['value', '{{ client.value + 1 }}'], ['language', '{{ $lowercase(system.device.language) }}'], ['browser', '{{ system.device.user-agent.browser.name }}'], ['cart', '{{ client.`cart` }}']]) expect(users(name, match), match).toEqual([]);
+    for (const [name, match] of [['title', '{{ variables.title }}'], ['title', '{{ title }}'], ['title', '{{ system.page.title & variables.title }}'], ['price', '{{ client.price-variables.price }}'], ['currency', '{{ $lookup(client.rates, variables.currency) }}'], ['title', '{{ my.client.title }}'], ['Mine', '{{ variables.Mine }}']]) expect(users(name, match), match).toEqual(['the trigger Newsletter']);
   });
 
   it('checks them', () => {

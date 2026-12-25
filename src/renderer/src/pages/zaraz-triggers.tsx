@@ -3,32 +3,29 @@ import { useState } from 'react';
 import { useAccount } from '../lib/account';
 import { get, useApi } from '../lib/api';
 import { go } from '../lib/route';
-import type { WorkerScript, Zone } from '../lib/types';
+import type { WorkerScript } from '../lib/types';
 import { firesTooOften, listed, lookOf, LOOKS, matchOf, newId, newRule, OPS, ruleKind, RULES, ruleWords, same, triggerProblem, triggerUsers, triggerWords, variableProblem, variableUsers, type Rule, type Trigger, type Variable, type WorkerRef } from '../lib/zaraz';
 import { ask, Button, Card, Dialog, Empty, Field, FormError, IconButton, Switch } from '../ui/kit';
 import { toast } from '../ui/toast';
 import type { PartProps } from './zaraz';
-import { dashboard, saveLabel, useSave, type Setup } from './zaraz-use';
-
-/** Says why something has to stay for now, and leads to what uses it. */
-async function inUse(zone: Zone, name: string, users: string[], what: string) {
-  const part = users.every((u) => u.startsWith('the trigger ')) ? 'triggers' : 'tools';
-  if (await ask({ title: `${name} is in use`, body: `${listed(users)} ${users.length === 1 ? 'uses' : 'use'} it. ${what}`, action: `Show the ${part}`, safe: true })) go('zones', zone.id, 'zaraz', part);
-}
+import { dashboard, saveLabel, useBusy, useSave, type Setup } from './zaraz-use';
 
 /* ---------- Triggers ---------- */
 
 export function Triggers({ zone, setup }: PartProps) {
   const { config } = setup.doc;
   const [open, setOpen] = useState<{ id?: string; seen: Setup } | null>(null);
-  const save = useSave(zone);
+  const save = useSave(zone), busy = useBusy(zone);
   const triggers = Object.entries(config.triggers ?? {});
   const remove = async (id: string, trigger: Trigger) => {
     const users = triggerUsers(config, id);
-    if (users.length) return void inUse(zone, trigger.name, users, 'Choose another trigger there first, then delete this one.');
+    if (users.length) {
+      if (await ask({ title: `${trigger.name} is in use`, body: `${listed(users)} ${users.length === 1 ? 'uses' : 'use'} it. Choose another trigger there first, then delete this one.`, action: 'Show the tools', safe: true })) go('zones', zone.id, 'zaraz', 'tools');
+      return;
+    }
     if (await ask({ title: `Delete the trigger ${trigger.name}?`, body: 'No tool uses it.', action: 'Delete trigger' })) save.mutate({ seen: setup, change: (c) => { delete c.triggers[id]; }, done: 'Trigger deleted' });
   };
-  const add = <Button kind="primary" onClick={() => setOpen({ seen: setup })}><Plus size={15} /> Add trigger</Button>;
+  const add = <Button kind="primary" disabled={busy} onClick={() => setOpen({ seen: setup })}><Plus size={15} /> Add trigger</Button>;
   return (
     <Card title={<><h2>Triggers</h2>{triggers.length > 0 && <span className="count">{triggers.length}</span>}</>} actions={triggers.length > 0 && add}>
       {!triggers.length ? <Empty title="No triggers yet" action={add}>A trigger says when a tool runs, for example when a page opens or when somebody clicks a button.</Empty> : (
@@ -41,7 +38,7 @@ export function Triggers({ zone, setup }: PartProps) {
                 return (
                   <tr key={id}>
                     <td>
-                      <div className="cell">{builtIn ? <span style={{ fontWeight: 500 }}>{trigger.name}</span> : <button className="link" onClick={() => setOpen({ id, seen: setup })}>{trigger.name}</button>}</div>
+                      <div className="cell">{builtIn ? <span style={{ fontWeight: 500 }}>{trigger.name}</span> : <button className="link" disabled={busy} onClick={() => setOpen({ id, seen: setup })}>{trigger.name}</button>}</div>
                       {trigger.description && <div className="small faint cell" title={trigger.description}>{trigger.description}</div>}
                     </td>
                     <td className="break">{triggerWords(trigger)}</td>
@@ -49,8 +46,8 @@ export function Triggers({ zone, setup }: PartProps) {
                     <td className="end">
                       {builtIn ? <span className="small muted">From Cloudflare</span> : (
                         <>
-                          <IconButton label={`Edit ${trigger.name}`} onClick={() => setOpen({ id, seen: setup })}><Pencil size={15} /></IconButton>
-                          <IconButton label={`Delete ${trigger.name}`} danger disabled={save.isPending} onClick={() => remove(id, trigger)}><Trash2 size={15} /></IconButton>
+                          <IconButton label={`Edit ${trigger.name}`} disabled={busy} onClick={() => setOpen({ id, seen: setup })}><Pencil size={15} /></IconButton>
+                          <IconButton label={`Delete ${trigger.name}`} danger disabled={busy} onClick={() => remove(id, trigger)}><Trash2 size={15} /></IconButton>
                         </>
                       )}
                     </td>
@@ -175,7 +172,7 @@ function RuleBox({ rule, number, onChange, onRemove }: { rule: Rule; number: num
       {chosen === 'timer' && (
         <div className="cols">
           <Field label="Time (ms)" hint="1000 is one second."><input inputMode="numeric" value={String(s.interval ?? '')} onChange={(e) => set({ interval: whole(e.target.value) })} /></Field>
-          <Field label="How often" hint="1 counts once. A higher number starts the time again."><input inputMode="numeric" value={String(s.limit ?? '')} onChange={(e) => set({ limit: whole(e.target.value) })} /></Field>
+          <Field label="How often" hint="1 counts once. A higher number starts the time again. 0 repeats it as long as the page is open."><input inputMode="numeric" value={String(s.limit ?? '')} onChange={(e) => set({ limit: whole(e.target.value) })} /></Field>
         </div>
       )}
       {chosen === 'match' && <MatchFields rule={rule} onChange={onChange} />}
@@ -219,14 +216,14 @@ const TYPES: Record<Variable['type'], string> = { string: 'Text', secret: 'Priva
 export function Variables({ zone, setup }: PartProps) {
   const { config } = setup.doc;
   const [open, setOpen] = useState<{ id?: string; seen: Setup } | null>(null);
-  const save = useSave(zone);
+  const save = useSave(zone), busy = useBusy(zone);
   const variables = Object.entries(config.variables ?? {});
   const remove = async (id: string, variable: Variable) => {
     const users = variableUsers(config, id);
-    if (users.length) return void inUse(zone, variable.name, users, 'Take it out there first, then delete it.');
-    if (await ask({ title: `Delete the variable ${variable.name}?`, body: `Slopflare found no tool or trigger that uses it, but it may miss one. Look into the fields of your tools first if you are not sure.${variable.type === 'secret' ? ' Its value is private and cannot be shown again.' : ''}`, action: 'Delete variable' })) save.mutate({ seen: setup, change: (c) => { delete c.variables[id]; }, done: 'Variable deleted' });
+    const found = users.length ? `It seems to be used by ${listed(users)}. Fields and rules that name it would get no value any more. If you still need them, take it out there first.` : 'Slopflare found no tool or trigger that uses it, but it may miss one. Look into the fields of your tools first if you are not sure.';
+    if (await ask({ title: `Delete the variable ${variable.name}?`, body: `${found}${variable.type === 'secret' ? ' Its value is private and cannot be shown again.' : ''}`, action: 'Delete variable' })) save.mutate({ seen: setup, change: (c) => { delete c.variables[id]; }, done: 'Variable deleted' });
   };
-  const add = <Button kind="primary" onClick={() => setOpen({ seen: setup })}><Plus size={15} /> Add variable</Button>;
+  const add = <Button kind="primary" disabled={busy} onClick={() => setOpen({ seen: setup })}><Plus size={15} /> Add variable</Button>;
   return (
     <Card title={<><h2>Variables</h2>{variables.length > 0 && <span className="count">{variables.length}</span>}</>} actions={variables.length > 0 && add}>
       {!variables.length ? <Empty title="No variables yet" action={add}>A variable is a value that several tools and triggers share. If it changes, you change it once.</Empty> : (
@@ -240,13 +237,13 @@ export function Variables({ zone, setup }: PartProps) {
                   const value = variable.type === 'worker' ? (variable.value as WorkerRef | undefined)?.escapedWorkerName : variable.type === 'string' ? String(variable.value ?? '') : undefined;
                   return (
                     <tr key={id}>
-                      <td><div className="cell"><button className="link" onClick={() => setOpen({ id, seen: setup })}>{variable.name}</button></div></td>
+                      <td><div className="cell"><button className="link" disabled={busy} onClick={() => setOpen({ id, seen: setup })}>{variable.name}</button></div></td>
                       <td>{TYPES[variable.type] ?? variable.type}</td>
                       <td>{variable.type === 'secret' ? <span className="muted">Not shown</span> : <div className="cell mono" title={value}>{value}</div>}</td>
                       <td><div className="cell" title={users.join('\n')}>{users.length ? listed(users) : <span className="muted">No use found</span>}</div></td>
                       <td className="end">
-                        <IconButton label={`Edit ${variable.name}`} onClick={() => setOpen({ id, seen: setup })}><Pencil size={15} /></IconButton>
-                        <IconButton label={`Delete ${variable.name}`} danger disabled={save.isPending} onClick={() => remove(id, variable)}><Trash2 size={15} /></IconButton>
+                        <IconButton label={`Edit ${variable.name}`} disabled={busy} onClick={() => setOpen({ id, seen: setup })}><Pencil size={15} /></IconButton>
+                        <IconButton label={`Delete ${variable.name}`} danger disabled={busy} onClick={() => remove(id, variable)}><Trash2 size={15} /></IconButton>
                       </td>
                     </tr>
                   );
