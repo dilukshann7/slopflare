@@ -10,6 +10,7 @@ import { permissionName } from '../lib/token';
 import { addRule, changeFallback, changeRule, FALLBACK, formHostname, formProblem, hiddenBy, hiddenOptions, isAnyHost, isDeep, isLocal, isTls, isWeb, moveUp, newSecret, orphan, planRecord, platform, readService, recordFor, removeRule, RuleGone, runCommand, same, serviceProblem, SERVICES, split, targetOf, toForm, toRule, writeService, zoneFor, type Connector, type DnsEntry, type DnsPlan, type HostForm, type Rule, type ServiceType, type System, type TunnelConfig, type TunnelInfo } from '../lib/tunnel';
 import type { Zone } from '../lib/types';
 import { ask, Async, Badge, Button, Card, Dialog, Empty, ErrorBox, Field, FormError, IconButton, Page, SearchBox, Segmented, StaleNote, Switch } from '../ui/kit';
+import { PinButton } from '../ui/pin';
 import { toast } from '../ui/toast';
 import './network.css';
 
@@ -55,7 +56,7 @@ function TunnelList() {
           {() => !all.length ? <Empty title="No tunnels yet" action={create}>A tunnel connects a computer to Cloudflare from the inside, so your router stays closed.</Empty> : !shown.length ? <Empty title={`Nothing matches “${text}”`} action={<Button onClick={() => setText('')}>Clear filter</Button>} /> : (
             <div className="table-wrap">
               <table>
-                <thead><tr><th>Name</th><th>Status</th><th>Data centres</th><th>Connected</th><th>Set up in</th><th><span className="sr">Actions</span></th></tr></thead>
+                <thead><tr><th>Name</th><th>Status</th><th>Data centers</th><th>Connected</th><th>Set up in</th><th><span className="sr">Actions</span></th></tr></thead>
                 <tbody>{shown.map((t) => (
                   <tr key={t.id}>
                     <td><div className="cell"><button className="link" onClick={() => go('tunnels', t.id)}>{t.name}</button></div><div className="mono faint cell" title={t.id}>{t.id}</div></td>
@@ -80,7 +81,9 @@ function TunnelList() {
   );
 }
 
-function NameDialog({ tunnel, onClose }: { tunnel?: TunnelInfo; onClose: () => void }) {
+function NameDialog({ tunnel: given, onClose }: { tunnel?: TunnelInfo; onClose: () => void }) {
+  // As it was when the window opened, because it is loaded again meanwhile.
+  const [tunnel] = useState(given);
   const close = useClose(onClose);
   const account = useAccount();
   const client = useQueryClient();
@@ -93,6 +96,7 @@ function NameDialog({ tunnel, onClose }: { tunnel?: TunnelInfo; onClose: () => v
     setError('');
     setAttempt((n) => n + 1);
     if (!name.trim()) return setError('Enter a name.');
+    if (tunnel && name.trim() === tunnel.name) return onClose();
     setBusy(true);
     try {
       if (tunnel) await call({ method: 'PATCH', path: `${path}/${enc(tunnel.id)}`, body: { name: name.trim() } });
@@ -108,7 +112,7 @@ function NameDialog({ tunnel, onClose }: { tunnel?: TunnelInfo; onClose: () => v
     }
   };
   return (
-    <Dialog title={tunnel ? `Rename ${tunnel.name}` : 'Create a tunnel'} onClose={onClose} onSubmit={submit} footer={<><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={busy}>{tunnel ? 'Rename' : 'Create tunnel'}</Button></>}>
+    <Dialog title={tunnel ? `Rename ${tunnel.name}` : 'Create a tunnel'} stay={busy} onClose={() => { if (!busy) onClose(); }} onSubmit={submit} footer={<><Button disabled={busy} onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={busy}>{tunnel ? 'Rename' : 'Create tunnel'}</Button></>}>
       <Field label="Name" hint={tunnel ? 'Only the name changes. Everything that is published stays online.' : 'For example the computer that it runs on. The next page shows how to start it.'}>
         <input value={name} placeholder="home-server" spellCheck={false} autoComplete="off" onChange={(e) => setName(e.target.value)} />
       </Field>
@@ -209,13 +213,13 @@ function TunnelPage({ id }: { id: string }) {
       back={back}
       title={t.name}
       sub={<span className="net-sub"><Badge status={t.status} /><span className="mono">{t.id}</span><button className="net-copy" aria-label="Copy tunnel ID" title="Copy tunnel ID" onClick={() => copy(t.id, 'Tunnel ID copied')}><Copy size={13} /></button></span>}
-      actions={<><Button onClick={() => setRenaming(true)}><Pencil size={14} /> Rename</Button><Button onClick={() => remove(t)}><Trash2 size={14} /> Delete</Button></>}
+      actions={<><PinButton name={t.name} to={['tunnels', id]} /><Button onClick={() => setRenaming(true)}><Pencil size={14} /> Rename</Button><Button onClick={() => remove(t)}><Trash2 size={14} /> Delete</Button></>}
     >
       <StaleNote query={tunnel.error ? tunnel : connectors} bare />
       <div className="tiles">
         <Tile icon={<Activity size={14} />} label="Status" value={cap(t.status)} note={t.conns_active_at ? `Connected ${ago(t.conns_active_at)}` : t.status === 'inactive' ? 'Never connected' : `Disconnected ${ago(t.conns_inactive_at)}`} />
         <Tile icon={<Server size={14} />} label="Connectors" value={connectors.data ? num(live.length) : dash} note={live.length ? `cloudflared ${unique(live.map((c) => c.version)).join(', ')}` : connectors.data ? 'None connected' : connectors.error ? 'Not readable' : 'Loading'} />
-        <Tile icon={<Cable size={14} />} label="Connections" value={connectors.data ? num(conns.length) : dash} note={conns.length ? `Through ${places(conns)}` : connectors.data ? 'To no data centre' : connectors.error ? 'Not readable' : 'Loading'} />
+        <Tile icon={<Cable size={14} />} label="Connections" value={connectors.data ? num(conns.length) : dash} note={conns.length ? `Through ${places(conns)}` : connectors.data ? 'To no data center' : connectors.error ? 'Not readable' : 'Loading'} />
         <Tile icon={<Globe size={14} />} label="Public hostnames" value={saved.data ? num(rules.length) : dash} note={saved.data ? dnsNote() : saved.error ? 'Not readable' : 'Loading'} />
       </div>
       {local && <div className="note-box"><Info size={16} /><div>This tunnel is set up with a configuration file on the computer that runs it. Change its hostnames in that file: here they are read-only.{idle && <> To start it there, run <code>cloudflared tunnel run {/\s/.test(t.name) ? t.id : t.name}</code></>}</div></div>}
@@ -250,7 +254,7 @@ function Connectors({ tunnel, list }: { tunnel: TunnelInfo; list: Connector[] })
     <Card title={<><h2>Connectors</h2><span className="count">{num(list.length)}</span></>}>
       <div className="table-wrap">
         <table>
-          <thead><tr><th>Runs on</th><th>Version</th><th>Address</th><th>Data centres</th><th>Connected</th><th><span className="sr">Actions</span></th></tr></thead>
+          <thead><tr><th>Runs on</th><th>Version</th><th>Address</th><th>Data centers</th><th>Connected</th><th><span className="sr">Actions</span></th></tr></thead>
           <tbody>{list.map((c) => {
             const conns = c.conns ?? [], name = platform(c.arch) || 'Computer';
             return (
@@ -357,7 +361,7 @@ function TokenDialog({ tunnel, connected, onClose, onDone }: { tunnel: TunnelInf
     if (cut) await call({ method: 'DELETE', path: `${path}/connections` }).catch((e) => { throw new Error(`The token was replaced, but the computers are still connected. ${(e as Error).message}`); });
   }, { success: 'Token replaced', refresh: [['tunnel', tunnel.id], ['tunnels', account.id]], onDone: close, needs: NEEDS, inline: true });
   return (
-    <Dialog title="Replace the token?" onClose={onClose} onSubmit={() => replace.mutate()} footer={<><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="danger" className="solid" busy={replace.isPending}>Replace token</Button></>}>
+    <Dialog title="Replace the token?" stay={replace.isPending} onClose={() => { if (!replace.isPending) onClose(); }} onSubmit={() => replace.mutate()} footer={<><Button disabled={replace.isPending} onClick={onClose}>Cancel</Button><Button type="submit" kind="danger" className="solid" busy={replace.isPending}>Replace token</Button></>}>
       <p className="muted">The current token stops working for new connections. Computers that are connected stay online until they restart, then they need the command with the new token.</p>
       {connected && <label className="check"><input type="checkbox" checked={cut} onChange={(e) => setCut(e.target.checked)} /> Also disconnect every computer now, because somebody else may have the token</label>}
       <FormError error={replace.error} attempt={replace.submittedAt} />
@@ -569,7 +573,8 @@ function HostDialog({ tunnel, config, rule, zones, records, onClose }: { tunnel:
     return (
       <Dialog
         title={clash.reason ? 'The DNS records could not be read' : `${hostname} is already in use`}
-        onClose={onClose}
+        // Back to the form, which still has everything that was entered.
+        stay={busy} onClose={() => { if (!busy) setClash(null); }}
         footer={
           <>
             <Button className="left" disabled={busy} onClick={() => setClash(null)}>Back</Button>
@@ -584,7 +589,7 @@ function HostDialog({ tunnel, config, rule, zones, records, onClose }: { tunnel:
     );
   }
   return (
-    <Dialog title={rule ? `Edit ${address(rule)}` : 'Add a public hostname'} onClose={onClose} onSubmit={() => submit()} footer={<><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={busy}>{rule ? 'Save' : 'Add hostname'}</Button></>}>
+    <Dialog title={rule ? `Edit ${address(rule)}` : 'Add a public hostname'} stay={busy} onClose={() => { if (!busy) onClose(); }} onSubmit={() => submit()} footer={<><Button disabled={busy} onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={busy}>{rule ? 'Save' : 'Add hostname'}</Button></>}>
       {!anyHost && (
         <>
           <div className="net-host">
@@ -649,7 +654,7 @@ function FallbackDialog({ rule, change, onClose, onSaved }: { rule: Rule; change
     }
   };
   return (
-    <Dialog title="Everything else" onClose={onClose} onSubmit={submit} footer={<><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={busy}>Save</Button></>}>
+    <Dialog title="Everything else" stay={busy} onClose={() => { if (!busy) onClose(); }} onSubmit={submit} footer={<><Button disabled={busy} onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={busy}>Save</Button></>}>
       <p className="muted">Answers requests that match no hostname in the list. Status code 404 means “not found”.</p>
       <ServiceFields {...form} onChange={setForm} />
       <FormError error={error} attempt={attempt} />
@@ -672,7 +677,7 @@ function RemoveDialog({ tunnel, config, rule, zones, records, onClose }: { tunne
     }
   }, { success: 'Hostname removed', refresh: [['tunnel', tunnel.id]], onDone: close, needs: NEEDS });
   return (
-    <Dialog title={`Remove ${address(rule)}?`} onClose={onClose} onSubmit={() => remove.mutate()} footer={<><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="danger" className="solid" busy={remove.isPending}>Remove hostname</Button></>}>
+    <Dialog title={`Remove ${address(rule)}?`} stay={remove.isPending} onClose={() => { if (!remove.isPending) onClose(); }} onSubmit={() => remove.mutate()} footer={<><Button disabled={remove.isPending} onClick={onClose}>Cancel</Button><Button type="submit" kind="danger" className="solid" busy={remove.isPending}>Remove hostname</Button></>}>
       <p className="muted break">Requests{rule.path ? <> with the path <span className="mono">{rule.path}</span></> : ''} no longer reach <span className="mono">{rule.service}</span>. The service itself keeps running.</p>
       {record && zone && <label className="check"><input type="checkbox" checked={drop} onChange={(e) => setDrop(e.target.checked)} /> <span className="break">Also delete the DNS record {record.name}</span></label>}
     </Dialog>
