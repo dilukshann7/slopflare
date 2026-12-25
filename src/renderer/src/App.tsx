@@ -11,6 +11,7 @@ import { groupOf, NAV } from './nav';
 import { AiPlayground } from './pages/ai';
 import { AuditLog } from './pages/audit';
 import { Connect } from './pages/connect';
+import { ContainerPage } from './pages/containers';
 import { D1 } from './pages/d1';
 import { Domains } from './pages/domains';
 import { Explorer } from './pages/explorer';
@@ -18,10 +19,12 @@ import { Home } from './pages/home';
 import { KV } from './pages/kv';
 import { Palette } from './pages/palette';
 import { PagesProjects } from './pages/pages';
+import { PlatformPage } from './pages/platforms';
 import { R2 } from './pages/r2';
 import { Section } from './pages/section';
 import { Tunnels } from './pages/tunnels';
 import { Workers } from './pages/workers';
+import { WorkflowPage } from './pages/workflows';
 import { uploadsRunning } from './pages/uploads';
 import { ZonePage } from './pages/zone';
 import { Boundary } from './ui/boundary';
@@ -190,6 +193,9 @@ function Shell({ auth, onDisconnected }: { auth: AuthStatus; onDisconnected: (st
 
 function Content({ page, rest }: { page: string; rest: string[] }) {
   const [id, tab, sub] = rest;
+  if (page === 'workflows' && tab) return <WorkflowPage name={tab} run={sub} />;
+  if (page === 'platforms' && tab) return <PlatformPage namespace={tab} worker={sub} />;
+  if (page === 'containers' && id === 'containers' && tab) return <ContainerPage id={tab} />;
   if (SECTIONS[page]) return <Section page={page} tab={id} child={tab} />;
   switch (page) {
     case 'zones':

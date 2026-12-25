@@ -753,7 +753,7 @@ function CronDialog({ busy, onClose, onSave }: { busy: boolean; onClose: () => v
   );
 }
 
-function SecretDialog({ path, name, secret, taken, onClose }: { path: string; name: string; secret?: string; taken: string[]; onClose: () => void }) {
+export function SecretDialog({ path, name, secret, taken, refresh, onClose }: { path: string; name: string; secret?: string; taken: string[]; /** For a Worker that is not in the usual list. */ refresh?: string[][]; onClose: () => void }) {
   const account = useAccount();
   const [key, setKey] = useState(secret ?? '');
   const [text, setText] = useState('');
@@ -764,7 +764,7 @@ function SecretDialog({ path, name, secret, taken, onClose }: { path: string; na
     // Cloudflare replaces a secret of the same name, and its old value cannot be read back.
     if (!secret && (await get<Settings>(`${path}/settings`)).bindings?.some((b) => b.name === key)) throw new Error(`${key} already exists, so nothing was saved.`);
     await call({ method: 'PUT', path: `${path}/secrets`, body: { name: key, text: value, type: 'secret_text' } });
-  }, { success: 'Secret saved', refresh: refreshAfterDeploy(account.id, name), needs: NEEDS, onDone: onClose });
+  }, { success: 'Secret saved', refresh: refresh ?? refreshAfterDeploy(account.id, name), needs: NEEDS, onDone: onClose });
   return (
     <Dialog title={secret ? `Replace ${secret}` : 'Add secret'} onClose={onClose} onSubmit={() => ok && save.mutate()} footer={<><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={save.isPending} disabled={!ok}>Save secret</Button></>}>
       {!secret && <Field label="Name" hint={nameHint(key, taken)}><input className="mono" value={key} placeholder="API_KEY" spellCheck={false} onChange={(e) => setKey(e.target.value.trim())} /></Field>}
@@ -781,7 +781,7 @@ interface EditProps {
   onSave: (binding: Binding) => void;
 }
 
-function VariableDialog({ old, taken, busy, onClose, onSave }: EditProps) {
+export function VariableDialog({ old, taken, busy, onClose, onSave }: EditProps) {
   const [key, setKey] = useState(old?.name ?? '');
   const [type, setType] = useState<'plain_text' | 'json'>(old?.type === 'json' ? 'json' : 'plain_text');
   const [text, setText] = useState(old ? (old.type === 'json' ? JSON.stringify(old.json, null, 2) : String(old.text ?? '')) : '');

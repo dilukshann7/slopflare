@@ -28,6 +28,7 @@ export const NAV: NavGroup[] = [
       { id: 'workflows', label: 'Workflows', icon: ListChecks },
       { id: 'durable-objects', label: 'Durable Objects', icon: CircuitBoard },
       { id: 'containers', label: 'Containers', icon: Container },
+      { id: 'platforms', label: 'Platforms', icon: Building2 },
       { id: 'worker-domains', label: 'Custom domains', icon: Link2 },
     ],
   },

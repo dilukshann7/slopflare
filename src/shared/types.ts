@@ -91,6 +91,54 @@ export interface UploadTarget {
   jurisdiction?: string;
 }
 
+/** A video or a site on its way from this computer to Cloudflare. */
+export interface Upload {
+  id: string;
+  kind: 'video' | 'site';
+  accountId: string;
+  /** Name of the file, or of the Pages project. */
+  name: string;
+  /** Where a site comes from, and the branch that it is published as. */
+  site?: { folder: string; branch: string };
+  /** `waiting`: the connection was lost, and the upload goes on by itself as soon as it is back. */
+  state: 'queued' | 'active' | 'waiting' | 'done' | 'error' | 'cancelled';
+  /** What is happening to a site. From `publish` on, it can no longer be cancelled. */
+  step?: 'prepare' | 'send' | 'publish';
+  /** Bytes, or files while a site is prepared. */
+  sent: number;
+  total: number;
+  /** Where the site can be opened, once Cloudflare has published it. */
+  url?: string;
+  /** Cloudflare took the site, but had not finished when the app stopped looking. */
+  unfinished?: boolean;
+  failure?: Pick<ApiResponse, 'status' | 'errors'>;
+}
+
+/** What uploading a chosen folder to Pages would do. The folder itself is only known to the main process. */
+export interface SitePlan {
+  /** For `deploySite`. */
+  id: string;
+  folder: string;
+  files: number;
+  bytes: number;
+  /** What is at the top of the folder. Folders have a number of files. */
+  entries: { name: string; files?: number; bytes: number }[];
+  skipped: { path: string; why: string }[];
+  /** `_headers`, `_redirects`, `_routes.json` and `_worker.js`: they set up the site and are not published as files. */
+  settings: string[];
+  /** Why the folder cannot be uploaded. */
+  problems: string[];
+  notes: string[];
+}
+
+/** A file that the person chose. Where it is on the computer is only known to the main process. */
+export interface ChosenFile {
+  /** For `uploadFile`. */
+  id: string;
+  name: string;
+  size: number;
+}
+
 /** What a running Worker reports. Only the fields that the app shows are listed. */
 export interface TailEvent {
   outcome?: string;

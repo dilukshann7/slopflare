@@ -11,6 +11,9 @@ import { Figures, Tile } from '../ui/figures';
 import { Async, Badge, Button, Card, CopyButton, Empty, ErrorBox, Field, SearchBox } from '../ui/kit';
 import { useResource } from '../ui/resource';
 import { toast } from '../ui/toast';
+import { AddRegistry, ContainerUsage } from './containers';
+import { OpenPlatforms, PlatformsIntro } from './platforms';
+import { QueueOverview } from './queue-messages';
 import { RedirectSwitches } from './redirects';
 import { SiteFigures, siteName } from './site-figures';
 import { UploadVideo, VideoUploads } from './uploads';
@@ -423,6 +426,9 @@ export interface Extra {
 
 /** What a product needs besides its list, by "page/resource". */
 export const EXTRA: Record<string, Extra> = {
+  'containers/containers': { above: ContainerUsage },
+  'containers/registries': { toolbar: AddRegistry },
+  'platforms/platforms': { toolbar: OpenPlatforms, above: PlatformsIntro },
   'images/images': { toolbar: UploadPictures, above: ImagesUsage },
   'stream/videos': { toolbar: UploadVideo, above: () => <><VideoUploads /><StreamUsage /></> },
   'ai-gateway/ai-gateway': { below: GatewayRequests },
@@ -441,7 +447,7 @@ export const EXTRA: Record<string, Extra> = {
 };
 
 /** The same above the list that belongs to one item, by "page/resource/list". */
-export const CHILD_EXTRA: Record<string, ComponentType<{ parent: Row }>> = { 'firewall/lists/items': RedirectsOfList };
+export const CHILD_EXTRA: Record<string, ComponentType<{ parent: Row }>> = { 'firewall/lists/items': RedirectsOfList, 'queues/queues/consumers': QueueOverview };
 
 /** Pages that make sense only after something was set up in Cloudflare. */
 export const GATES: Record<string, ComponentType<{ children: ReactNode }>> = { access: ZeroTrustGate };

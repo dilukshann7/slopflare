@@ -172,9 +172,9 @@ export const SEEDS = {
   ],
   'workflows/workflows': [
     workflow('order-fulfilment', 'api-gateway', 'OrderFulfilment', 0.02, { complete: 1204, running: 2, errored: 3 }),
-    workflow('nightly-export', 'nightly-report', 'NightlyExport', 0.6, { complete: 88 }),
+    { ...workflow('nightly-export', 'nightly-report', 'NightlyExport', 0.6, { complete: 88 }), schedules: [{ cron: '0 3 * * *', next_instance: ahead(0.4) }] },
     workflow('customer-onboarding-with-manual-approval', 'api-gateway', 'CustomerOnboardingWorkflow', 4, { waiting: 5 }),
-    workflow('thumbnail-backfill', 'image-resizer', 'ThumbnailBackfill', 71, { terminated: 1 }),
+    { ...workflow('thumbnail-backfill', 'thumbnails', 'ThumbnailBackfill', 71, { terminated: 1 }), script_deleted: true },
     workflow('refunds', 'api-gateway', 'RefundWorkflow', null, {}),
   ],
   'workflows/workflows/child': [

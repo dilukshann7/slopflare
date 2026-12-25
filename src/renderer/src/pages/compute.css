@@ -1,0 +1,39 @@
+.cx-id { font-size: 0.8em; }
+.cx-on-dark { color: inherit; text-decoration-color: currentColor; }
+.cx-gap { margin-bottom: 12px; }
+.cx-pair { align-items: start; }
+
+/* ---------- Long text ---------- */
+.cx-text { position: relative; min-width: 0; }
+.cx-text pre { max-height: 340px; padding: 0 64px 0 0; }
+.cx-text p { margin-top: 8px; }
+.cx-text-tools { position: absolute; top: 8px; right: 10px; display: flex; background: var(--raised); border-radius: 99px; }
+
+/* ---------- Steps of a run ---------- */
+.cx-steps { margin: 0; padding: 0 20px 14px; list-style: none; }
+.cx-step { position: relative; padding-left: 34px; }
+/* The line from one step to the next. */
+.cx-step:not(:last-child)::before { content: ''; position: absolute; left: 10px; top: 32px; bottom: -8px; width: 1px; background: var(--line-strong); }
+.cx-dot { position: absolute; left: 0; top: 9px; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--hover); color: var(--ink-2); }
+.cx-step[data-state='done'] .cx-dot { background: var(--accent-soft); color: var(--accent); }
+.cx-step[data-state='failed'] .cx-dot { background: #fcebea; color: var(--bad-ink); }
+.cx-step:is([data-state='running'], [data-state='retrying'], [data-state='sleeping'], [data-state='waiting']) .cx-dot { background: #fdf3dc; color: #8a5200; }
+.cx-step-head { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 40px; padding: 4px 10px; border: 0; border-radius: 11px; background: none; text-align: left; }
+button.cx-step-head { cursor: pointer; transition: background var(--ease); }
+button.cx-step-head:hover { background: var(--raised); }
+.cx-step-head > svg { flex: none; color: var(--ink-3); transition: rotate var(--ease); }
+.cx-step-head[aria-expanded='true'] > svg { rotate: 90deg; }
+.cx-step-head b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.cx-step-head > span { flex: none; }
+.cx-step-head time { flex: none; margin-left: auto; color: var(--ink-2); font-size: 13px; font-variant-numeric: tabular-nums; }
+.cx-step-body { display: flex; flex-direction: column; gap: 12px; padding: 4px 10px 18px 34px; }
+.cx-step-body .kv-list { gap: 4px 18px; }
+.card .cx-step-body table { width: 100%; margin: 0; }
+
+/* ---------- Tags and problems ---------- */
+.cx-tags { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 2px 20px 18px; list-style: none; }
+.cx-tags li { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 1px 3px 1px 12px; border-radius: 99px; background: var(--raised); font-size: 13px; }
+.cx-problems { margin: 0; padding: 0 20px 8px; list-style: none; }
+.cx-problems li { padding: 11px 0; border-bottom: 1px solid var(--line); }
+.cx-problems li:last-child { border-bottom: 0; }
+.cx-problems b { font-weight: 500; }

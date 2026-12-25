@@ -1,6 +1,7 @@
 import type { Field, Form, Resource, Row, Source } from '../lib/resource.ts';
 import { fromOrigins, fromRules, toOrigins, toRules } from '../lib/access.ts';
 import { acls, detections, peers, tsigs } from './domain.ts';
+import { canPause, canStop, consumerBody, CONTAINER_HEALTH, DEPLOYED_WITH, isOver, messageBody, REGISTRIES, RUN_STATUS, runningIn, startBody, STARTED_BY } from '../lib/compute.ts';
 
 const pick = (...values: string[]): [string, string][] => values.map((v) => [v, v.replace(/[-_]/g, ' ').replace(/^./, (c) => c.toUpperCase())]);
 const ZONES: Source = { path: '/zones', value: 'id', label: 'name', perPage: 50 };
@@ -17,10 +18,11 @@ const emptied = (...names: string[]) => (body: Row, { row }: { row?: Row }): Row
 
 /* ---------- Compute ---------- */
 
+const TRUSTED = 'Every Worker in this namespace can then read and change what your domain keeps in its cache, also for other customers.';
 
 const instances = (workflow: Row): Resource => ({
   id: 'instances', title: 'Runs', noun: 'run', about: 'Every start of this workflow is listed here.',
-  path: `workflows/${encodeURIComponent(workflow.name)}/instances`, perPage: 100, max: 300, key: 'id', name: 'id', needs: 'Workers Scripts',
+  path: `workflows/${encodeURIComponent(workflow.name)}/instances`, paging: 'cursor', perPage: 100, max: 300, key: 'id', name: 'id', needs: 'Workers Scripts', opens: true,
   columns: [{ label: 'Run', path: 'id', as: 'mono' }, { label: 'Status', path: 'status', as: 'badge', labels: RUN_STATUS }, { label: 'Started by', path: 'trigger_source', labels: STARTED_BY }, { label: 'Started', path: 'started_on', as: 'date' }, { label: 'Ended', path: 'ended_on', as: 'date' }],
   actions: [
     { label: 'Pause', icon: 'pause', method: 'PATCH', path: '{id}/status', fixed: { status: 'pause' }, done: 'Pausing the run', when: (r) => canPause(r.status) },
@@ -43,7 +45,11 @@ const queues: Resource = {
   remove: { warning: 'Messages that are still waiting are lost.', typed: true },
   toggle: { path: 'settings.delivery_paused', label: 'Delivering', on: false, off: true, warnOff: 'Messages are kept, but no Worker receives them until you turn it on again.' },
   actions: [
-    { label: 'Send a message', icon: 'send', path: '{queue_id}/messages', fields: [{ path: 'body', label: 'Message', type: 'area' }], fixed: { content_type: 'text' }, done: 'Message sent' },
+    { label: 'Send a message', icon: 'send', path: '{queue_id}/messages', done: 'Message sent', prepare: messageBody, fields: [
+      { path: 'body', label: 'Message', type: 'area' },
+      { path: 'content_type', label: 'Send as', type: 'select', options: [['text', 'Text'], ['json', 'JSON']], value: 'text', hint: 'A Worker gets JSON as a finished object.' },
+      { path: 'delay_seconds', label: 'Delay delivery by, in seconds', type: 'number', optional: true },
+    ] },
     { label: 'Delete all messages', icon: 'clear', path: '{queue_id}/purge', fixed: { delete_messages_permanently: true }, confirm: 'Every waiting message is deleted without being delivered.', done: 'Queue emptied' },
   ],
   child: (queue) => ({
@@ -52,21 +58,28 @@ const queues: Resource = {
     columns: [{ label: 'Worker', path: 'script_name', or: 'type', labels: { http_pull: 'Your own service' } }, { label: 'Type', path: 'type' }, { label: 'Messages per batch', path: 'settings.batch_size', as: 'num' }, { label: 'Retries', path: 'settings.max_retries', as: 'num' }, { label: 'Failed messages go to', path: 'dead_letter_queue' }, { label: 'Created', path: 'created_on', as: 'date' }],
     fields: [
       { path: 'type', label: 'Type', type: 'select', on: 'create', options: [['worker', 'Worker'], ['http_pull', 'HTTP pull']], value: 'worker', hint: 'With HTTP pull, your own service asks for the messages.' },
-      { path: 'script_name', label: 'Worker', type: 'select', from: { path: 'workers/scripts', value: 'id', label: 'id' }, when: (f) => f.type === 'worker', hint: 'Its code needs a queue handler.' },
+      { path: 'script_name', label: 'Worker', type: 'select', on: 'create', from: { path: 'workers/scripts', value: 'id', label: 'id' }, when: (f) => f.type === 'worker', hint: 'Its code needs a queue handler.' },
       { path: 'settings.batch_size', label: 'Messages per batch', type: 'number', value: '10' }, { path: 'settings.max_retries', label: 'Retries', type: 'number', value: '3' },
       { path: 'dead_letter_queue', label: 'Failed messages go to', type: 'select', optional: true, from: { path: 'queues', value: 'queue_name', label: 'queue_name', perPage: 100 }, hint: 'Without a queue for them, messages are deleted after the last retry.' },
+      { path: 'settings.retry_delay', label: 'Pause before a retry, in seconds', type: 'number', optional: true },
+      { path: 'settings.max_wait_time_ms', label: 'Wait for a full batch, in milliseconds', type: 'number', optional: true, when: (f) => f.type === 'worker', hint: 'A batch that is not full goes out after this time.' },
       { path: 'settings.max_concurrency', label: 'Batches at the same time, at most', type: 'number', optional: true, when: (f) => f.type === 'worker', hint: 'Leave this empty to let Cloudflare choose, which it recommends.' },
       { path: 'settings.visibility_timeout_ms', label: 'Time to handle a batch, in milliseconds', type: 'number', optional: true, when: (f) => f.type === 'http_pull', hint: 'After this time, messages that your service did not confirm are handed out again.' },
     ],
-    create: {}, remove: { warning: 'Messages stay in the queue until another consumer takes them or they expire.' },
+    create: { prepare: consumerBody }, edit: { method: 'PUT', keep: ['type', 'script_name', 'dead_letter_queue', 'settings'], prepare: consumerBody },
+    remove: { warning: 'Messages stay in the queue until another consumer takes them or they expire.' },
   }),
 };
 
 const workflows: Resource = {
   id: 'workflows', title: 'Workflows', noun: 'workflow', about: 'Workflows run long tasks step by step and survive restarts. Deploy one with Wrangler to see it here.',
   path: 'workflows', perPage: 100, key: 'name', name: 'name', needs: 'Workers Scripts',
-  columns: [{ label: 'Name', path: 'name' }, { label: 'Worker', path: 'script_name' }, { label: 'Class', path: 'class_name', as: 'mono' }, { label: 'Last started', path: 'triggered_on', as: 'date' }],
-  actions: [{ label: 'Start a run', icon: 'play', path: '{name}/instances', fields: [{ path: 'params', label: 'Parameters as JSON', type: 'json', optional: true, placeholder: '{}' }], done: 'Run started' }],
+  columns: [{ label: 'Name', path: 'name' }, { label: 'Worker', path: 'script_name', note: (r) => (r.script_deleted ? 'This Worker was deleted' : undefined) }, { label: 'Class', path: 'class_name', as: 'mono' }, { label: 'Last started', path: 'triggered_on', as: 'date' }],
+  actions: [{ label: 'Start a run', icon: 'play', path: '{name}/instances', done: 'Run started', prepare: startBody, when: (r) => !r.script_deleted, fields: [
+    { path: 'params', label: 'Parameters as JSON', type: 'area', optional: true, placeholder: '{}', hint: 'Your code reads them as event.payload.' },
+    { path: 'instance_id', label: 'ID of the run', optional: true, hint: 'Cloudflare makes one if you leave this empty.' },
+  ] }],
+  remove: { warning: 'All of its runs are deleted, also those that are still going. The Worker stays, and its next deploy can create the workflow again.', typed: true },
   child: instances,
 };
 
@@ -81,8 +94,37 @@ const durableObjects: Resource = {
 };
 
 const containers: Resource = {
-  id: 'containers', title: 'Containers', noun: 'container', about: 'Containers that Workers start on demand appear here after they are deployed.', path: 'containers/applications', paging: 'none', key: 'id', name: 'name', needs: 'Containers',
-  columns: [{ label: 'Name', path: 'name', sub: 'configuration.image' }, { label: 'Health', path: 'health.summary', as: 'badge' }, { label: 'Size', path: 'configuration.instance_type', as: 'word' }, { label: 'Running', path: 'instances', as: 'num' }, { label: 'Limit', path: 'max_instances', as: 'num' }, { label: 'Changed', path: 'updated_at', as: 'date' }],
+  id: 'containers', title: 'Containers', noun: 'container', about: 'Containers that Workers start on demand appear here after they are deployed. Create one with Wrangler, which also uploads its image.', path: 'containers/applications', paging: 'none', key: 'id', name: 'name', needs: 'Workers Containers', opens: true,
+  // Their values are often passwords.
+  hide: ['configuration.environment_variables.*.value'],
+  columns: [{ label: 'Name', path: 'name', sub: 'configuration.image' }, { label: 'Health', path: 'health.summary', as: 'badge', labels: CONTAINER_HEALTH, note: (r) => `${runningIn(r)} running` }, { label: 'Size', path: 'configuration.instance_type' }, { label: 'At most', path: 'max_instances', as: 'num' }, { label: 'Changed', path: 'updated_at', as: 'date' }],
+  remove: { warning: 'All of its instances stop, and Workers that call it fail. The image and the Worker stay.', typed: true },
+};
+const registries: Resource = {
+  id: 'registries', title: 'Image registries', noun: 'registry', about: 'Containers can use images from Cloudflare’s own registry and public ones from Docker Hub without any setup. Add a registry to use private images.', path: 'containers/registries', paging: 'none', key: 'domain', name: 'domain', needs: 'Workers Containers',
+  columns: [{ label: 'Address', path: 'domain' }, { label: 'Provider', path: 'kind', labels: { ...Object.fromEntries(Object.entries(REGISTRIES).map(([kind, r]) => [kind, r.label])), default: 'Cloudflare' } }, { label: 'Signs in as', path: 'public_key', as: 'mono' }, { label: 'Added', path: 'created_at', as: 'date' }],
+  remove: { warning: 'Containers can no longer load images from it. Its password stays in the Secrets Store.', verb: 'Remove', when: (r) => r.kind !== 'default' },
+};
+
+const dispatchWorkers = (namespace: Row): Resource => ({
+  id: 'scripts', title: 'Workers', noun: 'Worker', about: 'Your platform uploads the Workers of your customers over the API. To try it out, run wrangler deploy with the option --dispatch-namespace.',
+  path: `workers/dispatch/namespaces/${encodeURIComponent(namespace.namespace_name)}/scripts`, paging: 'none', key: 'script.id', name: 'script.id', needs: 'Workers Scripts', opens: true,
+  columns: [{ label: 'Name', path: 'script.id' }, { label: 'Tags', path: 'script.tags', as: 'list' }, { label: 'Deployed with', path: 'script.last_deployed_from', labels: DEPLOYED_WITH }, { label: 'Created', path: 'created_on', as: 'date' }, { label: 'Changed', path: 'modified_on', as: 'date' }],
+  remove: { warning: 'It stops running at once. Its secrets and all data in Durable Objects that it defines are deleted.', typed: true },
+});
+
+const platforms: Resource = {
+  id: 'platforms', title: 'Dispatch namespaces', noun: 'namespace', about: 'A namespace holds the Workers of your customers. One Worker of yours receives all requests and decides which of them to run.',
+  path: 'workers/dispatch/namespaces', paging: 'none', key: 'namespace_name', name: 'namespace_name', needs: 'Workers Scripts',
+  columns: [{ label: 'Name', path: 'namespace_name' }, { label: 'Workers', path: 'script_count', as: 'num' }, { label: 'Trusted', path: 'trusted_workers', as: 'yesno' }, { label: 'Created', path: 'created_on', as: 'date' }, { label: 'Changed', path: 'modified_on', as: 'date' }],
+  fields: [
+    { path: 'name', label: 'Name', on: 'create', hint: 'It cannot be changed later.' },
+    { path: 'trusted_workers', label: 'Trust the Workers in it', type: 'switch', hint: 'They share the cache of your domain and see details about the visitor in request.cf. Turn this on only if you control their code.' },
+  ],
+  create: { confirm: (body) => (body.trusted_workers ? TRUSTED : undefined) }, edit: { method: 'PATCH', confirm: (body) => (body.trusted_workers ? TRUSTED : undefined) },
+  // Cloudflare refuses to delete a namespace that still holds Workers.
+  remove: { warning: 'It is empty, so no Worker is lost. A Worker of yours that has a binding to it can fail at its next deploy.', typed: true, when: (r) => !r.script_count },
+  child: dispatchWorkers,
 };
 
 const workerDomains: Resource = {

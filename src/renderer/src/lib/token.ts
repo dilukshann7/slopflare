@@ -67,6 +67,7 @@ const IN_FORM: Record<string, string> = {
   'Turnstile Sites': 'Turnstile',
   'Waiting Rooms': 'Waiting Room',
   'Workers CI': 'Workers Builds Configuration',
+  'Workers Containers': 'Containers',
   'Zone Transform Rules': 'Transform Rules',
 };
 export const nameInForm = (group: string) => IN_FORM[group] ?? group;
