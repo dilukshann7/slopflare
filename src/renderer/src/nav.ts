@@ -78,6 +78,8 @@ export const NAV: NavGroup[] = [
       { id: 'firewall', label: 'IP rules and lists', icon: LockKeyhole },
       { id: 'insights', label: 'Insights', icon: ShieldAlert },
       { id: 'load-balancing', label: 'Load balancing', icon: Route },
+      { id: 'trace', label: 'Trace', icon: ListTree },
+      { id: 'url-scanner', label: 'URL Scanner', icon: Radar },
     ],
   },
   {

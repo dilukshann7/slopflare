@@ -187,7 +187,7 @@ export class CloudflareClient {
       out.entrypoint = res.headers.get('cf-entrypoint') ?? undefined;
     } else {
       out.text = decode(buffer);
-      if (out.text === undefined) out.binary = { bytes: buffer.length, contentType };
+      if (out.text === undefined) out.binary = { bytes: buffer.length, contentType, ...(/^image\/(png|jpeg|gif|webp)\b/.test(contentType) && { base64: buffer.toString('base64') }) };
       else out.entrypoint = res.headers.get('cf-entrypoint') ?? undefined;
     }
 

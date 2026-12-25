@@ -34,7 +34,7 @@ const TABS: [id: string, label: string, words: string][] = [
   ['security', 'Security', 'waf firewall bots page shield'],
   ['rules', 'Rules', 'redirects page rules routes'],
   ['caching', 'Caching', 'cache purge development mode'],
-  ['speed', 'Speed and network', 'performance http/3 compression image resizing transformations challenge passage'],
+  ['speed', 'Speed and network', 'performance http/3 compression image resizing transformations challenge passage wordpress apo'],
   ['email', 'Email', 'mail addresses forward routing sending'],
   ['balancing', 'Load balancing', ''],
   ['hostnames', 'Custom hostnames', 'saas'],
@@ -49,6 +49,7 @@ const PLACES: Place[] = [
   { label: 'Show the traffic of {zone}', group: 'Actions', to: ['analytics'], words: 'analytics requests' },
   ...([
     ['ssl', 'encryption', 'Encryption'], ['security', 'events', 'Events'], ['security', 'bots', 'Bots'], ['security', 'managed', 'Managed rules'], ['rules', 'routes', 'Worker routes'], ['rules', 'page-rules', 'Page rules'], ['rules', 'managed-headers', 'Managed headers'],
+    ['speed', 'tests', 'Speed tests'], ['rules', 'url-normalization', 'URL normalization'], ['security', 'leaked-passwords', 'Leaked passwords'], ['security', 'security-txt', 'security.txt'], ['dns', 'dns-settings', 'DNS settings'], ['dns', 'transfers', 'Zone transfers'],
     ['email', 'routing', 'Email routing'], ['email', 'sending', 'Sending domains'], ['email', 'dmarc', 'DMARC and SPF'],
     ...PHASES.map((p) => [p.where, p.id, p.title]),
     ...([['ssl', ZONE.ssl], ['security', ZONE.security], ['rules', ZONE.snippets], ['balancing', ZONE.balancing], ['hostnames', ZONE.hostnames]] as const).flatMap(([tab, defs]) => defs.map((d) => [tab, d.id, d.title])),

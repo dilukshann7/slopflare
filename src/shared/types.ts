@@ -55,8 +55,8 @@ export interface ApiResponse<T = unknown> {
   errors: ApiError[];
   /** Body as received, for responses that are not the usual JSON envelope. */
   text?: string;
-  /** Set when the body is not valid UTF-8 text, or too large to show; `text` is then left out. `bytes` is missing if Cloudflare does not tell the size of a large body. */
-  binary?: { bytes?: number; contentType: string };
+  /** Set when the body is not valid UTF-8 text, or too large to show; `text` is then left out. `bytes` is missing if Cloudflare does not tell the size of a large body. `base64` is the content of a small picture. */
+  binary?: { bytes?: number; contentType: string; base64?: string };
   /** Parts of a multipart answer. A part that is not text has no `text`. */
   modules?: { name: string; type: string; text?: string }[];
   /** Name of the module that Cloudflare runs first. */

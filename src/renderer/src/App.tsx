@@ -23,10 +23,12 @@ import { PagesProjects } from './pages/pages';
 import { PlatformPage } from './pages/platforms';
 import { R2 } from './pages/r2';
 import { Section } from './pages/section';
+import { Trace } from './pages/trace';
 import { Tunnels } from './pages/tunnels';
 import { Workers } from './pages/workers';
 import { WorkflowPage } from './pages/workflows';
 import { uploadsRunning } from './pages/uploads';
+import { UrlScanner } from './pages/url-scanner';
 import { ZonePage } from './pages/zone';
 import { Boundary } from './ui/boundary';
 import { HeroArt } from './ui/hero';
@@ -218,6 +220,10 @@ function Content({ page, rest }: { page: string; rest: string[] }) {
       return <Tunnels id={id} />;
     case 'audit':
       return <AuditLog />;
+    case 'trace':
+      return <Trace />;
+    case 'url-scanner':
+      return <UrlScanner id={id} />;
     case 'api':
       return <Explorer />;
     default:

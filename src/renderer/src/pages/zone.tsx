@@ -16,7 +16,8 @@ import { Email } from './zone-email';
 import { Parts } from './zone-parts';
 import { Rules } from './zone-rules';
 import { Security } from './zone-security';
-import { Caching, DEVELOPMENT, SettingRow, Speed, useSetting } from './zone-settings';
+import { Caching, DEVELOPMENT, SettingRow, useSetting } from './zone-settings';
+import { SpeedTab } from './zone-speed';
 import { Ssl } from './zone-ssl';
 import './zone.css';
 
@@ -80,7 +81,7 @@ export function ZonePage({ zoneId, tab = 'analytics', sub }: { zoneId: string; t
               : tab === 'security' ? <Security zone={data} part={sub} onPart={open} />
               : tab === 'rules' ? <Rules zone={data} part={sub} onPart={open} />
               : tab === 'caching' ? <Caching zone={data} />
-              : tab === 'speed' ? <Speed zone={data} />
+              : tab === 'speed' ? <SpeedTab zone={data} part={sub} onPart={open} />
               : tab === 'email' ? <EmailTab zone={data} part={sub} onPart={open} />
               : tab === 'balancing' ? <Parts zone={data} list={ZONE.balancing} part={sub} onPart={open} />
               : tab === 'hostnames' ? <Hostnames zone={data} part={sub} onPart={open} />
