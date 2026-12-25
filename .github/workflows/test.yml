@@ -55,5 +55,7 @@ jobs:
       - run: npm ci
       - run: npx install-electron
       - run: npm run dist
+      # PowerShell would split these arguments at the dots.
       - run: npx electron-builder --win --publish never -c.extraMetadata.version=99.0.0 -c.directories.output=dist-next
+        shell: bash
       - run: node test/e2e/installer.mjs dist dist-next
