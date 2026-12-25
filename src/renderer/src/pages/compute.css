@@ -16,8 +16,8 @@
 .cx-step:not(:last-child)::before { content: ''; position: absolute; left: 10px; top: 32px; bottom: -8px; width: 1px; background: var(--line-strong); }
 .cx-dot { position: absolute; left: 0; top: 9px; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--hover); color: var(--ink-2); }
 .cx-step[data-state='done'] .cx-dot { background: var(--accent-soft); color: var(--accent); }
-.cx-step[data-state='failed'] .cx-dot { background: #fcebea; color: var(--bad-ink); }
-.cx-step:is([data-state='running'], [data-state='retrying'], [data-state='sleeping'], [data-state='waiting']) .cx-dot { background: #fdf3dc; color: #8a5200; }
+.cx-step[data-state='failed'] .cx-dot { background: var(--bad-soft); color: var(--bad-ink); }
+.cx-step:is([data-state='running'], [data-state='retrying'], [data-state='sleeping'], [data-state='waiting']) .cx-dot { background: var(--warn-soft); color: var(--warn-ink); }
 .cx-step-head { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 40px; padding: 4px 10px; border: 0; border-radius: 11px; background: none; text-align: left; }
 button.cx-step-head { cursor: pointer; transition: background var(--ease); }
 button.cx-step-head:hover { background: var(--raised); }

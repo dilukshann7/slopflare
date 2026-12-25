@@ -6,7 +6,9 @@ import { focusManager, QueryClient, QueryClientProvider } from '@tanstack/react-
 import { createRoot } from 'react-dom/client';
 import { App } from './App';
 import { CfError } from './lib/api';
+import { watchTheme } from './lib/theme';
 import { ConfirmHost } from './ui/kit';
+import { SettingsHost } from './ui/settings';
 import { Toaster } from './ui/toast';
 
 const client = new QueryClient({
@@ -30,9 +32,12 @@ focusManager.setEventListener((check) => {
   return () => { for (const name of events) window.removeEventListener(name, listener); };
 });
 
+watchTheme();
+
 createRoot(document.getElementById('root')!).render(
   <QueryClientProvider client={client}>
     <App />
+    <SettingsHost />
     <ConfirmHost />
     <Toaster />
   </QueryClientProvider>,

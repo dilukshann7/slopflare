@@ -12,7 +12,7 @@
 .zaraz-picks { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 10px; }
 .zaraz-picks button { display: grid; grid-template-columns: 34px 1fr; gap: 2px 10px; align-content: start; padding: 14px 16px; border: 0; border-radius: 14px; background: var(--raised); text-align: left; cursor: pointer; transition: background var(--ease); }
 .zaraz-picks button:hover { background: var(--hover); }
-.zaraz-picks .chip-icon { grid-row: span 2; width: 34px; height: 34px; border-radius: 10px; background: #fff; }
+.zaraz-picks .chip-icon { grid-row: span 2; width: 34px; height: 34px; border-radius: 10px; background: var(--control); }
 .zaraz-picks strong { font-weight: 500; }
 .zaraz-picks button > span:last-child { color: var(--ink-2); font-size: 12.5px; }
 
@@ -21,13 +21,13 @@
 .zaraz-action[open] summary::before { rotate: 45deg; }
 .zaraz-action[open] summary { margin-bottom: 10px; }
 .zaraz-action summary strong { margin-right: 4px; font-weight: 500; }
-.zaraz-action .checks { background: #fff; }
+.zaraz-action .checks { background: var(--field); }
 .zaraz-pair { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) 30px; align-items: center; gap: 8px; }
 .zaraz-match { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
 
 .zaraz-changes { display: flex; flex-direction: column; gap: 8px; max-height: 320px; margin: 0; padding: 14px 16px; overflow-y: auto; border-radius: 14px; background: var(--raised); list-style: none; }
 .zaraz-changes li { display: flex; gap: 12px; }
-.zaraz-changes .tag { flex: none; align-self: flex-start; width: 78px; background: #fff; }
+.zaraz-changes .tag { flex: none; align-self: flex-start; width: 78px; background: var(--control); }
 .zaraz-changes b { font-weight: 500; }
 .zaraz-steps { display: flex; flex-direction: column; gap: 6px; margin: 0; padding-left: 20px; }
 .zaraz-choice { align-items: flex-start; cursor: pointer; }

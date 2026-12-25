@@ -1,7 +1,7 @@
 /* Data loss prevention and device tests. */
 .zt-pad { padding: 6px 20px 20px; }
 .zt-pad + .zt-pad { padding-top: 0; }
-.zt-good { color: #3f5c08; font-size: 13.5px; }
+.zt-good { color: var(--accent-ink); font-size: 13.5px; }
 .zt-find { display: flex; flex-wrap: wrap; gap: 10px; }
 .zt-find .search { flex: 1; min-width: 200px; }
 .zt-find select { max-width: 200px; }

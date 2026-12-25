@@ -1,0 +1,17 @@
+/* Settings of the app itself. The sections have different lengths, and the window should not jump between them. */
+.settings-body { display: flex; flex-direction: column; gap: 14px; min-height: 190px; padding-top: 4px; }
+
+.themes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.theme { display: flex; flex-direction: column; gap: 1px; padding: 10px 10px 12px; border: 0; border-radius: 16px; background: var(--raised); text-align: left; cursor: pointer; transition: background var(--ease); }
+.theme:hover { background: var(--hover); }
+.theme[aria-pressed='true'] { background: var(--accent-soft); box-shadow: inset 0 0 0 2px var(--accent); }
+.theme strong { margin: 9px 4px 0; font-weight: 500; }
+.theme > span:last-child { margin: 0 4px; color: var(--ink-2); font-size: 12.5px; }
+/* A small window in its own colours. "Like Windows" shows a half of both. */
+.theme-pictures { display: flex; height: 78px; overflow: hidden; border-radius: 9px; box-shadow: 0 0 0 1px var(--line-strong); }
+.theme-picture { flex: 1; min-width: 0; overflow: hidden; background: var(--bg); }
+.theme-picture > i { display: block; height: 24px; background: var(--pill-1); }
+.theme-picture > b { display: flex; flex-direction: column; gap: 5px; margin: 8px; padding: 8px; border-radius: 6px; background: var(--panel); box-shadow: var(--shadow); }
+.theme-picture u { height: 4px; border-radius: 4px; background: var(--ink-3); }
+.theme-picture u:nth-child(1) { width: 60%; background: var(--ink); }
+.theme-picture u:nth-child(3) { width: 45%; background: var(--accent); }

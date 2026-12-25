@@ -23,7 +23,7 @@
 .em-settings .setting { margin: 0; }
 .em-policies { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; border: 0; }
 .em-policies legend { margin-bottom: 10px; padding: 0; color: var(--ink-2); }
-.em-policies label { display: flex; gap: 12px; padding: 12px 14px; border: 1px solid var(--line-strong); border-radius: 14px; cursor: pointer; }
+.em-policies label { display: flex; gap: 12px; padding: 12px 14px; border: 1px solid var(--field-line); border-radius: 14px; cursor: pointer; }
 .em-policies label:has(:checked) { border-color: var(--ink); }
 .em-policies input { flex: none; margin-top: 2px; }
 .em-block { display: block; margin-top: 3px; }
@@ -33,5 +33,5 @@
 .em-findings li { display: flex; gap: 10px; }
 .em-findings svg { flex: none; margin-top: 2px; }
 .em-good { color: var(--good); }
-.em-warn { color: #a96900; }
+.em-warn { color: var(--warn-ink); }
 .em-bad, .em-low { color: var(--bad-ink); }
