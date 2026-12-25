@@ -1,0 +1,132 @@
+import { PHASES } from '../data/phases';
+import { SECTIONS, ZONE } from '../data/resources';
+import type { Resource } from './resource';
+import { itemOf } from '../nav';
+
+export type Access = 'edit' | 'read';
+
+/**
+ * What the link to Cloudflare asks for. The keys are documented at
+ * developers.cloudflare.com/fundamentals/api/how-to/account-owned-token-template, and any other key
+ * is dropped without a message. The second value is what "View and edit" asks for. The third lists
+ * the permission groups that a page may name and that are not needed besides this one.
+ */
+const LINK: [key: string, most: Access, covers: string[]][] = [
+  ['account_settings', 'edit', ['Account Settings', 'Turnstile Sites', 'Notifications']],
+  ['account_analytics', 'read', ['Account Analytics']],
+  ['account_api_tokens', 'read', ['Account API Tokens']],
+  ['billing', 'read', ['Billing']],
+  ['account_logs', 'edit', ['Logs']],
+  ['workers_scripts', 'edit', ['Workers Scripts']],
+  ['workers_kv_storage', 'edit', ['Workers KV Storage']],
+  ['workers_r2', 'edit', ['Workers R2 Storage']],
+  ['d1', 'edit', ['D1']],
+  ['queues', 'edit', ['Queues']],
+  ['page', 'edit', ['Pages']],
+  ['images', 'edit', ['Images']],
+  ['stream', 'edit', ['Stream']],
+  ['access', 'edit', ['Access: Apps and Policies']],
+  ['access_acct', 'edit', ['Access: Organizations, Identity Providers, and Groups']],
+  ['teams', 'edit', ['Zero Trust', 'Access: Users', 'Access: Service Tokens', 'Access: Audit Logs']],
+  ['zone', 'edit', ['Zone']],
+  ['zone_settings', 'edit', ['Zone Settings', 'Page Shield']],
+  ['analytics', 'read', ['Analytics']],
+  ['dns', 'edit', ['DNS']],
+  ['ssl_and_certificates', 'edit', ['SSL and Certificates']],
+  ['firewall_services', 'edit', ['Firewall Services']],
+  ['page_rules', 'edit', ['Page Rules']],
+  ['workers_routes', 'edit', ['Workers Routes']],
+];
+
+export function tokenUrl(access: Access) {
+  const permissions = [
+    ...LINK.map(([key, most]) => ({ key, type: access === 'edit' ? most : 'read' })),
+    ...(access === 'edit' ? [{ key: 'cache', type: 'purge' }] : []),
+  ];
+  const url = new URL('https://dash.cloudflare.com/profile/api-tokens');
+  url.searchParams.set('permissionGroupKeys', JSON.stringify(permissions));
+  url.searchParams.set('accountId', '*');
+  url.searchParams.set('zoneId', 'all');
+  url.searchParams.set('name', access === 'edit' ? 'Slopflare' : 'Slopflare read-only');
+  return url.href;
+}
+
+/** Some groups have one name in the API, which the definitions use, and another in the token form. */
+const IN_FORM: Record<string, string> = {
+  'Cache Settings': 'Cache Rules',
+  Calls: 'Cloudflare Realtime',
+  'Config Settings': 'Config Rules',
+  'Custom Errors': 'Custom Error Rules',
+  'Dynamic URL Redirects': 'Single Redirect',
+  Images: 'Cloudflare Images',
+  'Managed headers': 'Managed Headers',
+  'Mass URL Redirects': 'Bulk URL Redirects',
+  Origin: 'Origin Rules',
+  'Page Shield': 'Client-side security',
+  Pipelines: 'Workers Pipelines',
+  'Turnstile Sites': 'Turnstile',
+  'Waiting Rooms': 'Waiting Room',
+  'Workers CI': 'Workers Builds Configuration',
+  'Zone Transform Rules': 'Transform Rules',
+};
+export const nameInForm = (group: string) => IN_FORM[group] ?? group;
+
+/** Groups whose highest level is not called Edit. */
+const TOP: Record<string, ByHand['access']> = { 'Registrar Domains': 'Admin', 'Cache Purge': 'Purge' };
+const topOf = (group: string) => TOP[group] ?? 'Edit';
+
+/** A permission as the token form shows it. The API says Write where the form says Edit. `level` is for names that come without one. */
+export function permissionName(needs: string, level?: 'Read' | 'Edit'): string {
+  const [, group, given = level] = needs.match(/^(.+?)(?: (Read|Write|Edit|Admin))?$/)!;
+  return [nameInForm(group), given === 'Write' || given === 'Edit' ? topOf(group) : given].filter(Boolean).join(' ');
+}
+
+export interface ByHand {
+  scope: 'Account' | 'Zone';
+  name: string;
+  access: 'Read' | 'Edit' | 'Admin' | 'Purge';
+  uses: string[];
+}
+
+/** Pages that are not described in data/resources.ts. */
+const OTHER: [ByHand['scope'], group: string, use: string, level?: Access][] = [
+  ['Account', 'Workers AI', 'Workers AI'],
+  ['Account', 'Workers Observability', 'Stored logs of Workers', 'read'],
+  ['Account', 'Workers CI', 'Builds of Workers from Git'],
+  ['Account', 'Mass URL Redirects', 'Turning on lists of redirects'],
+  ['Account', 'Cloudflare Tunnel', 'Tunnels'],
+  ['Account', 'Email Routing Addresses', 'Email routing'],
+  ['Zone', 'Email Routing Rules', 'Email routing'],
+  ['Zone', 'Bot Management', 'Bots'],
+  ...PHASES.map((p): [ByHand['scope'], string, string] => ['Zone', p.needs, p.title]),
+  ['Zone', 'Zone WAF', 'Managed rules'],
+  ['Zone', 'Managed headers', 'Managed headers'],
+];
+
+const writes = (def: Resource) => !!(def.create || def.edit || def.remove || def.toggle || def.actions);
+
+/** The permissions that have no key for the link, so they have to be chosen in the form. */
+export function byHand(access: Access): ByHand[] {
+  const covered = new Set(LINK.flatMap(([, , groups]) => groups));
+  const list = new Map<string, ByHand>();
+  const add = (scope: ByHand['scope'], group: string, use: string, level: Access = access) => {
+    const name = nameInForm(group), id = `${scope} ${name}`;
+    const entry = list.get(id) ?? { scope, name, access: 'Read', uses: [] };
+    if (level === 'edit') entry.access = topOf(group);
+    if (!entry.uses.includes(use)) entry.uses.push(use);
+    list.set(id, entry);
+  };
+  const product = (scope: ByHand['scope'], def: Resource, use: string) => {
+    if (def.needs && !covered.has(def.needs)) add(scope, def.needs, use, writes(def) ? access : 'read');
+  };
+  for (const [scope, group, use, level] of OTHER) add(scope, group, use, level);
+  for (const [page, defs] of Object.entries(SECTIONS)) for (const def of defs) product('Account', def, itemOf(page)?.label ?? def.title);
+  for (const def of Object.values(ZONE).flat()) product('Zone', def, def.title);
+  // The link asks for these too, but with less access.
+  if (access === 'edit') add('Account', 'Account API Tokens', 'Only for revoking API tokens here. With it, a token can also create new tokens, so leave it out if you do not need this.');
+  else {
+    add('Account', 'Logs', 'Logpush, which Cloudflare shows only with Edit', 'edit');
+    add('Account', 'Workers Tail', 'Live logs of Workers');
+  }
+  return [...list.values()].sort((a, b) => a.scope.localeCompare(b.scope) || a.name.localeCompare(b.name));
+}

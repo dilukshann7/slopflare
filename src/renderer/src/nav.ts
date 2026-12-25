@@ -1,0 +1,98 @@
+import { Activity, BellRing, Boxes, BrainCircuit, Cable, CircuitBoard, Clapperboard, Container, CreditCard, Database, FileClock, Gauge, Globe, HardDrive, House, Image, KeyRound, Laptop, Layers, Link2, ListChecks, LockKeyhole, Network, PanelsTopLeft, Phone, RadioTower, ReceiptText, Route, ScrollText, SearchCheck, ShieldAlert, ShieldCheck, Sparkles, Split, Terminal, UserCheck, Users, Vault, Waypoints, Workflow, type LucideIcon } from 'lucide-react';
+
+/** Colour of the header artwork. Each area of Cloudflare has its own. */
+export type Tone = 'moss' | 'violet' | 'amber' | 'teal' | 'rose' | 'blue' | 'ember' | 'slate';
+
+export interface NavItem {
+  id: string;
+  label: string;
+  icon: LucideIcon;
+}
+
+export interface NavGroup {
+  id: string;
+  label: string;
+  tone: Tone;
+  items: NavItem[];
+}
+
+export const NAV: NavGroup[] = [
+  { id: 'home', label: 'Overview', tone: 'moss', items: [{ id: 'home', label: 'Overview', icon: House }] },
+  { id: 'domains', label: 'Domains', tone: 'moss', items: [{ id: 'zones', label: 'Domains', icon: Globe }] },
+  {
+    id: 'compute', label: 'Compute', tone: 'violet',
+    items: [
+      { id: 'workers', label: 'Workers', icon: Workflow },
+      { id: 'pages', label: 'Pages', icon: PanelsTopLeft },
+      { id: 'queues', label: 'Queues', icon: Layers },
+      { id: 'workflows', label: 'Workflows', icon: ListChecks },
+      { id: 'durable-objects', label: 'Durable Objects', icon: CircuitBoard },
+      { id: 'containers', label: 'Containers', icon: Container },
+      { id: 'worker-domains', label: 'Custom domains', icon: Link2 },
+    ],
+  },
+  {
+    id: 'storage', label: 'Storage', tone: 'amber',
+    items: [
+      { id: 'r2', label: 'R2 buckets', icon: HardDrive },
+      { id: 'kv', label: 'KV', icon: Boxes },
+      { id: 'd1', label: 'D1 databases', icon: Database },
+      { id: 'hyperdrive', label: 'Hyperdrive', icon: Gauge },
+      { id: 'secrets', label: 'Secrets store', icon: Vault },
+      { id: 'pipelines', label: 'Pipelines', icon: Waypoints },
+    ],
+  },
+  {
+    id: 'ai', label: 'AI', tone: 'teal',
+    items: [
+      { id: 'ai', label: 'Workers AI', icon: Sparkles },
+      { id: 'ai-gateway', label: 'AI Gateway', icon: Split },
+      { id: 'vectorize', label: 'Vectorize', icon: BrainCircuit },
+      { id: 'ai-search', label: 'AI Search', icon: SearchCheck },
+    ],
+  },
+  {
+    id: 'media', label: 'Media', tone: 'rose',
+    items: [
+      { id: 'images', label: 'Images', icon: Image },
+      { id: 'stream', label: 'Stream', icon: Clapperboard },
+      { id: 'realtime', label: 'Realtime', icon: Phone },
+    ],
+  },
+  {
+    id: 'zero-trust', label: 'Zero Trust', tone: 'blue',
+    items: [
+      { id: 'tunnels', label: 'Tunnels', icon: Cable },
+      { id: 'access', label: 'Access', icon: UserCheck },
+      { id: 'gateway', label: 'Gateway', icon: RadioTower },
+      { id: 'networks', label: 'Private networks', icon: Network },
+      { id: 'devices', label: 'Devices', icon: Laptop },
+    ],
+  },
+  {
+    id: 'security', label: 'Security', tone: 'ember',
+    items: [
+      { id: 'turnstile', label: 'Turnstile', icon: ShieldCheck },
+      { id: 'firewall', label: 'IP rules and lists', icon: LockKeyhole },
+      { id: 'insights', label: 'Insights', icon: ShieldAlert },
+      { id: 'load-balancing', label: 'Load balancing', icon: Route },
+    ],
+  },
+  {
+    id: 'account', label: 'Account', tone: 'slate',
+    items: [
+      { id: 'members', label: 'Members', icon: Users },
+      { id: 'audit', label: 'Audit log', icon: FileClock },
+      { id: 'notifications', label: 'Notifications', icon: BellRing },
+      { id: 'tokens', label: 'API tokens', icon: KeyRound },
+      { id: 'billing', label: 'Billing', icon: CreditCard },
+      { id: 'registrar', label: 'Registrar', icon: ReceiptText },
+      { id: 'web-analytics', label: 'Web Analytics', icon: Activity },
+      { id: 'logpush', label: 'Logpush', icon: ScrollText },
+      { id: 'api', label: 'API explorer', icon: Terminal },
+    ],
+  },
+];
+
+export const groupOf = (page: string) => NAV.find((g) => g.items.some((i) => i.id === page)) ?? NAV[0];
+export const itemOf = (page: string) => NAV.flatMap((g) => g.items).find((i) => i.id === page);

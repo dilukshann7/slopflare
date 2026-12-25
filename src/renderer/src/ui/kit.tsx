@@ -1,0 +1,359 @@
+import { ChevronLeft, CircleAlert, CloudOff, Copy, LoaderCircle, Search, X } from 'lucide-react';
+import { cloneElement, createContext, isValidElement, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
+import { SECTIONS } from '../data/resources';
+import { useAccount } from '../lib/account';
+import { bridge, CfError, copy, explain } from '../lib/api';
+import { dateTime } from '../lib/format';
+import { go, useRoute } from '../lib/route';
+import { permissionName } from '../lib/token';
+import { groupOf } from '../nav';
+
+export function Button({ kind, busy, children, disabled, className = '', ...rest }: ButtonHTMLAttributes<HTMLButtonElement> & { kind?: 'primary' | 'danger'; busy?: boolean }) {
+  return (
+    <button type="button" className={`btn ${kind ?? ''} ${className}`} disabled={disabled || busy} {...rest}>
+      {busy && <LoaderCircle size={14} className="spin" />}
+      {children}
+    </button>
+  );
+}
+
+export function IconButton({ label, children, danger, ...rest }: ButtonHTMLAttributes<HTMLButtonElement> & { label: string; danger?: boolean }) {
+  return (
+    <button type="button" className={`icon-btn ${danger ? 'danger' : ''}`} aria-label={label} title={label} {...rest}>
+      {children}
+    </button>
+  );
+}
+
+/** Place in the header where the current page puts its title and buttons. */
+export const HeroSlot = createContext<HTMLElement | null>(null);
+
+export function Page({ title, sub, back, actions, children }: { title: ReactNode; sub?: ReactNode; back?: { label: string; onClick: () => void }; actions?: ReactNode; children: ReactNode }) {
+  const slot = useContext(HeroSlot);
+  const head = (
+    <div className="page-head">
+      <div className="grow">
+        {back && (
+          <button className="crumb" onClick={back.onClick}>
+            <ChevronLeft size={14} /> {back.label}
+          </button>
+        )}
+        <h1 className="break">{title}</h1>
+        {sub && <div className="sub">{sub}</div>}
+      </div>
+      {actions && <div className="actions">{actions}</div>}
+    </div>
+  );
+  return (
+    <>
+      {slot && createPortal(head, slot)}
+      <div className="page">
+        <SubNav />
+        {children}
+      </div>
+    </>
+  );
+}
+
+/** The products of the current area. Hidden while one item is open, where the back link takes over. */
+function SubNav() {
+  const [page, item] = useRoute();
+  const group = groupOf(page);
+  if (group.items.length < 2 || (item && !SECTIONS[page])) return null;
+  return (
+    <nav className="subnav" aria-label={group.label}>
+      {group.items.map(({ id, label, icon: Icon }) => (
+        <button key={id} className="tab" aria-current={page === id ? 'page' : undefined} onClick={() => go(id)}>
+          <Icon size={15} /> {label}
+        </button>
+      ))}
+    </nav>
+  );
+}
+
+export function Card({ title, actions, children, pad }: { title?: ReactNode; actions?: ReactNode; children: ReactNode; pad?: boolean }) {
+  return (
+    <section className="card">
+      {(title || actions) && (
+        <div className="card-head">
+          {typeof title === 'string' ? <h2>{title}</h2> : title}
+          {actions && <div className="end">{actions}</div>}
+        </div>
+      )}
+      {pad ? <div className="card-body">{children}</div> : children}
+    </section>
+  );
+}
+
+export function Tabs<T extends string>({ tabs, value, onChange }: { tabs: [T, string][]; value: T; onChange: (tab: T) => void }) {
+  return (
+    <div className="tabs" role="tablist">
+      {tabs.map(([id, label]) => (
+        <button key={id} type="button" role="tab" className="tab" aria-selected={id === value} onClick={() => onChange(id)}>
+          {label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+export function Segmented<T extends string>({ options, value, onChange, label }: { options: [T, string][]; value: T; onChange: (value: T) => void; label: string }) {
+  return (
+    <div className="segmented" role="group" aria-label={label}>
+      {options.map(([id, text]) => (
+        <button key={id} type="button" aria-pressed={id === value} onClick={() => onChange(id)}>
+          {text}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+export function Field({ label, hint, children }: { label: string; hint?: ReactNode; children: ReactNode }) {
+  const id = useId();
+  // The hint describes the field but is not part of its name, so it is hidden from the label's text.
+  const described = typeof hint === 'string' && isValidElement<{ 'aria-describedby'?: string }>(children);
+  return (
+    <label className="field">
+      <span>{label}</span>
+      {described ? cloneElement(children, { 'aria-describedby': id }) : children}
+      {hint && <span className="hint" id={id} aria-hidden={described || undefined}>{hint}</span>}
+    </label>
+  );
+}
+
+export function Switch({ checked, onChange, label, disabled }: { checked: boolean; onChange: (value: boolean) => void; label: string; disabled?: boolean }) {
+  return <button type="button" role="switch" className="switch" aria-checked={checked} aria-label={label} disabled={disabled} onClick={() => onChange(!checked)} />;
+}
+
+export function SearchBox({ value, onChange, placeholder }: { value: string; onChange: (value: string) => void; placeholder: string }) {
+  return (
+    <div className="search">
+      <Search size={14} />
+      <input type="search" value={value} placeholder={placeholder} aria-label={placeholder} onChange={(e) => onChange(e.target.value)} />
+    </div>
+  );
+}
+
+const GOOD = new Set(['active', 'healthy', 'success', 'accepted', 'enabled', 'on', 'ready', 'running', 'complete', 'completed', 'allow', 'paid', 'live-inprogress', 'low', 'whitelist', 'provisioned']);
+const BAD = new Set(['failure', 'error', 'errored', 'down', 'block', 'blocked', 'deny', 'moved', 'deleted', 'fail', 'failed', 'unhealthy', 'critical', 'expired', 'revoked', 'suspended', 'redemption_period']);
+const IDLE = new Set(['inactive', 'disabled', 'skipped', 'canceled', 'cancelled', 'off', 'idle', 'paused', 'terminated', 'unknown', 'log', 'bypass']);
+
+export function Badge({ status, label }: { status: string; label?: string }) {
+  const id = status.toLowerCase();
+  const kind = GOOD.has(id) ? 'good' : BAD.has(id) ? 'bad' : IDLE.has(id) ? '' : 'warn';
+  const words = status.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[-_]/g, ' ');
+  const text = label ?? (/[a-z] [A-Z]/.test(words) ? words.toLowerCase() : words);
+  return <span className={`badge ${kind}`}>{text.charAt(0).toUpperCase() + text.slice(1)}</span>;
+}
+
+export function Empty({ title, children, action }: { title: string; children?: ReactNode; action?: ReactNode }) {
+  return (
+    <div className="empty">
+      <h3>{title}</h3>
+      {children && <p>{children}</p>}
+      {action}
+    </div>
+  );
+}
+
+export function ErrorBox({ error, retry, bare, needs }: { error: Error; retry?: () => void; bare?: boolean; /** Permission to add, as Cloudflare names it. */ needs?: string }) {
+  const account = useAccount();
+  const { denied, rejected, withoutR2 } = error instanceof CfError ? error : ({} as Partial<CfError>);
+  const answer = <>Cloudflare answered: {error.message}</>;
+  return (
+    <div className={`error-box ${bare ? 'bare' : ''}`} role="alert">
+      <CircleAlert size={17} />
+      <div className="grow stack tight">
+        <div>
+          <strong>{rejected ? 'Cloudflare no longer accepts your API token' : withoutR2 ? 'R2 is not turned on for this account' : denied ? 'Your API token cannot access this' : 'Cloudflare could not complete the request'}</strong>
+          <div className="muted small">
+            {rejected ? <>It may have expired or been deleted. Disconnect, then connect with a new one. {answer}</>
+              : withoutR2 ? <>Turn it on in the Cloudflare dashboard, then try again. {answer}</>
+              : denied && needs ? <>Add the permission <b>{permissionName(needs)}</b> to it in Cloudflare. {answer}</>
+              : error.message}
+          </div>
+        </div>
+        <div className="row">
+          {retry && <Button onClick={retry}>Try again</Button>}
+          {denied && <Button onClick={() => bridge.openExternal('https://dash.cloudflare.com/profile/api-tokens')}>Edit token permissions</Button>}
+          {withoutR2 && <Button onClick={() => bridge.openExternal(`https://dash.cloudflare.com/${account.id}/r2/overview`)}>Open R2 in the dashboard</Button>}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** The problem with a form. Scrolls into view once per attempt, because a small window shows only part of a long form. */
+export function FormError({ error, attempt }: { error?: string | Error | null; /** Counts how often the form was sent, so that the same problem shows itself again. */ attempt?: number }) {
+  const ref = useRef<HTMLParagraphElement>(null);
+  const text = error instanceof Error ? explain(error) : error;
+  useEffect(() => { ref.current?.scrollIntoView({ block: 'nearest' }); }, [text, attempt]);
+  return text ? <p ref={ref} role="alert" className="form-error">{text}</p> : null;
+}
+
+interface QueryLike<T> {
+  data: T | undefined;
+  error: Error | null;
+  isPlaceholderData?: boolean;
+  /** When the data arrived. */
+  dataUpdatedAt?: number;
+  /** False if only a further page could not be loaded. */
+  isRefetchError?: boolean;
+  refetch: () => unknown;
+}
+
+/** Says that the data on screen is old, because it could not be refreshed. */
+export function StaleNote({ query: { data, error, dataUpdatedAt, isRefetchError, refetch }, bare }: { query: QueryLike<unknown>; bare?: boolean }) {
+  if (data === undefined || !error || isRefetchError === false) return null;
+  const today = !!dataUpdatedAt && new Date(dataUpdatedAt).toDateString() === new Date().toDateString();
+  const since = dataUpdatedAt && (today ? new Date(dataUpdatedAt).toLocaleTimeString(undefined, { timeStyle: 'short' }) : dateTime(dataUpdatedAt));
+  const { denied, rejected } = error instanceof CfError ? error : ({} as Partial<CfError>);
+  return (
+    <div className={`stale-note ${bare ? 'bare' : ''}`} role="status">
+      <CloudOff size={15} />
+      <span className="grow">Could not refresh.{since && ` This is from ${since}.`} {rejected ? 'Cloudflare no longer accepts your API token.' : denied ? 'Your API token cannot access this any more.' : error.message}</span>
+      <button type="button" className="link go" onClick={() => refetch()}>Try again</button>
+    </div>
+  );
+}
+
+/** Shows a query's loading, error and loaded states. */
+export function Async<T>({ query, children, rows = 4, bare, needs }: { query: QueryLike<T>; children: (data: T) => ReactNode; rows?: number; bare?: boolean; needs?: string }) {
+  if (query.data !== undefined) return <><StaleNote query={query} bare={bare} /><div className={query.isPlaceholderData ? 'stale' : ''}>{children(query.data)}</div></>;
+  if (query.error) return <ErrorBox error={query.error} retry={() => query.refetch()} bare={bare} needs={needs} />;
+  return (
+    <div className="loading" role="status" aria-label="Loading">
+      {Array.from({ length: rows }, (_, i) => (
+        <i key={i} style={{ width: `${92 - ((i * 17) % 45)}%` }} />
+      ))}
+    </div>
+  );
+}
+
+export function CopyButton({ text, label = 'Copy', secret }: { text: string; label?: string; /** Keeps it out of the clipboard history. */ secret?: boolean }) {
+  return (
+    <IconButton label={label} onClick={() => copy(text, undefined, secret)}>
+      <Copy size={14} />
+    </IconButton>
+  );
+}
+
+export function Dialog({ title, onClose, children, footer, wide, onSubmit, stay }: { title: string; onClose: () => void; children: ReactNode; footer?: ReactNode; wide?: boolean; onSubmit?: () => void; /** Escape does not close it, for content that cannot be shown again. */ stay?: boolean }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const dialog = ref.current!;
+    const opener = document.activeElement as HTMLElement | null;
+    dialog.showModal();
+    // Start in the first field. Without one, start on Cancel rather than on the action.
+    const field = '.dialog-body :is(input, select, textarea):not(:disabled, [type="checkbox"])';
+    (dialog.querySelector<HTMLElement>(field) ?? dialog.querySelector<HTMLElement>('.dialog-foot button'))?.focus();
+    return () => {
+      // The browser gives the focus back only if the dialog is closed before React removes it.
+      dialog.close();
+      if (opener?.isConnected && document.activeElement === document.body) opener.focus();
+    };
+  }, []);
+  return (
+    <dialog
+      ref={ref}
+      className={wide ? 'wide' : ''}
+      aria-label={title}
+      closedby={stay ? 'none' : undefined}
+      onCancel={(e) => {
+        if (e.target !== ref.current) return;
+        e.preventDefault();
+        if (!stay) onClose();
+      }}
+      // The browser closes a dialog itself when Escape is pressed repeatedly. Whether it closes is not its decision.
+      onClose={(e) => {
+        if (e.target !== ref.current || ref.current.open) return;
+        ref.current.showModal();
+        if (!stay) onClose();
+      }}
+    >
+      <form
+        style={{ display: 'contents' }}
+        onSubmit={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          onSubmit?.();
+        }}
+      >
+        <div className="dialog-head">
+          <h2>{title}</h2>
+          <IconButton label="Close" onClick={onClose}>
+            <X size={16} />
+          </IconButton>
+        </div>
+        <div className="dialog-body">{children}</div>
+        {footer && <div className="dialog-foot">{footer}</div>}
+      </form>
+    </dialog>
+  );
+}
+
+interface Question {
+  title: string;
+  body: ReactNode;
+  action: string;
+  /** For changes that destroy data: the user must type this to continue. */
+  typeToConfirm?: string;
+  safe?: boolean;
+}
+
+type Asked = Question & { id: number; answer: (yes: boolean) => void };
+let openQuestion: ((q: Asked) => void) | null = null;
+let asked = 0;
+
+/** Asks before doing something that is hard to undo. */
+export function ask(question: Question): Promise<boolean> {
+  return new Promise((resolve) => (openQuestion ? openQuestion({ ...question, id: ++asked, answer: resolve }) : resolve(false)));
+}
+
+export function ConfirmHost() {
+  const [question, setQuestion] = useState<Asked | null>(null);
+  const [typed, setTyped] = useState('');
+  useEffect(() => {
+    openQuestion = (q) => {
+      setTyped('');
+      setQuestion((old) => {
+        old?.answer(false);
+        return q;
+      });
+    };
+    return () => {
+      openQuestion = null;
+    };
+  }, []);
+  if (!question) return null;
+  const finish = (yes: boolean) => {
+    question.answer(yes);
+    setQuestion(null);
+  };
+  const ready = !question.typeToConfirm || typed === question.typeToConfirm;
+  return (
+    <Dialog
+      key={question.id}
+      title={question.title}
+      onClose={() => finish(false)}
+      onSubmit={() => ready && finish(true)}
+      footer={
+        <>
+          <Button onClick={() => finish(false)}>Cancel</Button>
+          <Button type="submit" kind={question.safe ? 'primary' : 'danger'} className="solid" disabled={!ready}>
+            {question.action}
+          </Button>
+        </>
+      }
+    >
+      <div className="muted break">{question.body}</div>
+      {question.typeToConfirm && (
+        <Field label={`Type ${question.typeToConfirm} to confirm`}>
+          <input value={typed} spellCheck={false} onChange={(e) => setTyped(e.target.value)} />
+        </Field>
+      )}
+    </Dialog>
+  );
+}
