@@ -1,0 +1,63 @@
+/* What a gateway lets through, where it sends requests, and who may spend what. */
+.gw-effects { display: flex; flex-direction: column; gap: 6px; margin: 0; padding-left: 18px; }
+.gw-alert { background: var(--warn-soft); color: var(--ink); }
+.gw-alert > svg { color: var(--warn-ink); }
+.gw-warn { color: var(--warn-ink); }
+.gw-bad { color: var(--bad-ink); }
+.gw-inline { vertical-align: -2px; margin-right: 4px; color: var(--ink-2); }
+.gw-about { flex: 1; min-width: 280px; max-width: 620px; }
+.gw-foot { padding: 0 20px 16px; }
+.gw-plain .card { box-shadow: none; background: var(--raised); }
+/* The text of a key file is not shown while it is pasted. */
+textarea.gw-hidden { -webkit-text-security: disc; }
+
+/* Firewall */
+.gw-fire { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); align-items: start; }
+.gw-verdicts :is(td, th) { padding-block: 5px; }
+.gw-verdicts select { min-height: 30px; padding-block: 3px; width: 100%; min-width: 92px; }
+.gw-verdicts .gw-block { background: var(--bad-soft); border-color: transparent; color: var(--bad-ink); font-weight: 500; }
+.gw-verdicts .gw-flag { background: var(--warn-soft); border-color: transparent; color: var(--warn-ink); font-weight: 500; }
+
+/* Policies */
+.gw-policies .gw-track { width: 130px; height: 6px; margin-top: 5px; }
+.gw-policies td { vertical-align: top; }
+.gw-policies td:nth-last-child(-n + 2) { vertical-align: middle; }
+.gw-idle > td:not(:nth-last-child(-n + 2)) { opacity: 0.6; }
+
+/* A dynamic route */
+.gw-shown > td { background: var(--accent-soft); }
+.gw-flow { overflow: auto; padding: 4px 20px 22px; scrollbar-width: thin; }
+.gw-flow > div { position: relative; margin: 0 auto; }
+.gw-flow svg { position: absolute; inset: 0; overflow: visible; }
+.gw-flow svg > path { fill: none; stroke: var(--line-hover); stroke-width: 1.5; transition: stroke var(--ease), stroke-width var(--ease); }
+.gw-flow svg > path.on { stroke: var(--accent); stroke-width: 2; }
+.gw-flow marker path { fill: context-stroke; }
+.gw-way { position: absolute; z-index: 1; translate: -50% -50%; padding: 1px 7px; border-radius: 99px; background: var(--panel); color: var(--ink-2); font-size: 11.5px; font-weight: 500; white-space: nowrap; pointer-events: none; }
+.gw-step { position: absolute; display: flex; flex-direction: column; justify-content: center; gap: 1px; padding: 0 14px; border: 1px solid var(--line-strong); border-radius: 14px; background: var(--raised); color: var(--ink); font: inherit; text-align: left; cursor: pointer; transition: border-color var(--ease), background var(--ease), box-shadow var(--ease); animation: appear 180ms ease both; }
+.gw-step :is(b, small) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gw-step b { font-size: 13px; font-weight: 500; }
+.gw-step small { font-size: 12px; color: var(--ink-2); }
+.gw-step:hover { border-color: var(--line-hover); background: var(--hover); }
+.gw-step.model { background: var(--accent-soft); border-color: transparent; }
+.gw-step.model:hover { background: var(--accent-soft-hover); }
+.gw-step:is(.start, .end) { align-items: center; padding: 0 8px; border-radius: 99px; background: var(--panel); }
+.gw-step[aria-pressed='true'] { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.gw-step.bad { border-color: var(--bad); }
+
+/* A new version of it */
+.gw-editor { display: grid; grid-template-columns: minmax(0, 1fr) 304px; gap: 16px; align-items: start; }
+.gw-editor > .card { padding-top: 18px; }
+.gw-editor > aside { position: sticky; top: 0; }
+.gw-editor aside .card-body { padding-top: 4px; }
+.gw-form { gap: 13px; }
+.gw-pair { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.gw-out { display: grid; grid-template-columns: minmax(0, 1fr) 100px; gap: 4px 8px; align-items: end; }
+.gw-out > :is(.gw-share) { grid-column: 1 / -1; align-items: flex-end; padding-top: 10px; border-top: 1px solid var(--line); }
+.gw-out .field { min-width: 0; }
+.gw-share .field { flex: 1; }
+.gw-add { width: 100%; padding-inline: 10px 2px; font-size: 13px; color: var(--ink-2); }
+.gw-out-end { padding-top: 13px; border-top: 1px solid var(--line); }
+.gw-problems { background: var(--warn-soft); color: var(--ink); }
+.gw-problems ul { display: flex; flex-direction: column; gap: 4px; margin: 0; padding-left: 16px; }
+
+@media (forced-colors: active) { .gw-step { border: 1px solid ButtonText; } .gw-flow svg > path { stroke: CanvasText; } }
