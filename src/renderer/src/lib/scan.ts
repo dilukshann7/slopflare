@@ -8,7 +8,12 @@ export type Screen = 'desktop' | 'mobile' | 'tablet';
 export const SCREENS: [Screen, string][] = [['desktop', 'Computer'], ['mobile', 'Phone'], ['tablet', 'Tablet']];
 
 const PRIVATE_HOST = /^(localhost|.*\.(local|localhost|internal|lan|home\.arpa)|(0|10|127)(\.\d+){3}|(169\.254|192\.168|172\.(1[6-9]|2\d|3[01]))(\.\d+){2}|\[(::1?|f[cd].*|fe80.*)\])$/i;
-const SECRET = /token|secret|passw|pwd|api_?key|session|signature|^(key|code|sig|auth|otp|ticket)$|reset|invite|x-amz-/i;
+const SECRET = /token|secret|passw|pwd|api_?key|access_?key|jwt|session|signature|^(key|code|sig|auth|otp|ticket)$|reset|invite|x-amz-/i;
+
+/** Whether a host is only known inside a network or on one computer. */
+export const isPrivateHost = (host: string) => !/[.:]/.test(host) || PRIVATE_HOST.test(host);
+/** Whether an address looks like one with a key, or like a link that works once. */
+export const looksSecret = (url: URL) => [...url.searchParams.keys()].some((k) => SECRET.test(k)) || SECRET.test(url.hash) || /\/(reset|invite|unsubscribe|verify|confirm)(?![a-z])/i.test(url.pathname);
 
 /** The address to scan. `risky` says that it looks like a private one, which must not get into a report. */
 export function scanTarget(text: string): { url: string; risky: boolean } | { problem: string } {
@@ -19,8 +24,8 @@ export function scanTarget(text: string): { url: string; risky: boolean } | { pr
   const url = new URL(full);
   if (!/^https?:$/.test(url.protocol)) return { problem: 'Only addresses that start with https:// or http:// can be scanned.' };
   if (url.username || url.password) return { problem: 'This address contains a name or password. Take it out first, because it would be part of the report.' };
-  if (!/[.:]/.test(url.hostname) || PRIVATE_HOST.test(url.hostname)) return { problem: 'Cloudflare can only scan addresses that are open to the internet.' };
-  return { url: url.href, risky: [...url.searchParams.keys()].some((k) => SECRET.test(k)) || SECRET.test(url.hash) || /\/(reset|invite|unsubscribe|verify|confirm)[/-]/i.test(url.pathname) };
+  if (isPrivateHost(url.hostname)) return { problem: 'Cloudflare can only scan addresses that are open to the internet.' };
+  return { url: url.href, risky: looksSecret(url) };
 }
 
 /* ---------- Finding scans ---------- */

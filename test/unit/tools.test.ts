@@ -170,8 +170,8 @@ describe('trace', () => {
 describe('URL Scanner', () => {
   it.each([['example.com', 'https://example.com/'], [' http://example.com/a?b=1 ', 'http://example.com/a?b=1'], ['8.8.8.8', 'https://8.8.8.8/'], ['10.example.com', 'https://10.example.com/']])('scans %s', (typed, url) => expect(scanTarget(typed)).toEqual({ url, risky: false }));
   it.each(['', 'x y', 'localhost:3000', '192.168.1.1', '10.0.0.7', 'http://[::1]/', 'printer.local', 'https://user:pass@example.com', 'javascript:alert(1)', 'file:///c:/x'])('refuses "%s"', (typed) => expect(scanTarget(typed)).toHaveProperty('problem'));
-  it.each(['https://example.com/?token=abc', 'https://example.com/reset-password/9f', 'https://example.com/x?code=1', 'https://example.com/#access_token=1'])('warns about %s', (typed) => expect(scanTarget(typed)).toMatchObject({ risky: true }));
-  it('does not warn about ordinary parameters', () => expect(scanTarget('https://example.com/?page=2&author=x&design=1')).toMatchObject({ risky: false }));
+  it.each(['https://example.com/?token=abc', 'https://example.com/reset-password/9f', 'https://example.com/x?code=1', 'https://example.com/#access_token=1', 'https://news.example.com/unsubscribe?u=4f1c&id=9a2', 'https://example.com/verify?u=abc', 'https://example.com/confirm', 'https://example.com/invite.php?u=1', 'https://example.com/?jwt=1', 'https://example.com/?access_key=1'])('warns about %s', (typed) => expect(scanTarget(typed)).toMatchObject({ risky: true }));
+  it.each(['https://example.com/?page=2&author=x&design=1', 'https://example.com/verified', 'https://example.com/confirmation-of-payee'])('does not warn about %s', (typed) => expect(scanTarget(typed)).toMatchObject({ risky: false }));
 
   it.each([
     [{ mine: true, text: '', malicious: false }, 'apikey:me'],

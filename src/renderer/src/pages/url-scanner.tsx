@@ -1,5 +1,5 @@
 import { CircleAlert, CircleCheck, Download, ExternalLink, Info, LoaderCircle, ScanSearch, TriangleAlert } from 'lucide-react';
-import { useState, type ReactNode } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import type { ApiRequest } from '../../../shared/types';
 import { useAccount } from '../lib/account';
 import { bridge, CfError, copy, enc, saveAs, useAction, useApi } from '../lib/api';
@@ -9,6 +9,7 @@ import { cutNote, MOST_SCANS, readScan, readSearch, scanErrors, scanProgress, sc
 import { ask, Async, Badge, Button, Card, CopyButton, Empty, Field, FormError, Page, SearchBox, Segmented } from '../ui/kit';
 import { toast } from '../ui/toast';
 import { OpenInCloudflare, usePolling } from './compute-parts';
+import { LookupLink } from './lookup';
 import './tools.css';
 
 const NEEDS = 'URL Scanner';
@@ -108,11 +109,12 @@ function NewScan({ base, onFind }: { base: string; onFind: (host: string) => voi
   const [screens, setScreens] = useState<Screen[]>(['desktop']);
   const [problem, setProblem] = useState<string>();
   const [attempt, setAttempt] = useState(0);
+  const made = useRef('');
   const scan = useAction(async (url: string) => {
-    const made = await scanner<{ uuid: string; visibility?: string }>({ method: 'POST', path: `${base}/scan`, body: { url, visibility, screenshotsResolutions: screens } });
-    if (visibility === 'Unlisted' && /^public$/i.test(made.visibility ?? '')) toast.error('Cloudflare made this scan public, although you asked for an unlisted one.');
-    go('url-scanner', made.uuid);
-  }, { refresh: [['url-scans', account.id]], needs: NEEDS, inline: true });
+    const answer = await scanner<{ uuid: string; visibility?: string }>({ method: 'POST', path: `${base}/scan`, body: { url, visibility, screenshotsResolutions: screens } });
+    if (visibility === 'Unlisted' && /^public$/i.test(answer.visibility ?? '')) toast.error('Cloudflare made this scan public, although you asked for an unlisted one.');
+    made.current = answer.uuid;
+  }, { refresh: [['url-scans', account.id]], needs: NEEDS, inline: true, onDone: () => go('url-scanner', made.current) });
   const target = scanTarget(text);
   const refusal = scan.error instanceof CfError ? scan.error : scan.error?.cause;
   const recent = refusal instanceof CfError && refusal.status === 409;
@@ -202,7 +204,7 @@ function Details({ scan, base }: { scan: Scan; base: string }) {
   const rows: [string, ReactNode][] = [
     ['Scanned address', <><Address url={scan.url} /> <CopyButton text={scan.url} label="Copy scanned address" /></>],
     ['Led to', moved && <Address url={scan.finalUrl!} />],
-    ['Status code', facts.status], ['IP address', facts.ip && <span className="mono">{facts.ip}</span>], ['Network', facts.network], ['Server in', facts.place && placeName(facts.place)], ['Server program', facts.server],
+    ['Status code', facts.status], ['IP address', facts.ip && <LookupLink value={facts.ip} />], ['Network', facts.network], ['Server in', facts.place && placeName(facts.place)], ['Server program', facts.server],
     ['Certificate from', facts.issuer && `${facts.issuer}${facts.certificateDays !== undefined ? `, valid for ${num(facts.certificateDays)} days` : ''}`],
     ['Kind of site', scan.categories.join(', ')], ['Popularity', facts.rank && `${facts.rank} on Cloudflare Radar`],
     ['Who can see this', scan.visibility && (/^public$/i.test(scan.visibility) ? 'Everybody can find this report' : 'Only people with the link to this report')],
@@ -286,7 +288,7 @@ const Domains = ({ scan }: { scan: Scan }) => (
       <div className="table-wrap"><table>
         <thead><tr><th>Domain</th><th className="num">Requests</th><th className="num">Size</th><th>Servers in</th><th>IP addresses</th></tr></thead>
         <tbody>{scan.domains.map((d) => (
-          <tr key={d.name}><td><div className="cell mono" title={visible(d.name)}>{visible(d.name)}</div></td><td className="tools-num">{num(d.requests)}</td><td className="tools-num">{bytes(d.bytes)}</td><td><div className="cell">{d.countries.map(placeName).join(', ') || '\u2013'}</div></td><td><div className="cell mono" title={d.ips.join(', ')}>{d.ips.join(', ') || '\u2013'}</div></td></tr>
+          <tr key={d.name}><td><div className="cell"><LookupLink value={d.name} /></div></td><td className="tools-num">{num(d.requests)}</td><td className="tools-num">{bytes(d.bytes)}</td><td><div className="cell">{d.countries.map(placeName).join(', ') || '\u2013'}</div></td><td><div className="cell mono" title={d.ips.join(', ')}>{d.ips.join(', ') || '\u2013'}</div></td></tr>
         ))}</tbody>
       </table></div>
     )}
