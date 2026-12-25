@@ -1,25 +1,37 @@
 import { EventEmitter, once } from 'node:events';
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from 'node:fs';
+import { type Dirent, mkdirSync, mkdtempSync, rmSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from 'node:fs';
 import { createServer, request as httpRequest, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { blake3 } from '../../src/main/blake3';
 import { CloudflareClient, DEFAULT_BASE } from '../../src/main/client';
 import { assetHash, GROUP_BYTES, GROUP_FILES, groupsOf, type Asset } from '../../src/main/deploy';
 import { typeOf } from '../../src/main/mime';
 import { sendWith, type Send } from '../../src/main/send';
 import { readSite, wrongRoutes } from '../../src/main/site';
-import { fileTarget, Uploads } from '../../src/main/uploads';
+import { closeQuestion, fileTarget, Uploads, type UploadsOptions } from '../../src/main/uploads';
 import { ONE_REQUEST, PART, partsAddress } from '../../src/main/video';
-import { canCancel, progressText, share, validBranch, withUpdate } from '../../src/renderer/src/lib/uploads';
+import { canCancel, progressText, share, validBranch, whenDisconnected, withUpdate } from '../../src/renderer/src/lib/uploads';
 import type { Upload } from '../../src/shared/types';
 
 const TOKEN = 'secret-token';
 const ACCOUNT = 'a'.repeat(32);
+
+/** Names that OneDrive looks after. On Windows, the list of a folder calls such files and folders links, and only asking for one of them tells what it is. */
+const cloud = vi.hoisted(() => new Set<string>());
+/** Links that Linux made. Windows cannot tell anything about them. */
+const foreign = vi.hoisted(() => new Set<string>());
+vi.mock('node:fs/promises', async (original) => {
+  const real = await original<typeof import('node:fs/promises')>();
+  const link = { isSymbolicLink: () => true, isFile: () => false, isDirectory: () => false };
+  const disguised = (e: Dirent) => (cloud.has(e.name) ? Object.assign(Object.create(Object.getPrototypeOf(e)), e, link) : e);
+  const lstat = async (path: string) => { if (foreign.has(basename(path))) throw new Error('EACCES: permission denied, lstat'); return real.lstat(path); };
+  return { ...real, lstat, readdir: async (...args: Parameters<typeof real.readdir>) => (await real.readdir(...args) as unknown as Dirent[]).map(disguised) };
+});
 
 /* ---------- Hashes and types ---------- */
 
@@ -89,6 +101,9 @@ it('knows the types that Wrangler sends', () => {
   expect(['a.html', 'b/c.JS', 'd.mjs', 'e.css', 'f.svg', 'g.ico', 'h.woff2', 'i.webmanifest', 'j.map', 'LICENSE', 'x/html', 'k.unknown', '.well-known/a.json'].map(typeOf)).toEqual([
     'text/html', 'application/javascript', 'application/javascript', 'text/css', 'image/svg+xml', 'image/vnd.microsoft.icon', 'font/woff2', 'application/manifest+json', 'application/json', 'application/octet-stream', 'application/octet-stream', 'application/octet-stream', 'application/json',
   ]);
+  // With another type, browsers save these files instead of showing them.
+  const types = { ini: 'text/plain', list: 'text/plain', tsv: 'text/tab-separated-values', ttl: 'text/turtle', vcard: 'text/vcard', c: 'text/x-c', java: 'text/x-java-source', lua: 'text/x-lua', styl: 'text/stylus', xsd: 'application/xml', xslt: 'application/xslt+xml', rdf: 'application/rdf+xml', mathml: 'application/mathml+xml', json5: 'application/json5', dtd: 'application/xml-dtd', jpe: 'image/jpeg', jp2: 'image/jp2', ktx2: 'image/ktx2', ttc: 'font/collection', aif: 'audio/x-aiff', m4s: 'video/iso.segment', wmv: 'video/x-ms-wmv', stl: 'model/stl', dae: 'model/vnd.collada+xml', exe: 'application/octet-stream' };
+  expect(Object.fromEntries(Object.keys(types).map((ending) => [ending, typeOf(`a/b.${ending}`)]))).toEqual(types);
 });
 
 /* ---------- A stand-in for Cloudflare ---------- */
@@ -153,10 +168,12 @@ beforeEach(async () => {
   told = [];
   waits = [];
   base = `${await serve()}/client/v4`;
-  const client = new CloudflareClient(() => TOKEN, base);
-  uploads = new Uploads({ client, send, token: () => TOKEN, tell: (u) => told.push(u), wait: async (ms, signal) => { signal.throwIfAborted(); waits.push(ms); } });
+  uploads = start(async (ms, signal) => { signal.throwIfAborted(); waits.push(ms); });
 });
+const start = (wait: UploadsOptions['wait']) => new Uploads({ client: new CloudflareClient(() => TOKEN, base), send, token: () => TOKEN, tell: (u) => told.push(u), wait });
 afterEach(async () => {
+  cloud.clear();
+  foreign.clear();
   for (const server of servers) server.closeAllConnections();
   await Promise.all(servers.map((server) => new Promise((done) => server.close(done))));
   servers = [];
@@ -408,9 +425,30 @@ describe('a folder', () => {
     const { plan, files, parts } = await readSite(join(folder, 'site'));
     expect(files.map((f) => f.path)).toEqual(['.well-known/security.txt', 'assets/app.js', 'assets/copy.js', 'docs/functions/a.js', 'index.html']);
     expect(plan.skipped.map((s) => s.path).sort()).toEqual(['.env', '.env.production', '.git', '_routes.json', 'api/.dev.vars', 'functions', 'img/.DS_Store', 'linked', 'node_modules']);
-    expect(plan).toMatchObject({ folder: 'site', files: 5, settings: ['_headers', '_redirects'], problems: [], notes: [] });
+    expect(plan).toMatchObject({ folder: 'site', files: 5, settings: ['_headers', '_redirects'], problems: [], notes: ['1 link to another place is left out: linked. If the site needs it, copy the files themselves into this folder.'] });
     expect(plan.entries).toEqual([{ name: '.well-known', files: 1, bytes: 1 }, { name: 'assets', files: 2, bytes: 28 }, { name: 'docs', files: 1, bytes: 1 }, { name: 'index.html', files: undefined, bytes: 14 }]);
     expect(parts).toEqual([{ name: '_headers', type: 'text/plain', text: '/*\n  X-Test: 1\n' }]);
+  });
+
+  it('that OneDrive looks after is read like any other', async () => {
+    const path = site();
+    const plain = await readSite(path);
+    for (const name of ['index.html', 'assets', 'app.js', '_headers']) cloud.add(name);
+    expect(await readSite(path)).toEqual(plain);
+    file('site/_worker.js', 'export default {}');
+    cloud.add('_worker.js');
+    expect((await readSite(path)).plan.settings).toContain('_worker.js');
+    rmSync(join(path, '_worker.js'));
+    file('site/functions/api/hello.ts');
+    for (const name of ['functions', 'api', 'hello.ts']) cloud.add(name);
+    expect((await readSite(path)).plan.problems).toEqual([expect.stringContaining('which only Wrangler can do')]);
+  });
+
+  it('leaves out links that Windows cannot open, and says so', async () => {
+    const path = site();
+    cloud.add('app.js').add('copy.js');
+    foreign.add('app.js').add('copy.js');
+    expect((await readSite(path)).plan).toMatchObject({ files: 1, notes: ['2 links to other places are left out: assets/app.js, assets/copy.js. If the site needs them, copy the files themselves into this folder.'] });
   });
 
   it('with functions that need a build is refused, unless a single Worker replaces them', async () => {
@@ -501,15 +539,15 @@ describe('publishing', () => {
     const result = await deploy('test', ' New logo ');
     expect(result).toMatchObject({ state: 'done', url: 'https://test.landing.pages.dev', unfinished: false, name: 'landing' });
     const own = '/pages/projects/landing';
-    expect(calls()).toEqual([`GET ${own}/upload-token`, 'POST /pages/assets/check-missing', 'POST /pages/assets/upload', 'POST /pages/assets/upsert-hashes', `POST ${own}/deployments`, `GET ${own}/deployments/d1`]);
+    expect(calls()).toEqual([`GET ${own}/upload-token`, 'POST /pages/assets/check-missing', 'POST /pages/assets/upload', 'POST /pages/assets/upsert-hashes', `GET ${own}/deployments?per_page=10`, `POST ${own}/deployments`, `GET ${own}/deployments/d1`]);
     // The files take their own login, which only the API's host gets. Everything else takes the token.
     const jwt = login();
-    expect(seen.map((s) => s.auth)).toEqual([TOKEN, jwt, jwt, jwt, TOKEN, TOKEN].map((t) => `Bearer ${t}`));
+    expect(seen.map((s) => s.auth)).toEqual([TOKEN, jwt, jwt, jwt, TOKEN, TOKEN, TOKEN].map((t) => `Bearer ${t}`));
     // Two files with the same content are one.
     expect(JSON.parse(seen[1].body.toString())).toEqual({ hashes: [JS, HTML] });
     expect(JSON.parse(seen[2].body.toString())).toEqual([{ key: JS, value: Buffer.from('console.log(1)').toString('base64'), metadata: { contentType: 'application/javascript' }, base64: true }]);
     expect(JSON.parse(seen[3].body.toString())).toEqual({ hashes: [JS, HTML] });
-    const form = await new Response(new Uint8Array(seen[4].body), { headers: { 'content-type': seen[4].headers['content-type']! } }).formData();
+    const form = await new Response(new Uint8Array(seen[5].body), { headers: { 'content-type': seen[5].headers['content-type']! } }).formData();
     expect([...form.keys()]).toEqual(['manifest', 'branch', 'commit_message', '_headers']);
     expect(JSON.parse(form.get('manifest') as string)).toEqual({ '/assets/app.js': JS, '/assets/copy.js': JS, '/index.html': HTML });
     expect([form.get('branch'), form.get('commit_message'), await (form.get('_headers') as File).text()]).toEqual(['test', 'New logo', '/*\n  X-Test: 1\n']);
@@ -545,6 +583,20 @@ describe('publishing', () => {
     expect(calls().some((c) => c.endsWith('/deployments'))).toBe(false);
   });
 
+  it('stays failed when the network is lost and other groups still wait for their next try', async () => {
+    const held: { signal: AbortSignal; goOn: () => void }[] = [];
+    // Two groups are in their last pause when the third one gives up.
+    uploads = start((ms, signal) => new Promise((goOn) => { if (ms === 16_000 && held.length < 2) held.push({ signal, goOn }); else goOn(); }));
+    pages({ '/pages/assets/upload': (_req, res) => { res.destroy(); return true; } });
+    file('site/third.txt', 'third');
+    expect(await deploy()).toMatchObject({ state: 'error', failure: { status: 0 } });
+    expect(held.map((h) => h.signal.aborted)).toEqual([true, true]);
+    const asked = seen.length;
+    for (const { goOn } of held) goOn();
+    await new Promise((done) => setTimeout(done, 50));
+    expect([told.at(-1)!.state, seen.length, uploads.running]).toEqual(['error', asked, 0]);
+  });
+
   it('checks the number of files before anything is sent', async () => {
     pages({}, { max_file_count_allowed: 2 });
     const result = await deploy();
@@ -569,6 +621,64 @@ describe('publishing', () => {
     pages({ '/deployments': (_req, res) => { n++; refuse(res, 500, 8000010, 'Other'); return true; } });
     expect((await deploy()).state).toBe('error');
     expect(n).toBe(1);
+  });
+
+  describe('when the answer about the deployment is lost', () => {
+    const deployment = (id: string, branch: string) => ({ id, url: `https://${id}.landing.pages.dev`, deployment_trigger: { metadata: { branch } }, latest_stage: { name: 'queued', status: 'active' } });
+    /** `made` is what Cloudflare adds to the list although the answer does not arrive. */
+    const lose = async (before: object[], made: object[], lost: (res: ServerResponse) => unknown = (res) => res.destroy()) => {
+      let list = before, sent = 0;
+      pages({
+        '/deployments': (_req, res) => { sent++; list = [...made, ...list]; lost(res); return true; },
+        '/deployments?per_page=10': (_req, res) => { json(res, list); return true; },
+      });
+      return { ...(await deploy()), sent };
+    };
+
+    it('goes on with it if Cloudflare got the request', async () => {
+      const old = deployment('old', 'test');
+      expect(await lose([old], [deployment('d1', 'test')])).toMatchObject({ state: 'done', url: 'https://test.landing.pages.dev', sent: 1 });
+      expect(await lose([], [deployment('d1', 'test')])).toMatchObject({ state: 'done', sent: 1 });
+      expect(await lose([old], [deployment('x', 'other'), deployment('d1', 'test')], (res) => res.writeHead(502).end())).toMatchObject({ state: 'done', sent: 1 });
+      // Wrangler repeats the request after this error, but only what is missing needs that.
+      expect(await lose([old], [deployment('d1', 'test')], (res) => refuse(res, 500, 8000000, 'Unknown'))).toMatchObject({ state: 'done', sent: 1 });
+    });
+
+    it('says that it is not certain otherwise, and sends nothing again', async () => {
+      for (const made of [[], [deployment('x', 'other')]]) {
+        const result = await lose([deployment('old', 'test')], made);
+        expect(result).toMatchObject({ state: 'error', unsure: true, sent: 1 });
+        expect(result.failure!.errors[0].message).toBe('It is not certain whether the site was published. The list of deployments shows it.');
+      }
+      // A proxy can answer in place of Cloudflare.
+      for (const answer of ['{"success":true,"errors":[],"result":null}', '<html>Welcome</html>']) expect(await lose([deployment('old', 'test')], [], (res) => res.end(answer)), answer).toMatchObject({ state: 'error', unsure: true, sent: 1 });
+      expect(await lose([deployment('old', 'test')], [deployment('d1', 'test')], (res) => res.end('null'))).toMatchObject({ state: 'done', sent: 1 });
+      const refused = await lose([], [], (res) => refuse(res, 400, 8000028, 'Bad manifest'));
+      expect([refused.unsure, refused.failure]).toEqual([undefined, { status: 400, errors: [{ code: 8000028, message: 'Bad manifest' }] }]);
+    });
+  });
+
+  it('does not repeat the deployment if nobody can tell whether it was made', async () => {
+    for (const unread of [1, 2]) {
+      let sent = 0, lists = 0;
+      pages({
+        '/deployments': (_req, res) => { sent++; refuse(res, 500, 8000000, 'Unknown'); return true; },
+        '/deployments?per_page=10': (_req, res) => { if (++lists < unread) json(res, []); else res.writeHead(503).end(); return true; },
+      });
+      expect({ ...(await deploy()), sent }, `list ${unread}`).toMatchObject({ state: 'error', unsure: true, sent: 1 });
+    }
+  });
+
+  it('says before the app closes what becomes of the site', async () => {
+    const asked: string[] = [];
+    const ask = () => { const { message, detail, buttons } = closeQuestion(uploads); asked.push(`${message} ${detail} [${buttons[0]}]`); };
+    pages({ '/pages/assets/check-missing': ask, '/deployments': ask });
+    await deploy();
+    expect(asked).toEqual([
+      'An upload is still running. If you close Slopflare now, the upload stops and has to start again from the beginning. [Stop the upload and close]',
+      'Cloudflare is already publishing the site. It will probably go live even if you close Slopflare now. [Close]',
+    ]);
+    expect(closeQuestion({ running: 2, publishing: 1 }).detail).toContain('Everything else that is uploaded stops');
   });
 
   it('refuses a folder that changed after it was shown, and one that was not chosen', async () => {
@@ -651,6 +761,14 @@ describe('the interface', () => {
 
   it('offers to cancel only what can be cancelled', () => {
     expect([upload({}), upload({ state: 'queued' }), upload({ state: 'waiting' }), upload({ step: 'send' }), upload({ step: 'publish' }), upload({ state: 'done' }), upload({ state: 'error' })].map(canCancel)).toEqual([true, true, true, true, false, false, false]);
+  });
+
+  it('says what disconnecting does to uploads', () => {
+    const publishing = 'Cloudflare is already publishing the site. It will probably go live even if you disconnect now.';
+    expect(whenDisconnected([upload({ state: 'done' }), upload({ state: 'error', step: 'publish' })])).toBe('');
+    expect(whenDisconnected([upload({ step: 'send' })])).toBe('The upload that is still running stops.');
+    expect(whenDisconnected([upload({ step: 'publish' })])).toBe(publishing);
+    expect(whenDisconnected([upload({ step: 'publish' }), upload({ state: 'queued' })])).toBe(`${publishing} Everything else that is uploaded stops.`);
   });
 
   it('knows names for a preview', () => {

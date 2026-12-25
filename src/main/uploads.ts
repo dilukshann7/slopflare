@@ -31,6 +31,17 @@ export interface UploadsOptions {
   wait?: typeof pause;
 }
 
+/** What to ask before the app closes while something is uploaded. */
+export const closeQuestion = ({ running, publishing }: Pick<Uploads, 'running' | 'publishing'>) => (publishing ? {
+  message: 'Cloudflare is already publishing the site.',
+  detail: `It will probably go live even if you close Slopflare now.${running > publishing ? ' Everything else that is uploaded stops and has to start again from the beginning.' : ''}`,
+  buttons: ['Close', 'Keep Slopflare open'],
+} : {
+  message: 'An upload is still running.',
+  detail: 'If you close Slopflare now, the upload stops and has to start again from the beginning.',
+  buttons: ['Stop the upload and close', 'Keep Slopflare open'],
+});
+
 /** Everything that this computer sends to Cloudflare in the background, and what the person chose for it. */
 export class Uploads {
   private readonly jobs = new Map<string, Job>();
@@ -42,6 +53,11 @@ export class Uploads {
 
   get running() {
     return this.jobs.size;
+  }
+
+  /** How many sites Cloudflare is publishing. Nothing here can stop that any more. */
+  get publishing() {
+    return [...this.jobs.values()].filter(({ upload }) => upload.step === 'publish').length;
   }
 
   private token() {
@@ -61,6 +77,8 @@ export class Uploads {
   private async run({ upload, stop }: Job, work: (signal: AbortSignal, report: (p: Partial<Upload>) => void) => Promise<Partial<Upload> | void>): Promise<Upload> {
     let told = 0;
     const report = (change: Partial<Upload>, now = true) => {
+      // What was still on its way when the upload ended does not start it again.
+      if (!this.jobs.has(upload.id)) return;
       Object.assign(upload, change);
       if (!now && Date.now() - told < 150) return;
       told = Date.now();

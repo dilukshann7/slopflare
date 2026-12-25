@@ -27,7 +27,7 @@ export interface SiteJob {
   message?: string;
   site: Site;
   signal: AbortSignal;
-  report: (progress: Pick<Partial<Upload>, 'step' | 'state' | 'sent' | 'total'>) => void;
+  report: (progress: Pick<Partial<Upload>, 'step' | 'state' | 'sent' | 'total' | 'unsure'>) => void;
   /** Tests do not wait. */
   wait?: typeof pause;
 }
@@ -38,7 +38,10 @@ interface Deployment {
   aliases?: string[] | null;
   environment?: string;
   latest_stage?: { name?: string; status?: string } | null;
+  deployment_trigger?: { metadata?: { branch?: string } | null } | null;
 }
+
+type Persist = <T>(attempt: (jwt: string) => Promise<T>, onTrouble?: (error: Refused) => void, until?: AbortSignal) => Promise<T>;
 
 /** The name of a file's content at Cloudflare: https://developers.cloudflare.com/api/resources/pages/subresources/projects/subresources/deployments/methods/create/ */
 export const assetHash = (data: Buffer, name: string) => blake3(Buffer.from(data.toString('base64') + extname(name).slice(1))).slice(0, 32);
@@ -91,22 +94,22 @@ export async function deploySite(job: SiteJob): Promise<Pick<Upload, 'url' | 'un
     report({ sent: assets.length });
   }
 
-  /** Repeats a request with a new login or after a pause, as long as that can help. */
-  const persist = async <T>(attempt: (jwt: string) => Promise<T>, onTrouble?: (error: Refused) => void): Promise<T> => {
+  /** Repeats a request with a new login or after a pause, as long as that can help and nothing else ends the upload. */
+  const persist: Persist = async (attempt, onTrouble, until = signal) => {
     for (let tries = 0; ; tries++) {
       try {
         return await attempt(login.jwt);
       } catch (error) {
-        signal.throwIfAborted();
+        until.throwIfAborted();
         if (!(error instanceof Refused) || tries === TRIES) throw error;
         if (error.errors.some((e) => e.code === LOGIN_EXPIRED) || Date.now() >= login.ends) {
-          login = await uploadLogin(client, token, accountId, project, signal);
+          login = await uploadLogin(client, token, accountId, project, until);
           continue;
         }
         if (!error.passing) throw error;
         onTrouble?.(error);
         report({ state: 'waiting' });
-        await (job.wait ?? pause)(2 ** tries * 1000, signal);
+        await (job.wait ?? pause)(2 ** tries * 1000, until);
         report({ state: 'active' });
       }
     }
@@ -127,7 +130,7 @@ export async function deploySite(job: SiteJob): Promise<Pick<Upload, 'url' | 'un
   return publish(job, assets);
 }
 
-async function sendFiles({ client, send, site, signal: cancel, report }: SiteJob, files: Asset[], persist: <T>(attempt: (jwt: string) => Promise<T>, onTrouble?: (error: Refused) => void) => Promise<T>) {
+async function sendFiles({ client, send, site, signal: cancel, report }: SiteJob, files: Asset[], persist: Persist) {
   const total = files.reduce((sum, f) => sum + f.size, 0);
   report({ step: 'send', sent: 0, total });
   const groups = groupsOf(files);
@@ -157,7 +160,7 @@ async function sendFiles({ client, send, site, signal: cancel, report }: SiteJob
     }, (error) => {
       // Cloudflare is busy: go on with one group at a time.
       if ([502, 503, 504, 524].includes(error.status)) lanes = 1;
-    });
+    }, signal);
     progress(1);
   };
   const lane = async (_: unknown, n: number) => {
@@ -172,23 +175,36 @@ async function sendFiles({ client, send, site, signal: cancel, report }: SiteJob
 }
 
 async function publish({ client, token, accountId, project, branch, message, site, signal, report, wait = pause }: SiteJob, assets: Asset[]): Promise<Pick<Upload, 'url' | 'unfinished'>> {
+  const path = `${projectPath(accountId, project)}/deployments`;
+  /** The newest deployments, latest first. */
+  const newest = async (cancel?: AbortSignal) => { const res = await client.request<Deployment[]>({ path, query: { per_page: 10 } }, token, cancel); return res.ok ? (res.result ?? []) : undefined; };
+  const before = await newest(signal);
+  signal.throwIfAborted();
   // From here on the upload cannot be cancelled: nobody could tell whether the site is live.
   report({ step: 'publish', sent: 0, total: 0 });
-  const path = `${projectPath(accountId, project)}/deployments`;
   const request: ApiRequest = {
     method: 'POST',
     path,
     form: { manifest: JSON.stringify(Object.fromEntries(assets.map((a) => [`/${a.path}`, a.hash]))), branch, ...(message ? { commit_message: message } : {}) },
     files: site.parts,
   };
-  let made: Deployment;
-  for (let tries = 1; ; tries++) {
+  let made: Deployment | undefined;
+  for (let tries = 1; !made; tries++) {
     try {
-      made = await resultOf(client.request<Deployment>(request, token));
-      break;
+      const answer = await resultOf(client.request<Deployment | undefined>(request, token));
+      // For example from a proxy that answered in place of Cloudflare.
+      if (!answer?.id) throw new Refused({ status: 0, errors: [{ message: 'The answer did not name a deployment.' }] });
+      made = answer;
     } catch (error) {
-      if (!(error instanceof Refused && error.errors.some((e) => e.code === UNKNOWN_ERROR)) || tries === 3) throw error;
+      const unknown = error instanceof Refused && error.errors.some((e) => e.code === UNKNOWN_ERROR);
+      if (!(error instanceof Refused) || !(unknown || !error.status || error.status >= 500)) throw error;
       await wait(2 ** tries * 1000, signal);
+      // Perhaps only the answer was lost. Then the site is published, and sending it again would publish it twice.
+      const now = await newest();
+      made = before && now && madeSince(before, now, branch);
+      if (made || (unknown && before && now && tries < 3)) continue;
+      report({ unsure: true });
+      throw new Refused({ status: error.status, errors: [{ message: 'It is not certain whether the site was published. The list of deployments shows it.' }, ...error.errors] });
     }
   }
 
@@ -204,6 +220,13 @@ async function publish({ client, token, accountId, project, branch, message, sit
     throw new Error(logs.result?.data?.at(-1)?.line ?? 'Cloudflare could not publish the site. The build log of this deployment may tell why.');
   }
   return { url: now.aliases?.find((alias) => alias.endsWith('.pages.dev')) ?? now.url, unfinished: !finished(now) };
+}
+
+/** The deployment of this branch that was not in the list before. Older ones move up when others are deleted, so only what comes before a known one is new. */
+function madeSince(before: Deployment[], now: Deployment[], branch: string) {
+  const known = now.findIndex((d) => before.some((old) => old.id === d.id));
+  const fresh = known >= 0 ? now.slice(0, known) : before.length ? [] : now;
+  return fresh.find((d) => d.deployment_trigger?.metadata?.branch === branch);
 }
 
 const finished = ({ latest_stage: stage }: Deployment) => stage?.status === 'failure' || (stage?.name === 'deploy' && stage.status === 'success');

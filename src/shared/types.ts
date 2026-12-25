@@ -113,6 +113,8 @@ export interface Upload {
   url?: string;
   /** Cloudflare took the site, but had not finished when the app stopped looking. */
   unfinished?: boolean;
+  /** The answer to the last request was lost, so the site may be published although the upload failed. */
+  unsure?: boolean;
   failure?: Pick<ApiResponse, 'status' | 'errors'>;
 }
 

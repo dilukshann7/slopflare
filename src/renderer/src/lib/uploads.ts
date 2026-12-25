@@ -6,6 +6,14 @@ export const isRunning = (u: Upload) => u.state === 'queued' || u.state === 'act
 /** While Cloudflare publishes a site, nobody could tell whether stopping came in time. */
 export const canCancel = (u: Upload) => isRunning(u) && u.step !== 'publish';
 
+/** What disconnecting means for the uploads that are still running. */
+export function whenDisconnected(list: Upload[]): string {
+  const running = list.filter(isRunning);
+  const publishing = running.filter((u) => u.step === 'publish').length;
+  const stops = running.length > publishing && (publishing ? 'Everything else that is uploaded stops.' : 'The upload that is still running stops.');
+  return [publishing > 0 && 'Cloudflare is already publishing the site. It will probably go live even if you disconnect now.', stops].filter(Boolean).join(' ');
+}
+
 /** Takes in what an upload tells about itself. One that was cancelled disappears. */
 export function withUpdate(list: Upload[], u: Upload): Upload[] {
   if (u.state === 'cancelled') return list.filter((old) => old.id !== u.id);

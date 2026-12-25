@@ -10,9 +10,10 @@ import type { ApiRequest, UploadProgress, UploadTarget } from '../shared/types';
 import { buildUrl, CloudflareClient, DEFAULT_BASE } from './client';
 import { checkToken } from './connect';
 import { isPage, markAsDownloaded, safeName } from './files';
+import { typeOf } from './mime';
 import { sendWith } from './send';
 import { Tails } from './tail';
-import { Uploads } from './uploads';
+import { closeQuestion, Uploads } from './uploads';
 import { Vault } from './vault';
 
 /** Limit of Cloudflare's object upload endpoint. */
@@ -95,9 +96,7 @@ function createWindow() {
 
 const mayStopUploads = (window: BrowserWindow) => dialog.showMessageBoxSync(window, {
   type: 'question',
-  message: 'An upload is still running.',
-  detail: 'If you close Slopflare now, the upload stops and has to start again from the beginning.',
-  buttons: ['Stop the upload and close', 'Keep Slopflare open'],
+  ...closeQuestion(uploads),
   defaultId: 1,
   cancelId: 1,
   noLink: true,
@@ -190,7 +189,7 @@ async function uploadFile(file: string, target: UploadTarget, report: (p: Partia
   await new Promise<void>((resolve, reject) => {
     const request = net.request({ method: 'PUT', url: url.href, redirect: 'error' });
     request.setHeader('Authorization', `Bearer ${token}`);
-    request.setHeader('Content-Type', MIME[file.split('.').pop()!.toLowerCase()] ?? 'application/octet-stream');
+    request.setHeader('Content-Type', MIME[file.split('.').pop()!.toLowerCase()] ?? typeOf(basename(file)));
     if (target.jurisdiction && target.jurisdiction !== 'default') {
       request.setHeader('cf-r2-jurisdiction', target.jurisdiction);
     }

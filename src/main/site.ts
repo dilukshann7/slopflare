@@ -1,3 +1,4 @@
+import type { Dirent } from 'node:fs';
 import { lstat, readdir, readFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import type { Module, SitePlan } from '../shared/types';
@@ -36,6 +37,10 @@ function reason(name: string, top: boolean): string | undefined {
   if (/^\.(env|dev\.vars)(\..+)?$|^\.npmrc$/i.test(name)) return 'May hold passwords';
 }
 
+/** On Windows, a list calls everything a link that some other program looks after, also the files and folders of OneDrive and Dropbox. Asking for the entry itself tells what it is. If Windows cannot open it, as with links that Linux made, it stays a link. */
+const kindOf = async (entry: Dirent, path: string) => (entry.isSymbolicLink() ? lstat(path).catch(() => entry) : entry);
+const LINK = 'A link to another place';
+
 const mib = (size: number) => `${(size / 1024 ** 2).toFixed(1).replace('.0', '')} MiB`;
 const some = (list: string[], text: (name: string) => string) => [...list.slice(0, 5).map(text), ...(list.length > 5 ? [`The same goes for ${list.length - 5} more files.`] : [])];
 
@@ -52,11 +57,12 @@ export async function readSite(folder: string, limit: () => Promise<number> = as
     for (const entry of entries.sort((a, b) => (a.name < b.name ? -1 : 1))) {
       if (files.length > MOST_FILES) return;
       const path = dir + entry.name;
-      const why = entry.isSymbolicLink() ? 'A link to another place' : reason(entry.name, !dir) ?? (entry.isFile() || entry.isDirectory() ? undefined : 'Not a file');
+      const kind = await kindOf(entry, join(folder, path));
+      const why = reason(entry.name, !dir) ?? (kind.isSymbolicLink() ? LINK : kind.isFile() || kind.isDirectory() ? undefined : 'Not a file');
       if (why) skipped.push({ path, why });
-      else if (!dir && SETTINGS.includes(entry.name) && entry.isFile()) settings.add(entry.name);
+      else if (!dir && SETTINGS.includes(entry.name) && kind.isFile()) settings.add(entry.name);
       else if (!dir && entry.name === '_worker.js') problems.push('_worker.js is a folder here. Only Wrangler can put it together, so upload this site with Wrangler.');
-      else if (entry.isDirectory()) await walk(`${path}/`, await readdir(join(folder, path), { withFileTypes: true }));
+      else if (kind.isDirectory()) await walk(`${path}/`, await readdir(join(folder, path), { withFileTypes: true }));
       else {
         const { size, mtimeMs } = await lstat(join(folder, path));
         files.push({ path, size, mtime: mtimeMs });
@@ -64,6 +70,8 @@ export async function readSite(folder: string, limit: () => Promise<number> = as
     }
   };
   await walk('', top);
+  const links = skipped.filter((s) => s.why === LINK).map((s) => s.path);
+  if (links.length) notes.push(`${links.length === 1 ? '1 link to another place is' : `${links.length} links to other places are`} left out: ${links.slice(0, 5).join(', ')}${links.length > 5 ? ' and others' : ''}. If the site needs ${links.length === 1 ? 'it' : 'them'}, copy the files themselves into this folder.`);
 
   const text = async (name: string) => (settings.has(name) ? (await readFile(join(folder, name))).toString('utf8') : '');
   const worker = await text('_worker.js');
@@ -112,10 +120,14 @@ export async function readSite(folder: string, limit: () => Promise<number> = as
 /** What Wrangler would build. Other files in the folder mean nothing. */
 async function hasCode(folder: string): Promise<boolean> {
   try {
-    return (await readdir(folder, { recursive: true, withFileTypes: true })).some((entry) => entry.isFile() && CODE.test(entry.name));
+    for (const entry of await readdir(folder, { withFileTypes: true })) {
+      const path = join(folder, entry.name), kind = await kindOf(entry, path);
+      if (kind.isDirectory() ? await hasCode(path) : kind.isFile() && CODE.test(entry.name)) return true;
+    }
   } catch {
-    return false;
+    // There is no such folder, or it cannot be read.
   }
+  return false;
 }
 
 function entriesOf(files: SiteFile[]): SitePlan['entries'] {

@@ -6,7 +6,7 @@ import { useAccount } from '../lib/account';
 import { bridge, CfError, enc, explain, get } from '../lib/api';
 import { bytes, num } from '../lib/format';
 import type { PagesDetail } from '../lib/storage';
-import { canCancel, isRunning, progressText, share, validBranch, withUpdate } from '../lib/uploads';
+import { canCancel, isRunning, progressText, share, validBranch, whenDisconnected, withUpdate } from '../lib/uploads';
 import { ask, Button, Card, Dialog, Field, FormError, IconButton, Segmented } from '../ui/kit';
 import { toast } from '../ui/toast';
 import './uploads.css';
@@ -22,7 +22,7 @@ bridge.onUpload((u) => change(withUpdate(uploads, u)));
 const watch = (cb: () => void) => { watchers.add(cb); return () => { watchers.delete(cb); }; };
 const hide = (ids: string[]) => change(uploads.filter((u) => !ids.includes(u.id)));
 
-export const uploadsRunning = () => uploads.some(isRunning);
+export const uploadsNote = () => whenDisconnected(uploads);
 
 function useUploads(kind: Upload['kind'], name?: string) {
   const account = useAccount();
@@ -101,7 +101,7 @@ export const useSending = (project: string) => useUploads('site', project).some(
 export function SiteUploads({ project, live }: { project: string; live?: PagesDetail }) {
   const list = useUploads('site', project);
   const addressOf = (u: Upload) => (u.site?.branch === live?.production_branch && live?.subdomain ? `https://${live.subdomain}` : u.url);
-  const title = list.some(isRunning) ? 'Uploading' : list.some((u) => u.state === 'error') ? 'Upload failed' : 'Upload finished';
+  const title = list.some(isRunning) ? 'Uploading' : list.some((u) => u.state === 'error' && !u.unsure) ? 'Upload failed' : list.some((u) => u.unsure) ? 'Upload interrupted' : 'Upload finished';
   return (
     <UploadList title={title} list={list} needs={PAGES} after={(u) => {
       const address = addressOf(u);
@@ -161,7 +161,7 @@ export function UploadSite({ project, refresh, onClose }: { project: PagesDetail
     const result = await bridge.deploySite({ id: plan.id, accountId: account.id, project: project.name, branch: live ? production : branch.trim(), message: message.trim() || undefined }).catch((e: Error) => void toast.error(explain(e, PAGES)));
     if (!result) return;
     if (result.state === 'done') toast.ok(result.unfinished ? 'Site uploaded. Cloudflare is still publishing it' : live ? 'Site uploaded. It is live now' : 'Preview uploaded');
-    if (result.state === 'error') toast.error(`The site could not be uploaded. The page of ${project.name} shows why.`);
+    if (result.state === 'error') toast.error(result.unsure ? `It is not certain whether the site was published. The deployments of ${project.name} show it.` : `The site could not be uploaded. The page of ${project.name} shows why.`);
     refresh();
   };
 
