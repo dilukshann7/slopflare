@@ -11,7 +11,7 @@ vi.mock('react', async (original) => ({
   ...(await original<object>()),
   useRef: (current: unknown) => { const ref = { current }; seen.refs.push(ref); return ref; },
   useState: (start: unknown) => [typeof start === 'function' ? (start as () => unknown)() : start, (next: unknown) => { if (typeof next === 'function') seen.asked.push(next(null) as Asked); }],
-  useEffect: (run: () => void) => { run(); }, useLayoutEffect: () => {},
+  useEffect: (run: () => void) => { run(); }, useLayoutEffect: () => {}, useContext: () => false,
 }));
 
 let kit: typeof import('../../src/renderer/src/ui/kit'), steps: typeof import('../../src/renderer/src/ui/steps');

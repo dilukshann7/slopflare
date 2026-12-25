@@ -277,7 +277,10 @@ interface DialogProps {
   loose?: boolean;
 }
 
+const InDialog = createContext(false);
+
 export function Dialog({ title, onClose, children, footer, wide, onSubmit, stay, loose }: DialogProps) {
+  const inside = useContext(InDialog);
   const ref = useRef<HTMLDialogElement>(null);
   const [entered] = useState(() => new Entered());
   const asking = useRef(false);
@@ -307,7 +310,7 @@ export function Dialog({ title, onClose, children, footer, wide, onSubmit, stay,
     setTimeout(() => { asking.current = false; }, 300);
     if (yes && ref.current) onClose();
   };
-  return (
+  const dialog = (
     <dialog
       ref={ref}
       className={wide ? 'wide' : ''}
@@ -342,11 +345,15 @@ export function Dialog({ title, onClose, children, footer, wide, onSubmit, stay,
             <X size={16} />
           </IconButton>
         </div>
-        <div className="dialog-body">{children}</div>
-        {footer && <div className="dialog-foot">{footer}</div>}
+        <InDialog value={true}>
+          <div className="dialog-body">{children}</div>
+          {footer && <div className="dialog-foot">{footer}</div>}
+        </InDialog>
       </form>
     </dialog>
   );
+  // The browser never sends a form that stands inside another form.
+  return inside ? createPortal(dialog, document.body) : dialog;
 }
 
 interface Question {
