@@ -1,14 +1,15 @@
 import { Table2, TrendingUp } from 'lucide-react';
-import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
 import { axisNum, niceMax, num } from '../lib/format';
 import { IconButton } from './kit';
+import './trend.css';
 
 export interface Series {
   name: string;
   values: number[];
 }
 
-const COLORS = ['var(--series-1)', 'var(--series-2)'];
+const COLORS = ['var(--series-1)', 'var(--series-2)', 'var(--series-3)', 'var(--series-4)'];
 const PAD = { left: 52, right: 14, top: 10, bottom: 24 };
 
 function useWidth() {
@@ -23,7 +24,7 @@ function useWidth() {
   return [ref, width] as const;
 }
 
-/** Time series with a crosshair, keyboard access and a table view. One y-axis, at most two series. */
+/** Time series with a crosshair, keyboard access and a table view. One y-axis, at most four series. */
 export function LineChart({ title, headline, labels, series, format = num, height = 200 }: { title: string; headline?: string; labels: string[]; series: Series[]; format?: (n: number) => string; height?: number }) {
   const [ref, width] = useWidth();
   const [hover, setHover] = useState<number | null>(null);
@@ -130,25 +131,35 @@ export function LineChart({ title, headline, labels, series, format = num, heigh
   );
 }
 
-/** Ranked horizontal bars. Every value is printed, so no tooltip is needed to read it. */
-export function BarList({ title, items, format = num, empty }: { title: string; items: { label: string; value: number }[]; format?: (n: number) => string; empty: string }) {
+/** So many are shown at first. */
+const FIRST = 8;
+
+/** Ranked horizontal bars. Every value is printed, so no tooltip is needed to read it. With `onPick`, a click on one can filter the page. */
+export function BarList<T extends { label: string; value: number; id?: string }>({ title, items, format = num, empty, onPick, pickLabel = 'Show only', actions }: { title: string; items: T[]; format?: (n: number) => string; empty: string; onPick?: (item: T) => void; pickLabel?: string; actions?: ReactNode }) {
+  const [all, setAll] = useState(false);
   const max = Math.max(1, ...items.map((i) => i.value));
+  // One more is shown instead of a button for it.
+  const shown = all || items.length <= FIRST + 1 ? items : items.slice(0, FIRST);
   return (
     <section className="card">
-      <div className="card-head"><h2>{title}</h2></div>
+      <div className="card-head"><h2>{title}</h2>{actions && <div className="end">{actions}</div>}</div>
       {items.length === 0 ? (
         <p className="muted" style={{ padding: '14px 18px 18px' }}>{empty}</p>
       ) : (
         <div className="bars">
-          {items.map((item) => (
-            <div className="bar" key={item.label}>
-              <span className="truncate" title={item.label}>{item.label}</span>
-              <div className="track"><div className="fill" style={{ width: `${(item.value / max) * 100}%` }} /></div>
-              <span className="num">{format(item.value)}</span>
-            </div>
-          ))}
+          {shown.map((item) => {
+            const content = (
+              <>
+                <span className="truncate" title={item.label}>{item.label}</span>
+                <span className="track"><span className="fill" style={{ width: `${(item.value / max) * 100}%` }} /></span>
+                <span className="num">{format(item.value)}</span>
+              </>
+            );
+            return onPick ? <button key={item.id ?? item.label} type="button" className="bar" title={`${pickLabel}: ${item.label}`} onClick={() => onPick(item)}>{content}</button> : <div className="bar" key={item.id ?? item.label}>{content}</div>;
+          })}
         </div>
       )}
+      {items.length > FIRST + 1 && <div className="bar-foot"><button type="button" className="link" onClick={() => setAll(!all)}>{all ? 'Show fewer' : `Show all ${items.length}`}</button></div>}
     </section>
   );
 }

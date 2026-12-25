@@ -9,6 +9,7 @@ import { itemOf } from '../nav';
 import { Async, Button, Card, Dialog, Empty, Page, Segmented } from '../ui/kit';
 import { nameOf, ResourceCard, useResource } from '../ui/resource';
 import { CHILD_EXTRA, EXTRA, GATES } from './extras';
+import { ITEMS, PARTS } from './registry';
 
 /** Shows names instead of codes in the columns that data/resources.ts has another list for. Without that list, the codes stay. */
 function useNames(page: string, def: Resource): Resource {
@@ -23,21 +24,28 @@ function useNames(page: string, def: Resource): Resource {
 }
 
 /** A product that is described in data/resources.ts. */
-export function Section({ page, tab, child }: { page: string; tab?: string; child?: string }) {
-  const tabs = SECTIONS[page];
+export function Section({ page, tab, child, sub, more }: { page: string; tab?: string; child?: string; sub?: string; more?: string }) {
+  const tabs = SECTIONS[page], parts = PARTS[page] ?? [], first = parts.filter((p) => p.first);
+  const part = parts.find((p) => p.id === tab) ?? (tabs.some((r) => r.id === tab) ? undefined : first[0]);
   const def = useNames(page, tabs.find((r) => r.id === tab) ?? tabs[0]);
-  if (child && def.child) return <Child page={page} def={def} id={child} />;
+  const Item = ITEMS[`${page}/${def.id}`], Gate = GATES[page];
+  if (!part && child && Item) return <Item key={child} id={child} tab={sub} sub={more} />;
+  if (!part && child && def.child) return <Child page={page} def={def} id={child} />;
   const { above: Above, below: Below, toolbar: Toolbar } = EXTRA[`${page}/${def.id}`] ?? {};
-  const Gate = GATES[page];
+  const choices: [string, string][] = [...first.map((p): [string, string] => [p.id, p.label]), ...tabs.map((r): [string, string] => [r.id, r.title]), ...parts.filter((p) => !p.first).map((p): [string, string] => [p.id, p.label])];
   const content = (
     <>
-      {tabs.length > 1 && <Segmented label="Show" value={def.id} onChange={(id) => go(page, id)} options={tabs.map((r) => [r.id, r.title])} />}
-      {Above && <Above />}
-      <ResourceCard key={def.id} def={def} onOpen={(id) => go(page, def.id, id)} toolbar={Toolbar && <Toolbar />} />
-      {Below && <Below />}
+      {choices.length > 1 && <Segmented label="Show" value={part?.id ?? def.id} onChange={(id) => go(page, id)} options={choices} />}
+      {part ? <part.body key={part.id} id={child} sub={sub} /> : (
+        <>
+          {Above && <Above />}
+          <ResourceCard key={def.id} def={def} place={[page, def.id]} toolbar={Toolbar && <Toolbar />} />
+          {Below && <Below />}
+        </>
+      )}
     </>
   );
-  return <Page title={itemOf(page)?.label}>{Gate ? <Gate>{content}</Gate> : content}</Page>;
+  return <Page title={itemOf(page)?.label} part={tab && choices.length > 1 ? (part?.label ?? def.title) : undefined}>{Gate ? <Gate>{content}</Gate> : content}</Page>;
 }
 
 function Child({ page, def, id }: { page: string; def: Resource; id: string }) {

@@ -1,21 +1,24 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { Activity, AlarmClock, ArrowUpRight, Braces, Clock, Code2, Copy, Cpu, ExternalLink, Globe, Info, Lock, Pencil, Plus, Radio, Share2, Table2, Trash2, TrendingUp, TriangleAlert, Zap, type LucideIcon } from 'lucide-react';
-import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
+import { Activity, AlarmClock, ArrowUpRight, Braces, Clock, Code2, Copy, Cpu, ExternalLink, Globe, Info, Lock, Pencil, Plus, Radio, Share2, Trash2, TriangleAlert, Zap, type LucideIcon } from 'lucide-react';
+import { useState } from 'react';
 import { useAccount, useZones } from '../lib/account';
 import { bridge, call, CfError, copy, enc, get, getAll, graphql, useAction, useApi } from '../lib/api';
 import { ago, dash, dateTime, num } from '../lib/format';
 import { leave } from '../lib/leave';
+import { usePins } from '../lib/pins';
+import { pct, share } from '../lib/ranges';
 import { go } from '../lib/route';
 import { JURISDICTIONS } from '../lib/storage';
 import type { Deployment } from '../lib/releases';
 import type { Bucket, D1Database, KvNamespace, Queue, WorkerScript } from '../lib/types';
 import {
-  axisTop, bindingDetail, bindingLabel, BINDINGS, bindingTarget, bucketHours, change, changeBindings, changedElsewhere, fillHours, isSecret, isVariable, lostBindings, nameProblem, newWorker, PERIODS, periodStart, pointTo, STARTERS, targetId,
+  bindingDetail, bindingLabel, BINDINGS, bindingTarget, bucketHours, change, changeBindings, changedElsewhere, fillHours, isSecret, isVariable, lostBindings, nameProblem, newWorker, PERIODS, periodStart, pointTo, STARTERS, targetId,
   type Binding, type Hour, type Period, type StarterId,
 } from '../lib/worker';
 import { BarList } from '../ui/chart';
 import { ask, Async, Badge, Button, Card, Dialog, Empty, ErrorBox, Field, IconButton, Page, SearchBox, Segmented, StaleNote, Switch, Tabs } from '../ui/kit';
-import { PinButton } from '../ui/pin';
+import { RowPin } from '../ui/pin';
+import { Trend } from '../ui/trend';
 import { toast } from '../ui/toast';
 import { Builds, NoBuilds, useTriggers } from './worker-builds';
 import { checkLive, WorkerEditor } from './worker-editor';
@@ -52,109 +55,6 @@ const open = (host: string) => bridge.openExternal(`https://${host}`);
 
 /* ---------- Charts ---------- */
 
-interface Line {
-  name: string;
-  values: (number | null)[];
-  color: string;
-}
-
-const PLOT = 132;
-const TOP = 20;
-const BOTTOM = 22;
-
-/** A large figure with its course over time. Values can be read with the mouse, the arrow keys or as a table. */
-function Trend({ title, icon: Icon, value, delta, note, points, lines, bars, format = num }: {
-  title: string;
-  icon: LucideIcon;
-  value: ReactNode;
-  delta?: string | null;
-  note?: ReactNode;
-  points: string[];
-  lines: Line[];
-  bars?: boolean;
-  format?: (n: number) => string;
-}) {
-  const ref = useRef<HTMLDivElement>(null);
-  const [width, setWidth] = useState(360);
-  const [at, setAt] = useState<number | null>(null);
-  const [table, setTable] = useState(false);
-  useEffect(() => {
-    if (!ref.current) return;
-    const observer = new ResizeObserver(([entry]) => setWidth(entry.contentRect.width));
-    observer.observe(ref.current);
-    return () => observer.disconnect();
-  }, [table]);
-
-  const count = points.length;
-  const top = axisTop(Math.max(0, ...lines.flatMap((l) => l.values.map((v) => v ?? 0))));
-  const slot = width / count;
-  const x = (i: number) => (bars ? (i + 0.5) * slot : count < 2 ? width / 2 : 4 + (i / (count - 1)) * (width - 8));
-  const y = (v: number) => TOP + PLOT - (v / top) * PLOT;
-  const read = (v: number | null) => (v === null ? dash : format(v));
-  const path = (values: (number | null)[]) => values.map((v, i) => (v === null ? '' : `${i === 0 || values[i - 1] === null ? 'M' : 'L'}${x(i).toFixed(1)},${y(v).toFixed(1)}${i === 0 || values[i - 1] === null ? 'h0' : ''}`)).join('');
-  const clamp = (i: number) => Math.min(count - 1, Math.max(0, i));
-  const move = (e: PointerEvent<SVGSVGElement>) => {
-    const px = e.clientX - e.currentTarget.getBoundingClientRect().left;
-    setAt(clamp(bars ? Math.floor(px / slot) : Math.round(((px - 4) / (width - 8)) * (count - 1))));
-  };
-  const key = (e: KeyboardEvent) => {
-    const step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
-    if (!step) return;
-    e.preventDefault();
-    setAt((i) => clamp(i === null ? (step > 0 ? 0 : count - 1) : i + step));
-  };
-
-  return (
-    <section className="card wk-trend">
-      <header>
-        <span className="chip-icon"><Icon size={14} /></span>
-        <h2>{title}</h2>
-        <IconButton label={table ? `Show ${title.toLowerCase()} as a chart` : `Show ${title.toLowerCase()} as a table`} onClick={() => setTable(!table)}>{table ? <TrendingUp size={15} /> : <Table2 size={15} />}</IconButton>
-      </header>
-      <div className="wk-figure"><b>{value}</b>{delta && <span className="delta">{delta}</span>}</div>
-      <div className="wk-note">{note}</div>
-      {table ? (
-        <div className="table-wrap" style={{ height: PLOT + TOP + BOTTOM + (lines.length > 1 ? 29 : 2) }} tabIndex={0} aria-label={title}>
-          <table>
-            <thead><tr><th>Time</th>{lines.map((l) => <th key={l.name} className="num">{l.name}</th>)}</tr></thead>
-            <tbody>{points.map((p, i) => <tr key={p}><td>{p}</td>{lines.map((l) => <td key={l.name} className="num">{read(l.values[i])}</td>)}</tr>)}</tbody>
-          </table>
-        </div>
-      ) : (
-        <div className="wk-plot">
-          <div ref={ref}>
-            <svg height={TOP + PLOT + BOTTOM} tabIndex={0} role="img" aria-label={`${title}. Use the arrow keys to read values.`} onPointerMove={move} onPointerLeave={() => setAt(null)} onKeyDown={key} onBlur={() => setAt(null)}>
-              <text x={0} y={TOP - 7}>{format(top)}</text>
-              <line x1={0} x2={width} y1={TOP} y2={TOP} stroke="var(--line)" />
-              <line x1={0} x2={width} y1={TOP + PLOT + 0.5} y2={TOP + PLOT + 0.5} stroke="var(--line-strong)" />
-              <text x={0} y={TOP + PLOT + 17}>{points[0]}</text>
-              <text x={width} y={TOP + PLOT + 17} textAnchor="end">{points.at(-1)}</text>
-              {at !== null && !bars && <line x1={x(at)} x2={x(at)} y1={TOP} y2={TOP + PLOT} stroke="var(--ink-3)" strokeDasharray="2 3" />}
-              {bars
-                ? lines[0].values.map((v, i) => {
-                    const w = Math.max(1.5, Math.min(16, slot * 0.64));
-                    const h = v ? Math.max(3, (v / top) * PLOT) : 2;
-                    return <rect key={i} x={x(i) - w / 2} y={TOP + PLOT - h} width={w} height={h} rx={Math.min(w / 2, 5, h / 2)} fill={v ? lines[0].color : 'var(--line-strong)'} opacity={at === null || at === i ? 1 : 0.4} />;
-                  })
-                : lines.map((l) => <path key={l.name} d={path(l.values)} fill="none" stroke={l.color} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />)}
-              {at !== null && !bars && lines.map((l) => l.values[at] !== null && <circle key={l.name} cx={x(at)} cy={y(l.values[at]!)} r={4.5} fill={l.color} stroke="var(--panel)" strokeWidth={2} />)}
-            </svg>
-          </div>
-          {at !== null && (
-            <div className="tip" role="status" style={x(at) > width / 2 ? { right: width - x(at) + 14 } : { left: x(at) + 14 }}>
-              <time>{points[at]}</time>
-              {lines.map((l) => <div key={l.name}><i style={{ background: l.color }} /><b>{read(l.values[at])}</b><span className="muted">{l.name}</span></div>)}
-            </div>
-          )}
-          {lines.length > 1 && <div className="wk-key">{lines.map((l) => <span key={l.name}><i style={{ background: l.color }} />{l.name}</span>)}</div>}
-        </div>
-      )}
-    </section>
-  );
-}
-
-const share = (part: number, whole: number) => (whole ? (part / whole) * 100 : null);
-const pct = (n: number | null) => (n === null ? dash : `${new Intl.NumberFormat('en-US', { maximumFractionDigits: n < 1 ? 2 : 1 }).format(n)}%`);
 /** Cloudflare reports CPU time in microseconds. */
 const cpu = (us: number | null | undefined) => (us === null || us === undefined ? dash : `${new Intl.NumberFormat('en-US', { maximumFractionDigits: us < 1000 ? 2 : 1 }).format(us / 1000)} ms`);
 
@@ -173,6 +73,7 @@ type Sum = { requests: number; errors: number };
 
 function List() {
   const account = useAccount();
+  const pins = usePins(account.id);
   const query = useWorkers();
   const subdomain = useSubdomain();
   const traffic = useApi(['workers-overview', account.id], async (): Promise<Overview> => {
@@ -203,27 +104,27 @@ function List() {
     <Page title="Workers">
       {all.length > 0 && <StaleNote query={traffic} bare />}
       {all.length > 0 && (
-        <div className="wk-cards">
+        <div className="trends">
           {traffic.data ? <TrafficCards hours={traffic.data.hours} /> : (
-            <section className="card wk-trend" style={{ gridColumn: 'span 2' }}>
+            <section className="card trend-card" style={{ gridColumn: 'span 2' }}>
               <header><span className="chip-icon"><Activity size={14} /></span><h2>Requests, last 24 hours</h2></header>
               <Async query={traffic} bare needs="Account Analytics Read" rows={6}>{() => null}</Async>
             </section>
           )}
-          <section className="card wk-trend">
+          <section className="card trend-card">
             <header><span className="chip-icon"><Globe size={14} /></span><h2>Your address on workers.dev</h2>{subdomain.data && <IconButton label="Copy address" onClick={() => copy(`${subdomain.data}.workers.dev`)}><Copy size={14} /></IconButton>}</header>
             {subdomain.data ? (
               <>
-                <div className="wk-figure"><b className="break">{subdomain.data}<small>.workers.dev</small></b></div>
-                <div className="wk-note break">Each Worker can have its own, such as {all[0].id}.{subdomain.data}.workers.dev</div>
+                <div className="trend-figure"><b className="break">{subdomain.data}<small>.workers.dev</small></b></div>
+                <div className="trend-note break">Each Worker can have its own, such as {all[0].id}.{subdomain.data}.workers.dev</div>
               </>
             ) : subdomain.data === null ? (
               <>
-                <div className="wk-figure"><b>Not chosen</b></div>
-                <div className="wk-note">Pick a name once, and every Worker can have a public address below it.</div>
+                <div className="trend-figure"><b>Not chosen</b></div>
+                <div className="trend-note">Pick a name once, and every Worker can have a public address below it.</div>
                 <div style={{ marginTop: 12 }}><Button onClick={() => setDialog('subdomain')}>Choose a name</Button></div>
               </>
-            ) : <div className="wk-note" style={{ marginTop: 10 }}>{subdomain.error ? subdomain.error.message : ''}</div>}
+            ) : <div className="trend-note" style={{ marginTop: 10 }}>{subdomain.error ? subdomain.error.message : ''}</div>}
             <dl className="wk-stats inset">
               <div><dt>Workers</dt><dd>{num(all.length)}</dd></div>
               <div><dt>On a schedule</dt><dd>{num(all.filter((w) => w.handlers?.includes('scheduled')).length)}</dd></div>
@@ -253,6 +154,7 @@ function List() {
                         <td className="muted" title={dateTime(w.modified_on)}>{ago(w.modified_on)}</td>
                         <td className="muted">{w.last_deployed_from ?? dash}</td>
                         <td className="end">
+                          <RowPin pin={{ name: w.id, to: ['workers', w.id] }} pins={pins} />
                           <IconButton label={`Logs of ${w.id}`} onClick={() => go('workers', w.id, 'logs')}><Radio size={15} /></IconButton>
                           <IconButton label={`Code of ${w.id}`} onClick={() => go('workers', w.id, 'code')}><Code2 size={15} /></IconButton>
                         </td>
@@ -360,6 +262,8 @@ function useAddress(name: string) {
   return { state, host: subdomain.data ? `${name}.${subdomain.data}.workers.dev` : undefined };
 }
 
+const TABS: [Tab, string][] = [['metrics', 'Metrics'], ['logs', 'Logs'], ['code', 'Code'], ['deployments', 'Deployments'], ['settings', 'Settings']];
+
 function Worker({ name, tab }: { name: string; tab: string }) {
   const account = useAccount();
   const path = `/accounts/${account.id}/workers/scripts/${enc(name)}`;
@@ -371,15 +275,15 @@ function Worker({ name, tab }: { name: string; tab: string }) {
     <Page
       title={name}
       back={{ label: 'Workers', onClick: () => go('workers') }}
+      part={current === 'metrics' ? undefined : TABS.find(([id]) => id === current)![1]}
       actions={
         <>
-          <PinButton name={name} to={['workers', name]} />
           {current === 'metrics' && <Segmented label="Period" value={period} onChange={setPeriod} options={(Object.keys(PERIODS) as Period[]).map((id) => [id, PERIODS[id].label])} />}
           {state.data?.enabled && host && <Button title={host} onClick={() => open(host)}>Open <ArrowUpRight size={14} /></Button>}
         </>
       }
     >
-      <Tabs value={current} onChange={(t) => go('workers', name, t)} tabs={[['metrics', 'Metrics'], ['logs', 'Logs'], ['code', 'Code'], ['deployments', 'Deployments'], ['settings', 'Settings']]} />
+      <Tabs value={current} onChange={(t) => go('workers', name, t)} tabs={TABS} />
       {current === 'metrics' && <Metrics name={name} period={period} />}
       {current === 'logs' && <WorkerLogs name={name} />}
       {current === 'code' && <WorkerEditor path={path} name={name} script={script} />}
@@ -440,7 +344,7 @@ function Metrics({ name, period }: { name: string; period: Period }) {
         const compared = before && `Compared with the ${label} before`;
         return (
           <div className="stack">
-            <div className="wk-cards">
+            <div className="trends">
               <Trend title="Requests" icon={Activity} value={num(requests)} delta={change(requests, before?.sum.requests)} note={compared || (requests ? '' : 'Nothing ran in this period')} bars points={points} lines={[{ name: 'Requests', values: buckets.map((h) => h.requests), color: 'var(--series-1)' }]} />
               <Trend title="Error rate" icon={TriangleAlert} value={pct(share(errors, requests))} delta={before && requests ? `${pct(share(before.sum.errors, before.sum.requests))} before` : null} note={`${num(errors)} of ${num(requests)} requests failed`} format={pct} points={points} lines={[{ name: 'Failed', values: buckets.map((h) => share(h.errors, h.requests)), color: 'var(--series-2)' }]} />
               <Trend title="CPU time" icon={Cpu} value={cpu(quantiles?.cpuTimeP50)} delta={quantiles && change(quantiles.cpuTimeP50, before?.quantiles.cpuTimeP50)} note={quantiles ? `Median. The slowest 1% took ${cpu(quantiles.cpuTimeP99)} or more` : ''} format={cpu} points={hourly} lines={[{ name: 'Median', values: slots.map((h) => h.p50 ?? null), color: 'var(--series-1)' }, { name: 'Slowest 1%', values: slots.map((h) => h.p99 ?? null), color: 'var(--series-2)' }]} />
