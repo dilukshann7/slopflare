@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest';
-import { asShown, changedParts, keepLineEnds, keyExists, noteWrite, settled, withUpload, type KvChange, type KvWrite } from '../../src/renderer/src/lib/storage';
+import { asShown, changedParts, keepLineEnds, keyExists, noteWrite, settled, type KvChange, type KvWrite } from '../../src/renderer/src/lib/storage';
 
 describe('KV: does a key exist', () => {
   const listed = [{ name: 'config' }, { name: 'config:theme' }];
@@ -52,11 +52,6 @@ describe('KV: text', () => {
     expect(roundTrip('a\nb')).toBe('a\nb');
     expect(roundTrip('a\r\nb\nc')).toBe('a\nb\nc');
   });
-});
-
-it('R2: keeps one line per uploaded file', () => {
-  const p = (id: string, sent: number) => ({ id, sent, total: 9, name: id, state: 'active' as const, accountId: 'a', bucket: 'b', prefix: '' });
-  expect(withUpload(withUpload(withUpload([], p('1', 0)), p('2', 0)), p('1', 5)).map((u) => [u.id, u.sent])).toEqual([['1', 5], ['2', 0]]);
 });
 
 describe('leaving a deleted item', () => {

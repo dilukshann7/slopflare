@@ -722,6 +722,36 @@ describe('uploadFile', () => {
     expect(seen[0].headers['content-type']).toBe('application/octet-stream');
   });
 
+  it('stops with the login that it belongs to', async () => {
+    const stop = new AbortController();
+    // Cloudflare has the file and does not answer.
+    answer = () => stop.abort();
+    const { id } = await uploads.remember(file('words.txt', 'a'));
+    expect(await uploads.sendFile(id, path, stop.signal)).toMatchObject({ ok: false, status: 0 });
+    expect(seen).toHaveLength(1);
+  });
+
+  it('puts files for AI into the form that Cloudflare expects', async () => {
+    answer = (_req, res) => json(res, {});
+    const formOf = ({ headers, body }: (typeof seen)[number]) => new Response(new Uint8Array(body), { headers: { 'content-type': String(headers['content-type']) } }).formData();
+    const send = async (name: string, content: string, to: string) => uploads.sendFile((await uploads.remember(file(name, content))).id, `/accounts/${ACCOUNT}/ai/${to}`);
+
+    await send('Offer.DOCX', 'made-up words', 'tomarkdown');
+    const document = (await formOf(seen[0])).get('files') as File;
+    expect([document.name, document.type, await document.text()]).toEqual(['Offer.DOCX', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'made-up words']);
+
+    const assets = `finetunes/${SET}/finetune-assets`;
+    await send('adapter_config.json', '{"r":8}', assets);
+    const form = await formOf(seen[1]);
+    expect(form.get('file_name')).toBe('adapter_config.json');
+    expect(await (form.get('file') as File).text()).toBe('{"r":8}');
+    expect(seen.map((s) => s.auth)).toEqual([`Bearer ${TOKEN}`, `Bearer ${TOKEN}`]);
+
+    await expect(send('other.json', '{}', assets)).rejects.toThrow('Only files called adapter_config.json or adapter_model.safetensors');
+    for (const other of ['tomarkdown/supported', 'finetunes', `finetunes/${SET}`, `${assets}/adapter_config.json`, 'run/x']) await expect(send('a.pdf', 'x', other)).rejects.toThrow('cannot be sent to this address');
+    expect(seen).toHaveLength(2);
+  });
+
   it('refuses every other address, and files that were not chosen', async () => {
     const { id } = await uploads.remember(file('words.txt'));
     for (const other of [
@@ -763,12 +793,14 @@ describe('the interface', () => {
     expect([upload({}), upload({ state: 'queued' }), upload({ state: 'waiting' }), upload({ step: 'send' }), upload({ step: 'publish' }), upload({ state: 'done' }), upload({ state: 'error' })].map(canCancel)).toEqual([true, true, true, true, false, false, false]);
   });
 
-  it('says what disconnecting does to uploads', () => {
-    const publishing = 'Cloudflare is already publishing the site. It will probably go live even if you disconnect now.';
-    expect(whenDisconnected([upload({ state: 'done' }), upload({ state: 'error', step: 'publish' })])).toBe('');
-    expect(whenDisconnected([upload({ step: 'send' })])).toBe('The upload that is still running stops.');
-    expect(whenDisconnected([upload({ step: 'publish' })])).toBe(publishing);
-    expect(whenDisconnected([upload({ step: 'publish' }), upload({ state: 'queued' })])).toBe(`${publishing} Everything else that is uploaded stops.`);
+  it('says what a change of the login does to work that is still running', () => {
+    const publishing = 'Cloudflare is already publishing the site. It will probably go live even if you go on.';
+    const none = { uploads: 0, publishing: 0, downloads: 0 };
+    expect(whenDisconnected(none)).toBe('');
+    expect(whenDisconnected({ ...none, uploads: 1 })).toBe('The upload that is still running stops.');
+    expect(whenDisconnected({ ...none, uploads: 1, publishing: 1 })).toBe(publishing);
+    expect(whenDisconnected({ ...none, uploads: 2, publishing: 1 })).toBe(`${publishing} Everything else that is uploaded stops.`);
+    expect(whenDisconnected({ ...none, downloads: 1 }, true)).toBe('The file that is still being saved stops, and nothing of it is kept. A change is still on its way to Cloudflare. It may not be completed.');
   });
 
   it('knows names for a preview', () => {

@@ -67,9 +67,7 @@ td select { min-height: 32px; padding-block: 3px; }
 .s-editor-box .cm-scroller { font-family: var(--mono); line-height: 1.65; }
 .s-editor-box .cm-content { padding: 12px 0; }
 .s-editor-box .cm-gutters { border: 0; border-radius: 14px 0 0 14px; background: none; color: var(--ink-3); }
-.s-editor-box .cm-activeLine, .s-editor-box .cm-activeLineGutter { background: rgb(20 22 15 / 0.035); }
-.s-editor-box .cm-tooltip { border: 1px solid var(--line-strong); border-radius: 11px; overflow: hidden; background: #fff; }
-.s-editor-box .cm-tooltip-autocomplete ul li[aria-selected] { background: var(--accent-soft); color: var(--ink); }
+.s-editor-box .cm-activeLine, .s-editor-box .cm-activeLineGutter { background: var(--hover); }
 .s-run { display: flex; align-items: center; gap: 10px; padding: 12px 18px 16px 14px; }
 .s-key > button.s-past { flex-direction: column; align-items: stretch; gap: 1px; }
 .s-past > span:last-child { font: 12px var(--sans); }

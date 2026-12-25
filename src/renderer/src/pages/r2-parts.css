@@ -1,0 +1,13 @@
+/* Files on their way to and from a bucket, and its data catalog. */
+.r2-row > .row { flex: none; }
+.r2-row p, .r2-row details { margin-top: 6px; }
+.r2-names { display: flex; flex-direction: column; gap: 4px; max-height: 150px; margin-top: 8px; overflow-y: auto; }
+
+.r2-warn { display: flex; gap: 10px; padding: 12px 16px; border-radius: 14px; background: var(--warn-soft); font-size: 13px; }
+.r2-warn svg { flex: none; margin-top: 2px; color: var(--warn-ink); }
+
+.r2-drop { position: relative; min-width: 0; }
+.r2-drop-hint { position: absolute; inset: 0; z-index: 2; display: flex; flex-direction: column; align-items: center; gap: 6px; min-height: 180px; padding: 48px 24px; border: 2px dashed var(--accent); border-radius: var(--radius); background: color-mix(in srgb, var(--accent-soft) 92%, transparent); color: var(--accent-ink); text-align: center; pointer-events: none; }
+
+.r2-facts { margin: 0 20px; padding: 6px 0 14px; align-items: center; border-bottom: 1px solid var(--line); }
+.r2-choice { display: flex; flex-direction: column; gap: 12px; padding: 14px 16px; border-radius: 14px; background: var(--raised); }

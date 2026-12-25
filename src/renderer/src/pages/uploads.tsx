@@ -1,35 +1,26 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { CircleAlert, FileText, Folder, FolderOpen, Info, Upload as UploadIcon, X } from 'lucide-react';
-import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import type { SitePlan, Upload } from '../../../shared/types';
 import { useAccount } from '../lib/account';
 import { bridge, CfError, enc, explain, get } from '../lib/api';
 import { bytes, num } from '../lib/format';
 import type { PagesDetail } from '../lib/storage';
-import { canCancel, isRunning, progressText, share, validBranch, whenDisconnected, withUpdate } from '../lib/uploads';
+import { keep } from '../lib/transfers';
+import { canCancel, isRunning, progressText, share, validBranch } from '../lib/uploads';
 import { ask, Button, Card, Dialog, Field, FormError, IconButton, Segmented } from '../ui/kit';
 import { toast } from '../ui/toast';
 import './uploads.css';
 
-/** Uploads go on when the page is left, so they are kept outside of it. Those that failed stay until the user hides them. */
-let uploads: Upload[] = [];
-const watchers = new Set<() => void>();
-function change(next: Upload[]) {
-  uploads = next;
-  watchers.forEach((w) => w());
-}
-bridge.onUpload((u) => change(withUpdate(uploads, u)));
-const watch = (cb: () => void) => { watchers.add(cb); return () => { watchers.delete(cb); }; };
-const hide = (ids: string[]) => change(uploads.filter((u) => !ids.includes(u.id)));
+const { use, now, hide } = keep<Upload>(bridge.onUpload);
+export { hide as hideUploads };
 
-export const uploadsNote = () => whenDisconnected(uploads);
-
-function useUploads(kind: Upload['kind'], name?: string) {
+export function useUploads(kind: Upload['kind'], name?: string) {
   const account = useAccount();
-  return useSyncExternalStore(watch, () => uploads).filter((u) => u.kind === kind && u.accountId === account.id && (name === undefined || u.name === name));
+  return use().filter((u) => u.kind === kind && u.accountId === account.id && (name === undefined || u.name === name));
 }
 
-const failure = (u: Upload, needs: string) => explain(new CfError(u.failure?.errors ?? [], u.failure?.status ?? 0), needs);
+export const failure = (u: Pick<Upload, 'failure'>, needs: string) => explain(new CfError(u.failure?.errors ?? [], u.failure?.status ?? 0), needs);
 const titleOf = (u: Upload) => (u.site ? `Folder “${u.site.folder}” as “${u.site.branch}”` : u.name);
 const plural = (n: number, noun: string) => `${num(n)} ${noun}${n === 1 ? '' : 's'}`;
 
@@ -157,7 +148,7 @@ export function UploadSite({ project, refresh, onClose }: { project: PagesDetail
       action: 'Replace live site',
     } : { title: 'Upload this folder anyway?', body: <>Everybody who knows the address can open its files.{doubts}</>, action: 'Upload anyway' }))) return;
     onClose();
-    hide(uploads.filter((u) => u.kind === 'site' && u.accountId === account.id && u.name === project.name).map((u) => u.id));
+    hide(now().filter((u) => u.kind === 'site' && u.accountId === account.id && u.name === project.name).map((u) => u.id));
     const result = await bridge.deploySite({ id: plan.id, accountId: account.id, project: project.name, branch: live ? production : branch.trim(), message: message.trim() || undefined }).catch((e: Error) => void toast.error(explain(e, PAGES)));
     if (!result) return;
     if (result.state === 'done') toast.ok(result.unfinished ? 'Site uploaded. Cloudflare is still publishing it' : live ? 'Site uploaded. It is live now' : 'Preview uploaded');
@@ -166,7 +157,7 @@ export function UploadSite({ project, refresh, onClose }: { project: PagesDetail
   };
 
   return (
-    <Dialog title="Upload a site" onClose={onClose} onSubmit={upload} footer={<><Button onClick={onClose}>Cancel</Button>{plan ? <Button type="submit" kind="primary" disabled={!ready} busy={looking}>{live ? 'Upload to production' : 'Upload preview'}</Button> : <Button type="submit" kind="primary" busy={looking}>{looking ? 'Looking through the folder' : 'Choose folder'}</Button>}</>}>
+    <Dialog title="Upload a site" stay={looking && !!plan} onClose={() => { if (!(looking && !!plan)) onClose(); }} onSubmit={upload} footer={<><Button disabled={looking && !!plan} onClick={onClose}>Cancel</Button>{plan ? <Button type="submit" kind="primary" disabled={!ready} busy={looking}>{live ? 'Upload to production' : 'Upload preview'}</Button> : <Button type="submit" kind="primary" busy={looking}>{looking ? 'Looking through the folder' : 'Choose folder'}</Button>}</>}>
       {plan ? <Plan plan={plan} busy={looking} onChoose={choose} /> : <p className="muted">Choose the folder with your finished site: the one that has index.html in it. If a tool builds your site, this is its output folder, often named dist, build, out or public. Nothing is sent before you agree.</p>}
       <FormError error={error} />
       {plan && !plan.problems.length && (

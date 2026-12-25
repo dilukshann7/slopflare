@@ -1,18 +1,20 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { Activity, Download, ExternalLink, File, Files, Folder, FolderPlus, Globe, HardDrive, Link2, Plus, Trash2, Upload, X, type LucideIcon } from 'lucide-react';
-import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
-import type { UploadProgress, UploadTarget } from '../../../shared/types';
+import { Activity, Download, ExternalLink, File, Files, Folder, FolderPlus, FolderUp, Globe, HardDrive, Link2, Plus, Trash2, Upload, type LucideIcon } from 'lucide-react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useAccount, useZones } from '../lib/account';
-import { bridge, call, CfError, copy, enc, explain, explainText, get, graphql, saveAs, useAction, useApi } from '../lib/api';
+import { bridge, call, CfError, copy, enc, get, graphql, saveAs, useAction, useApi } from '../lib/api';
 import { ago, bytes, dash, dateTime, num, visible } from '../lib/format';
 import { leave } from '../lib/leave';
 import { go, useRoute } from '../lib/route';
-import { CORS_STARTER, dailyStorage, JURISDICTIONS, latestUsage, lifecycleEffects, lifecycleRule, locationName, LOCATIONS, lockText, publicUrl, readCors, usageName, withUpload, zoneOf, type CorsRule, type LifecycleEffect, type LifecycleRule, type LockRule, type StorageRow } from '../lib/storage';
+import { CORS_STARTER, dailyStorage, isPacked, JURISDICTIONS, latestUsage, lifecycleEffects, lifecycleRule, locationName, LOCATIONS, lockText, nameInside, publicUrl, readCors, usageName, zoneOf, type CorsRule, type LifecycleEffect, type LifecycleRule, type LockRule, type StorageRow } from '../lib/storage';
 import { same } from '../lib/tunnel';
 import type { Bucket, R2Object } from '../lib/types';
 import { BarList, LineChart } from '../ui/chart';
 import { ask, Async, Badge, Button, Card, CopyButton, Dialog, Empty, Field, FormError, IconButton, Page, SearchBox, Segmented, StaleNote, Switch, Tabs } from '../ui/kit';
+import { PinButton } from '../ui/pin';
 import { toast } from '../ui/toast';
+import { DataCatalog } from './r2-catalog';
+import { DropZone, TransferCards, TransferQuestion, UnfinishedUploads, useTransfers, type Transfers } from './r2-transfers';
 import './storage.css';
 
 type Jurisdiction = 'default' | 'eu' | 'us' | 'fedramp' | 'fedramp-high';
@@ -169,7 +171,7 @@ function CreateBucket({ path, account, onClose, onCreated }: { path: string; acc
     { success: 'Bucket created', refresh: [['r2', account]], needs: NEEDS, onDone: () => onCreated(jurisdiction) },
   );
   return (
-    <Dialog title="Create bucket" onClose={onClose} onSubmit={() => create.mutate()} footer={<><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={create.isPending} disabled={!/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/.test(form.name)}>Create bucket</Button></>}>
+    <Dialog title="Create bucket" stay={create.isPending} onClose={() => { if (!create.isPending) onClose(); }} onSubmit={() => create.mutate()} footer={<><Button disabled={create.isPending} onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={create.isPending} disabled={!/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/.test(form.name)}>Create bucket</Button></>}>
       <Field label="Name" hint="3 to 63 lowercase letters, numbers and hyphens. It cannot be changed later."><input className="mono" value={form.name} spellCheck={false} onChange={(e) => setForm({ ...form, name: e.target.value })} /></Field>
       <Field label="Location" hint={jurisdiction === 'default' ? 'Cloudflare picks a place near you unless you choose a region. It cannot be changed later.' : `Files are guaranteed to stay in this jurisdiction: ${JURISDICTIONS[jurisdiction]}. It cannot be changed later.`}>
         <select value={form.place} onChange={(e) => setForm({ ...form, place: e.target.value })}>
@@ -252,27 +254,6 @@ function useAddresses({ path, jurisdiction }: Target) {
 }
 type Addresses = ReturnType<typeof useAddresses>;
 
-/** Files that go to one bucket, from the choice of files to the last of them. If some failed, they stay until the user hides them. */
-interface Run {
-  running: boolean;
-  files: UploadProgress[];
-}
-
-/** Uploads go on when the page is left, so they are kept outside of it. */
-const runs = new Map<string, Run>();
-const watchers = new Set<() => void>();
-const placeOf = (t: Pick<UploadTarget, 'accountId' | 'bucket' | 'jurisdiction'>) => [t.accountId, t.jurisdiction ?? 'default', t.bucket].join('/');
-function setRun(place: string, run: Run | null) {
-  if (run) runs.set(place, run);
-  else runs.delete(place);
-  watchers.forEach((w) => w());
-}
-const watch = (cb: () => void) => { watchers.add(cb); return () => { watchers.delete(cb); }; };
-bridge.onUploadProgress((p) => {
-  const run = runs.get(placeOf(p));
-  if (run) setRun(placeOf(p), { ...run, files: withUpload(run.files, p) });
-});
-
 function BucketView({ name, jurisdiction }: { name: string; jurisdiction: string }) {
   const account = useAccount();
   const client = useQueryClient();
@@ -287,23 +268,7 @@ function BucketView({ name, jurisdiction }: { name: string; jurisdiction: string
   const addresses = useAddresses(target);
   const deletions = useDeletions(target, refresh);
   const [prefix, setPrefix] = useState('');
-  const place = placeOf({ accountId: account.id, bucket: name, jurisdiction });
-  const run = useSyncExternalStore(watch, () => runs.get(place));
-
-  const upload = async () => {
-    if (runs.get(place)?.running) return;
-    setRun(place, { running: true, files: [] });
-    const res = await bridge.uploadToR2({ accountId: account.id, bucket: name, prefix, jurisdiction }).catch((e: Error) => {
-      toast.error(explain(e, NEEDS));
-      return null;
-    });
-    const files = runs.get(place)?.files ?? [];
-    setRun(place, res?.failed ? { running: false, files } : null);
-    if (!res) return;
-    if (res.uploaded) toast.ok(res.uploaded === 1 ? 'File uploaded' : `${num(res.uploaded)} files uploaded`);
-    if (res.failed) toast.error(`${count(res.failed, 'file')} could not be uploaded to ${name}. The bucket's page shows why.`);
-    await refresh();
-  };
+  const transfers = useTransfers(target, prefix, refresh);
 
   const now = usage.data?.get(usageName(name, jurisdiction))?.max;
   return (
@@ -318,27 +283,19 @@ function BucketView({ name, jurisdiction }: { name: string; jurisdiction: string
           {info.data && <span>{[JURISDICTIONS[jurisdiction] ?? locationName(info.data.location), classLabel(info.data.storage_class)].filter(Boolean).join(', ')}</span>}
         </div>
       }
-      actions={<Button kind="primary" busy={run?.running} onClick={upload}>{!run?.running && <Upload size={15} />} Upload files</Button>}
+      actions={<><PinButton name={name} to={['r2', name, jurisdiction]} /><Button disabled={!!transfers.looking} onClick={transfers.uploadFolder}><FolderUp size={15} /> Upload folder</Button><Button kind="primary" busy={transfers.looking === 'up'} onClick={transfers.upload}>{transfers.looking !== 'up' && <Upload size={15} />} Upload files</Button></>}
     >
       <Tabs value={tab} onChange={(t) => go('r2', name, jurisdiction, t)} tabs={TABS} />
-      {!!run?.files.length && (
-        <Card title={run.running ? 'Uploading' : 'Upload finished with errors'} actions={!run.running && <IconButton label="Hide" onClick={() => setRun(place, null)}><X size={16} /></IconButton>} pad>
-          <div className="stack tight">
-            {run.files.map((u) => (
-              <div key={u.id}>
-                <div className="row between small"><span className="truncate">{u.name}</span><span className={u.state === 'error' ? 's-bad' : 'muted'}>{u.state === 'error' ? explainText(u.error ?? '', NEEDS) : u.state === 'done' ? 'Done' : `${bytes(u.sent)} of ${bytes(u.total)}`}</span></div>
-                <div className="upload"><i style={{ width: `${u.total ? (u.sent / u.total) * 100 : u.state === 'done' ? 100 : 0}%` }} /></div>
-              </div>
-            ))}
-          </div>
-        </Card>
-      )}
+      <TransferCards target={target} transfers={transfers} />
       {deletions.active.map((j) => (
         <div className="note-box" key={j.id} role="status"><Trash2 size={15} /><span className="break">Deleting everything {j.prefixDelete?.prefix ? <>in <span className="mono">{j.prefixDelete.prefix}</span></> : 'in this bucket'}. {num(j.prefixDelete?.deletedObjects)} files deleted so far. This continues if you close the app.</span></div>
       ))}
       {tab === 'usage' ? <Usage name={name} jurisdiction={jurisdiction} /> : tab === 'settings' ? <BucketSettings target={target} addresses={addresses} deletions={deletions} account={account.id} /> : (
-        <FileList target={target} listKey={objectsKey} prefix={prefix} onPrefix={setPrefix} host={addresses.host} deletions={deletions} uploading={!!run?.running} onUpload={upload} />
+        <DropZone to={`${name}/${prefix}`} onDrop={transfers.drop}>
+          <FileList target={target} listKey={objectsKey} prefix={prefix} onPrefix={setPrefix} host={addresses.host} deletions={deletions} transfers={transfers} />
+        </DropZone>
       )}
+      <TransferQuestion target={target} prefix={prefix} host={addresses.host} transfers={transfers} />
     </Page>
   );
 }
@@ -361,9 +318,14 @@ export function Check({ label, checked, some, onChange }: { label: string; check
   return <input type="checkbox" aria-label={label} checked={checked} ref={(el) => { if (el) el.indeterminate = !!some && !checked; }} onChange={onChange} />;
 }
 
+async function saveFile({ key, http_metadata }: StoredObject, { path, jurisdiction }: Target) {
+  if (isPacked(http_metadata?.contentEncoding) && !(await ask({ title: 'Download this file?', body: 'It is stored compressed, and may be saved unpacked. Then the file on this computer is not the same as in the bucket.', action: 'Download', safe: true }))) return;
+  await saveAs({ path: `${path}/objects/${enc(key)}`, jurisdiction }, key.split('/').pop() || 'file', `${NEEDS} Read`);
+}
+
 const count = (n: number, one: string) => `${num(n)} ${one}${n === 1 ? '' : 's'}`;
 
-function FileList({ target, listKey, prefix, onPrefix, host, deletions, uploading, onUpload }: { target: Target; listKey: string[]; prefix: string; onPrefix: (prefix: string) => void; host?: string; deletions: Deletions; uploading: boolean; onUpload: () => void }) {
+function FileList({ target, listKey, prefix, onPrefix, host, deletions, transfers }: { target: Target; listKey: string[]; prefix: string; onPrefix: (prefix: string) => void; host?: string; deletions: Deletions; transfers: Transfers }) {
   const { path, name, jurisdiction } = target;
   const client = useQueryClient();
   const [search, setSearch] = useState('');
@@ -440,6 +402,7 @@ function FileList({ target, listKey, prefix, onPrefix, host, deletions, uploadin
         <>
           <span className="muted small">{num(chosen)} selected</span>
           <Button onClick={() => setPicked(new Set())}>Clear</Button>
+          <Button busy={transfers.looking === 'down'} onClick={() => transfers.download((query.data?.objects ?? []).filter((o) => picked.has(o.key)).map((o) => ({ key: o.key, size: o.size, rare: o.storage_class === 'InfrequentAccess', packed: isPacked(o.http_metadata?.contentEncoding) })), folders)}>{transfers.looking !== 'down' && <Download size={14} />} Download selected</Button>
           <Button kind="danger" busy={remove.isPending} onClick={() => askRemove(files, folders)}><Trash2 size={14} /> Delete selected</Button>
         </>
       ) : (
@@ -451,7 +414,7 @@ function FileList({ target, listKey, prefix, onPrefix, host, deletions, uploadin
     >
       <Async query={query} rows={8} needs={NEEDS}>
         {({ objects, folders: dirs, cursor }) => !objects.length && !dirs.length ? (
-          search ? <Empty title={`No name here starts with “${search}”`} /> : <Empty title={prefix ? 'This folder is empty' : 'This bucket is empty'} action={<Button busy={uploading} onClick={onUpload}>{!uploading && <Upload size={14} />} Upload files</Button>}>{prefix && 'A folder exists as long as there are files in it. '}Upload files up to 300 MB here. For larger ones, use Wrangler or an S3 client.</Empty>
+          search ? <Empty title={`No name here starts with “${search}”`} /> : <Empty title={prefix ? 'This folder is empty' : 'This bucket is empty'} action={<Button busy={transfers.looking === 'up'} onClick={transfers.upload}>{transfers.looking !== 'up' && <Upload size={14} />} Upload files</Button>}>{prefix && 'A folder exists as long as there are files in it. '}You can also drop files and folders here.</Empty>
         ) : (
           <>
             <div className="table-wrap s-files"><table>
@@ -460,8 +423,8 @@ function FileList({ target, listKey, prefix, onPrefix, host, deletions, uploadin
                 {dirs.map((f) => (
                   <tr key={f}>
                     <td className="s-check"><Check label={`Select ${f}`} checked={picked.has(f)} onChange={() => toggle(f)} /></td>
-                    <td colSpan={4}><button className="link s-name" onClick={() => open(f)}><Folder size={15} color="var(--accent)" /><span className="cell">{visible(f.slice(prefix.length).replace(/\/$/, '')) || '(empty)'}</span></button></td>
-                    <td className="end"><IconButton label={`Delete folder ${f}`} title="Delete folder" danger onClick={() => askRemove([], [f])}><Trash2 size={14} /></IconButton></td>
+                    <td colSpan={4}><button className="link s-name" onClick={() => open(f)}><Folder size={15} color="var(--accent)" /><span className="cell">{visible(nameInside(f, prefix).replace(/\/$/, '')) || '(empty)'}</span></button></td>
+                    <td className="end"><IconButton label={`Download folder ${f}`} title="Download folder" disabled={!!transfers.looking} onClick={() => transfers.download([], [f])}><Download size={14} /></IconButton><IconButton label={`Delete folder ${f}`} title="Delete folder" danger onClick={() => askRemove([], [f])}><Trash2 size={14} /></IconButton></td>
                   </tr>
                 ))}
                 {objects.map((o) => {
@@ -469,13 +432,13 @@ function FileList({ target, listKey, prefix, onPrefix, host, deletions, uploadin
                   return (
                     <tr key={o.key}>
                       <td className="s-check"><Check label={`Select ${o.key}`} checked={picked.has(o.key)} onChange={() => toggle(o.key)} /></td>
-                      <td><button className="link s-name" title={visible(o.key)} onClick={() => setDetails(o)}><File size={15} className="faint" /><span className="cell">{visible(o.key.slice(prefix.length) || o.key)}</span></button></td>
+                      <td><button className="link s-name" title={visible(o.key)} onClick={() => setDetails(o)}><File size={15} className="faint" /><span className="cell">{visible(nameInside(o.key, prefix) || o.key)}</span></button></td>
                       <td className="num">{bytes(o.size)}</td>
                       <td className="muted"><div className="cell s-type">{o.http_metadata?.contentType ?? dash}</div></td>
                       <td className="muted" title={dateTime(o.last_modified)}>{ago(o.last_modified)}</td>
                       <td className="end">
                         {url && <IconButton label={`Copy public link of ${o.key}`} title="Copy public link" onClick={() => copy(url, 'Link copied')}><Link2 size={14} /></IconButton>}
-                        <IconButton label={`Download ${o.key}`} title="Download" onClick={() => saveAs({ path: `${path}/objects/${enc(o.key)}`, jurisdiction }, o.key.split('/').pop() || 'file', `${NEEDS} Read`)}><Download size={14} /></IconButton>
+                        <IconButton label={`Download ${o.key}`} title="Download" onClick={() => saveFile(o, target)}><Download size={14} /></IconButton>
                         <IconButton label={`Delete file ${o.key}`} title="Delete file" danger onClick={() => askRemove([o.key], [])}><Trash2 size={14} /></IconButton>
                       </td>
                     </tr>
@@ -500,8 +463,8 @@ function FileList({ target, listKey, prefix, onPrefix, host, deletions, uploadin
 const PREVIEW_LIMIT = 200_000;
 const isText = (o: StoredObject) => /^text\/|json|xml|javascript|yaml|toml/.test(o.http_metadata?.contentType ?? '') || /\.(txt|md|csv|tsv|json|js|ts|css|html?|xml|svg|ya?ml|toml|ini|log|sql)$/i.test(o.key);
 
-function FileDetails({ object: o, target: { path, jurisdiction }, host, onClose, onDelete }: { object: StoredObject; target: Target; host?: string; onClose: () => void; onDelete: () => void }) {
-  const file = `${path}/objects/${enc(o.key)}`;
+function FileDetails({ object: o, target, host, onClose, onDelete }: { object: StoredObject; target: Target; host?: string; onClose: () => void; onDelete: () => void }) {
+  const { path, jurisdiction } = target, file = `${path}/objects/${enc(o.key)}`;
   const readable = isText(o) && o.size > 0 && o.size <= PREVIEW_LIMIT && !o.http_metadata?.contentEncoding;
   const preview = useApi(['r2-preview', file, jurisdiction, o.etag], async () => (await call({ path: file, jurisdiction, raw: true })).text ?? null, { enabled: readable });
   const url = host && publicUrl(host, o.key);
@@ -518,7 +481,7 @@ function FileDetails({ object: o, target: { path, jurisdiction }, host, onClose,
         <>
           <Button kind="danger" className="left" onClick={onDelete}><Trash2 size={14} /> Delete file</Button>
           {url && <Button onClick={() => bridge.openExternal(url)}>Open <ExternalLink size={13} /></Button>}
-          <Button kind="primary" onClick={() => saveAs({ path: file, jurisdiction }, o.key.split('/').pop() || 'file', `${NEEDS} Read`)}><Download size={14} /> Download</Button>
+          <Button kind="primary" onClick={() => saveFile(o, target)}><Download size={14} /> Download</Button>
         </>
       }
     >
@@ -571,6 +534,8 @@ function BucketSettings({ target, addresses, deletions, account }: { target: Tar
       <Cors target={target} />
       <Locks target={target} />
       <Events target={target} />
+      <DataCatalog target={target} />
+      <UnfinishedUploads target={target} />
       <Card>
         <div className="setting">
           <div className="grow"><h3>Delete every file</h3><p>The bucket and its settings stay.</p></div>
@@ -657,7 +622,7 @@ function Domains({ target: { path, name, jurisdiction }, addresses: { custom, cu
         )}
       </Async>
       {adding && (
-        <Dialog title="Add custom domain" onClose={() => setAdding(null)} onSubmit={() => zone && add.mutate()} footer={<><Button onClick={() => setAdding(null)}>Cancel</Button><Button type="submit" kind="primary" busy={add.isPending} disabled={!zone}>Add domain</Button></>}>
+        <Dialog title="Add custom domain" stay={add.isPending} onClose={() => { if (!add.isPending) setAdding(null); }} onSubmit={() => zone && add.mutate()} footer={<><Button disabled={add.isPending} onClick={() => setAdding(null)}>Cancel</Button><Button type="submit" kind="primary" busy={add.isPending} disabled={!zone}>Add domain</Button></>}>
           <p className="muted">{publicWarning(name)} Cloudflare adds the DNS record for you.</p>
           <Field label="Domain" hint={zones.error ? `Could not load your domains: ${zones.error.message}` : zone ? `Part of ${zone.name}` : 'Use one of your domains on this account, or a name below it.'}><input value={adding.domain} placeholder="files.example.com" spellCheck={false} onChange={(e) => setAdding({ ...adding, domain: e.target.value })} /></Field>
           <Field label="Oldest TLS version to accept"><select value={adding.minTLS} onChange={(e) => setAdding({ ...adding, minTLS: e.target.value })}>{TLS.map((v) => <option key={v}>{v}</option>)}</select></Field>
@@ -736,7 +701,7 @@ function Lifecycle({ target }: { target: Target }) {
         )}
       </Async>
       {form && (
-        <Dialog title="Add lifecycle rule" onClose={() => setForm(null)} onSubmit={submit} footer={<><Button onClick={() => setForm(null)}>Cancel</Button><Button type="submit" kind="primary" busy={change.isPending} disabled={!ready}>Add rule</Button></>}>
+        <Dialog title="Add lifecycle rule" stay={change.isPending} onClose={() => { if (!change.isPending) setForm(null); }} onSubmit={submit} footer={<><Button disabled={change.isPending} onClick={() => setForm(null)}>Cancel</Button><Button type="submit" kind="primary" busy={change.isPending} disabled={!ready}>Add rule</Button></>}>
           <div className="cols">
             <Field label="What to do"><select value={form.effect} onChange={(e) => setForm({ ...form, effect: e.target.value as LifecycleEffect })}>{Object.entries(EFFECTS).map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></Field>
             <Field label="After this many days"><input inputMode="numeric" value={form.days} onChange={(e) => setForm({ ...form, days: e.target.value.trim() })} /></Field>
@@ -783,7 +748,7 @@ function Locks({ target }: { target: Target }) {
         )}
       </Async>
       {form && (
-        <Dialog title="Add lock" onClose={() => setForm(null)} onSubmit={submit} footer={<><Button onClick={() => setForm(null)}>Cancel</Button><Button type="submit" kind="primary" busy={change.isPending} disabled={!ready}>Add lock</Button></>}>
+        <Dialog title="Add lock" stay={change.isPending} onClose={() => { if (!change.isPending) setForm(null); }} onSubmit={submit} footer={<><Button disabled={change.isPending} onClick={() => setForm(null)}>Cancel</Button><Button type="submit" kind="primary" busy={change.isPending} disabled={!ready}>Add lock</Button></>}>
           <p className="muted">Nobody can delete or overwrite the files while the lock lasts. You can remove the lock at any time.</p>
           <div className="cols">
             <Field label="How long"><select value={form.mode} onChange={(e) => setForm({ ...form, mode: e.target.value as LockRule['condition']['type'] })}><option value="Age">Days after upload</option><option value="Date">Until a date</option><option value="Indefinite">Until I remove the lock</option></select></Field>
@@ -854,7 +819,7 @@ function Cors({ target: { path, jurisdiction } }: { target: Target }) {
         )}
       </Async>
       {form && (
-        <Dialog wide title="CORS rules" onClose={() => setForm(null)} onSubmit={submit} footer={<><Button onClick={() => setForm(null)}>Cancel</Button><Button type="submit" kind="primary" busy={save.isPending}>Save rules</Button></>}>
+        <Dialog wide title="CORS rules" stay={save.isPending} onClose={() => { if (!save.isPending) setForm(null); }} onSubmit={submit} footer={<><Button disabled={save.isPending} onClick={() => setForm(null)}>Cancel</Button><Button type="submit" kind="primary" busy={save.isPending}>Save rules</Button></>}>
           <Field label="Rules as JSON" hint="Each rule lists the sites (origins) and methods that are allowed. The notation of Cloudflare's dashboard and of S3 works as well."><textarea rows={16} value={form.text} readOnly={save.isPending} spellCheck={false} onChange={(e) => setForm({ ...form, text: e.target.value })} /></Field>
           <FormError error={problem || save.error} attempt={tries} />
         </Dialog>

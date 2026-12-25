@@ -1,5 +1,4 @@
 /** Rules behind the R2, KV, D1 and Pages screens that do not depend on the interface. */
-import type { UploadProgress } from '../../../shared/types';
 import { num } from './format';
 import { same } from './tunnel';
 import type { KvKey, PagesDeployment, PagesProject } from './types';
@@ -19,6 +18,14 @@ export function span(seconds: number): string {
 
 /** The domain that an address belongs to, out of those on Cloudflare. */
 export { zoneFor as zoneOf } from './tunnel';
+
+/* ---------- R2: files ---------- */
+
+/** The name of a file or folder without the folder that it is in. Names that differ only in their Unicode form are the same for R2, but it lists each as it was uploaded. */
+export const nameInside = (key: string, prefix: string) => key.normalize().slice(prefix.normalize().length);
+
+/** Whether a file with this Content-Encoding is unpacked on its way to this computer. */
+export const isPacked = (encoding?: string) => /\b(gzip|deflate|br|zstd)\b/i.test(encoding ?? '');
 
 /* ---------- R2: public addresses ---------- */
 
@@ -60,11 +67,6 @@ export function dailyStorage(rows: StorageRow[]): { day: string; bytes: number }
   }
   return [...days].sort(([a], [b]) => (a < b ? -1 : 1)).map(([day, { max }]) => ({ day, bytes: max.payloadSize + max.metadataSize }));
 }
-
-/* ---------- R2: uploads ---------- */
-
-/** Adds the newest progress of one file to the others. */
-export const withUpload = (files: UploadProgress[], p: UploadProgress): UploadProgress[] => (files.some((f) => f.id === p.id) ? files.map((f) => (f.id === p.id ? p : f)) : [...files, p]);
 
 /* ---------- R2: lifecycle and lock rules ---------- */
 

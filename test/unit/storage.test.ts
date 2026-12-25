@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { changesData, describeTable, pageOf, readShape } from '../../src/renderer/src/lib/sql';
 import {
-  buildPatch, CORS_STARTER, dailyStorage, deploymentState, expiryQuery, keepLineEnds, latestUsage, lifecycleEffects, lifecycleRule, lockText, parseEnv, prettyJson, publicUrl, readCors, span, usageName, varsPatch, withChanges, zoneOf,
+  buildPatch, CORS_STARTER, dailyStorage, deploymentState, expiryQuery, isPacked, keepLineEnds, latestUsage, lifecycleEffects, lifecycleRule, lockText, nameInside, parseEnv, prettyJson, publicUrl, readCors, span, usageName, varsPatch, withChanges, zoneOf,
   type PagesDetail, type StorageRow,
 } from '../../src/renderer/src/lib/storage';
 
@@ -11,6 +11,13 @@ describe('R2', () => {
   it('builds public links that reach the file', () => {
     expect(publicUrl('media.example.com', 'a b/ü#1?.txt')).toBe('https://media.example.com/a%20b/%C3%BC%231%3F.txt');
     expect(publicUrl('media.example.com', 'a/../b')).toBeUndefined();
+  });
+  it('shows whole names, whatever Unicode form the folder was stored in', () => {
+    const theirs = 'U\u0308bung/', ours = '\u00dcbung/';
+    expect([[`${ours}new.txt`, theirs], [`${theirs}old.txt`, ours], [`${theirs}old.txt`, theirs], ['a.txt', ''], [ours, theirs]].map(([key, prefix]) => nameInside(key, prefix))).toEqual(['new.txt', 'old.txt', 'old.txt', 'a.txt', '']);
+  });
+  it('knows which files are unpacked on their way', () => {
+    expect(['gzip', 'GZIP', 'x-gzip', 'br', 'zstd', 'deflate', 'aws-chunked, gzip', 'aws-chunked', 'identity', '', undefined].map(isPacked)).toEqual([true, true, true, true, true, true, true, false, false, false, false]);
   });
   it('finds the closest domain', () => {
     const zones = [{ name: 'example.com' }, { name: 'shop.example.com' }, { name: 'ample.com' }];
