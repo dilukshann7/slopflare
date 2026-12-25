@@ -94,7 +94,7 @@ export type Mode = 'chat' | 'image' | 'translate' | 'summarize' | 'classify' | '
  * of the inputs of some models. If that one has `or`, its own examples still use what the form sends.
  */
 const FORMS: Record<string, { mode: Mode; needs: string[]; may?: string[]; or?: string }> = {
-  'text generation': { mode: 'chat', needs: ['messages'], or: 'prompt' },
+  'text generation': { mode: 'chat', needs: ['messages'], may: ['max_tokens', 'max_completion_tokens'], or: 'prompt' },
   'text to image': { mode: 'image', needs: ['prompt'] },
   translation: { mode: 'translate', needs: ['text', 'target_lang'], may: ['source_lang'] },
   summarization: { mode: 'summarize', needs: ['input_text'], may: ['max_length'] },
@@ -103,6 +103,8 @@ const FORMS: Record<string, { mode: Mode; needs: string[]; may?: string[]; or?: 
 };
 
 const isFile = (s: Schema) => s.format === 'binary' || (!!s.contentType && !/json/.test(s.contentType));
+/** Pictures arrive as they are, and other files do not. */
+const isPicture = (s: Schema) => isFile(s) && /^image\//.test(s.contentType ?? '');
 
 /**
  * How to work with a model: with one of the forms, by writing JSON, or not at all because it only
@@ -111,7 +113,7 @@ const isFile = (s: Schema) => s.format === 'binary' || (!!s.contentType && !/jso
  */
 export function plan(task: string | undefined, schema?: ModelSchema): { mode: Mode; input?: Schema; multipart?: boolean } {
   const outputs = variants(schema?.output).filter((s) => s.type && !s.contentType?.includes('event-stream'));
-  if (outputs.length && outputs.every(isFile)) return { mode: 'file' };
+  if (outputs.length && outputs.every(isFile) && !outputs.every(isPicture)) return { mode: 'file' };
   const form = FORMS[(task ?? '').toLowerCase().replace(/[^a-z]+/g, ' ')];
   const inputs = variants(schema?.input).filter((s) => s.properties && Object.keys(s.properties).length);
   if (!form) return { mode: 'json' };
@@ -229,12 +231,12 @@ const joined = (content: Json): string => (typeof content === 'string' ? content
 const count = (...values: unknown[]) => values.find((v): v is number => typeof v === 'number');
 
 export function usageOf(result: Json): Usage | undefined {
-  const u = result?.usage;
-  const usage = { input: count(u?.prompt_tokens, u?.input_tokens), output: count(u?.completion_tokens, u?.output_tokens) };
+  const u = result?.usage ?? result?.usageMetadata;
+  const usage = { input: count(u?.prompt_tokens, u?.input_tokens, u?.promptTokenCount), output: count(u?.completion_tokens, u?.output_tokens, u?.candidatesTokenCount) };
   return usage.input === undefined && usage.output === undefined ? undefined : usage;
 }
 
-/** Text models answer in one of three shapes. Returns null for anything else. */
+/** Text models answer in one of five shapes, depending on whose model it is. Returns null for anything else. */
 export function readAnswer(result: Json, limit?: number): Answer | null {
   let text: string;
   let thinking = '';
@@ -250,6 +252,13 @@ export function readAnswer(result: Json, limit?: number): Answer | null {
     text = of('message').map((o: Json) => joined(o.content)).join('\n\n');
     thinking = of('reasoning').map((o: Json) => joined(o.content) || joined(o.summary)).join('\n\n');
     cut = result.status === 'incomplete';
+  } else if (Array.isArray(result?.content)) {
+    text = joined(result.content);
+    thinking = result.content.map((c: Json) => c?.thinking ?? '').join('');
+    cut = result.stop_reason === 'max_tokens';
+  } else if (Array.isArray(result?.candidates) && result.candidates.length) {
+    text = joined(result.candidates[0].content?.parts);
+    cut = result.candidates[0].finishReason === 'MAX_TOKENS';
   } else if (result?.response !== undefined && result.response !== null) text = typeof result.response === 'string' ? result.response : JSON.stringify(result.response, null, 2);
   else return null;
 
@@ -269,10 +278,24 @@ export function readAnswer(result: Json, limit?: number): Answer | null {
 /** Data address of the picture in an answer. */
 export function pictureOf(result: Json): { src: string; type: string } | null {
   const data = result?.image;
-  if (typeof data !== 'string' || !data) return null;
+  if (typeof data !== 'string' || !data || /^https?:/.test(data)) return null;
   if (data.startsWith('data:image/')) return { src: data, type: data.slice(11, data.indexOf(';')).replace('jpeg', 'jpg') };
   const type = data.startsWith('/9j/') ? 'jpeg' : data.startsWith('UklGR') ? 'webp' : 'png';
   return { src: `data:image/${type};base64,${data}`, type: type.replace('jpeg', 'jpg') };
+}
+
+/** The address of a file, for models that keep their answer somewhere else for a while. */
+export const linkOf = (result: Json): string | null => [result?.image, result?.video, result?.audio, result?.images?.[0], result?.url].map((v) => v?.url ?? v).find((v) => typeof v === 'string' && v.startsWith('https://')) ?? null;
+
+/** The picture that a model sent as a file. */
+export const pictureIn = (file?: { contentType: string; base64?: string }) => (file?.base64 && /^image\//.test(file.contentType) ? pictureOf({ image: `data:${file.contentType.split(';')[0]};base64,${file.base64}` }) : null);
+
+/** Data address of the sound in an answer, for models that write it as text. */
+export function soundOf(result: Json): { src: string; type: string } | null {
+  const data = result?.audio;
+  if (typeof data !== 'string' || data.length < 200 || /[^\w+/=]/.test(data.slice(0, 200))) return null;
+  const type = data.startsWith('UklGR') ? 'wav' : data.startsWith('T2dn') ? 'ogg' : data.startsWith('ZkxhQ') ? 'flac' : 'mp3';
+  return { src: `data:audio/${type === 'mp3' ? 'mpeg' : type};base64,${data}`, type };
 }
 
 export function labelsOf(result: Json): { label: string; value: number }[] | null {

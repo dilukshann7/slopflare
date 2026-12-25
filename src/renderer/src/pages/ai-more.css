@@ -1,0 +1,72 @@
+/* Workers AI, AI Search and Vectorize: what they have beside the lists. */
+.am-about { max-width: 760px; }
+.am-bad { color: var(--bad-ink); }
+.am-list { display: flex; flex-direction: column; gap: 6px; margin: 0; padding-left: 18px; }
+.am-price { padding-top: 10px; border-top: 1px solid var(--line); }
+.am-price h3 { font-size: 14px; font-weight: 600; }
+.am-price b { font-weight: 500; font-variant-numeric: tabular-nums; }
+.am-today { padding-top: 0; }
+.ai-answer-picture { display: block; max-width: 100%; max-height: 520px; border-radius: 14px; }
+
+/* What an instance is up to, in one sentence. */
+.am-state { display: flex; align-items: center; gap: 14px; padding: 18px 20px; }
+.am-state > svg { flex: none; color: var(--ink-3); }
+.am-state.good > svg { color: var(--good); }
+.am-state.busy > svg { color: var(--link); }
+.am-state.warn > svg { color: var(--warn); }
+.am-state.bad > svg { color: var(--bad); }
+.am-state > .grow { min-width: 0; }
+.am-state p { margin-top: 2px; color: var(--ink-2); font-size: 13.5px; }
+.am-state > .btn { flex: none; }
+
+/* Questions, results and answers. */
+.am-ask { max-width: none; }
+.am-hits { display: flex; flex-direction: column; gap: 4px; padding: 0 20px 18px; }
+.am-hits article { padding: 14px 0 0; }
+.am-hits article + article { margin-top: 10px; border-top: 1px solid var(--line); }
+.am-hits header { display: flex; align-items: center; gap: 10px; min-width: 0; color: var(--ink-2); font-size: 12.5px; }
+.am-hits header svg { flex: none; }
+.am-hits header .truncate { flex: 1; min-width: 0; }
+.am-hits header b { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
+.am-hits article > p { margin-top: 4px; white-space: pre-line; overflow-wrap: anywhere; user-select: text; }
+.am-score { flex: none; width: 64px; height: 5px; border-radius: 99px; background: var(--track); overflow: hidden; }
+.am-score i { display: block; height: 100%; border-radius: inherit; background: var(--series-1); }
+.am-old { opacity: .55; transition: opacity .16s; }
+.am-asked { margin-bottom: 8px; font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+.am-before { margin-bottom: 16px; }
+.am-before > summary { width: fit-content; color: var(--link); font-size: 13px; font-weight: 500; cursor: pointer; }
+.am-before > div { margin-top: 12px; padding-left: 14px; border-left: 2px solid var(--line-strong); color: var(--ink-2); }
+.am-before h3 { margin-bottom: 4px; font-size: 13.5px; font-weight: 600; }
+.am-picks { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+.am-inside { margin: 0 20px 14px; }
+.table-wrap + .am-inside { margin-top: 10px; }
+
+/* Files, pieces of text and logs. */
+.am-file { max-width: clamp(200px, 34vw, 620px); }
+.am-piece { padding: 10px 14px 12px; border-radius: 12px; background: var(--raised); }
+.am-piece header { display: flex; align-items: center; justify-content: space-between; color: var(--ink-3); font-size: 12px; }
+.am-piece > p { white-space: pre-line; overflow-wrap: anywhere; font-size: 13.5px; user-select: text; }
+.am-piece > p.mono { font-size: 12.5px; }
+.am-log { display: flex; flex-direction: column; margin: 0; padding: 8px 14px; border-radius: 12px; background: var(--raised); list-style: none; font-size: 13px; }
+.am-log li { display: flex; gap: 14px; padding: 4px 0; }
+.am-log time { flex: none; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.am-log li > span { min-width: 0; overflow-wrap: anywhere; user-select: text; }
+.am-log b { font-weight: 500; }
+.am-log .bad { color: var(--bad-ink); }
+
+/* Forms and lists. */
+.am-url { gap: 6px; margin-top: 6px; color: var(--ink); }
+.am-doors { margin: 0; padding: 0; border: 0; }
+.am-doors legend { margin-bottom: 2px; padding: 0; font-size: 13px; font-weight: 500; }
+.am-doors .check { align-items: flex-start; }
+.am-doors .check input { margin-top: 3px; }
+.am-doors small { display: block; color: var(--ink-2); font-size: 12.5px; }
+.am-field-row { display: grid; grid-template-columns: minmax(0, 1fr) 170px 32px; gap: 10px; align-items: end; }
+.am-find input { width: 240px; }
+.am-tick { width: 34px; }
+.am-tick input { display: block; margin: 0; }
+.am-value { white-space: normal; overflow-wrap: anywhere; user-select: text; }
+.am-meta { max-width: clamp(180px, 34vw, 560px); color: var(--ink-2); }
+@media (max-width: 1000px) {
+  .am-find input { width: 180px; }
+}

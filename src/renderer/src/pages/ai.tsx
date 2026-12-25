@@ -1,18 +1,19 @@
-import { AlignLeft, ArrowLeftRight, ArrowUp, BookOpen, Download, Eraser, Gauge, Image, Languages, MessageSquareText, Mic, RotateCcw, ScanSearch, Sparkles, Tags, Volume2, Waypoints, type LucideIcon } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { AlignLeft, ArrowLeftRight, ArrowUp, BookOpen, Download, Eraser, ExternalLink, Image, Languages, MessageSquareText, Mic, RotateCcw, ScanSearch, Sparkles, Tags, Volume2, Waypoints, type LucideIcon } from 'lucide-react';
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { ApiRequest } from '../../../shared/types';
 import { useAccount } from '../lib/account';
-import { accepts, author, blocks, facts, fileInput, findModels, labelsOf, LANGUAGES, modelPath, pictureOf, plan, property, readAnswer, sample, shorten, shortName, similarity, spans, tasksOf, tokens, usageOf, vectorsOf, withFile, type Answer, type Model, type ModelSchema, type Schema } from '../lib/ai';
+import { accepts, author, blocks, facts, fileInput, findModels, labelsOf, LANGUAGES, linkOf, modelPath, pictureIn, pictureOf, plan, property, readAnswer, sample, shorten, shortName, similarity, soundOf, spans, tasksOf, tokens, usageOf, vectorsOf, withFile, type Answer, type Model, type ModelSchema, type Schema } from '../lib/ai';
 import { bridge, call, get, getAll, useApi } from '../lib/api';
 import { bytes, num, percent } from '../lib/format';
 import { useKept as useKeptState } from '../lib/kept';
-import { go, useRoute } from '../lib/route';
-import { Async, Badge, Button, Card, CopyButton, Empty, ErrorBox, Field, FormError, IconButton, Page, SearchBox, Segmented } from '../ui/kit';
+import { go } from '../lib/route';
+import { Async, Badge, Button, Card, CopyButton, Empty, ErrorBox, Field, FormError, IconButton, Page, SearchBox, Segmented, Tabs } from '../ui/kit';
+import { CodeFor } from './ai-code';
 import './ai.css';
 
-const NEEDS = 'Workers AI';
+export const NEEDS = 'Workers AI';
 const icons: [part: string, icon: LucideIcon][] = [['speech recognition', Mic], ['to-speech', Volume2], ['to speech', Volume2], ['image', Image], ['translation', Languages], ['embedding', Waypoints], ['classification', Tags], ['detection', ScanSearch], ['summar', AlignLeft], ['text generation', MessageSquareText]];
-const iconOf = (task = '') => icons.find(([part]) => task.toLowerCase().includes(part))?.[1] ?? Sparkles;
+export const iconOf = (task = '') => icons.find(([part]) => task.toLowerCase().includes(part))?.[1] ?? Sparkles;
 /** The date as Cloudflare wrote it, whatever the time zone. */
 const day = (iso: string) => new Date(iso).toLocaleDateString(undefined, { dateStyle: 'medium', timeZone: 'UTC' });
 const docs = (name: string) => bridge.openExternal(`https://developers.cloudflare.com/workers-ai/models/${encodeURIComponent(shortName(name))}/`);
@@ -22,53 +23,45 @@ function useModels() {
   return useApi(['ai-models', account.id], () => getAll<Model>(`/accounts/${account.id}/ai/models/search`, {}, 100));
 }
 
-export function AiPlayground() {
-  const [, name] = useRoute();
-  return name ? <Playground name={name} /> : <Catalogue />;
-}
-
 /* ---------- The catalogue ---------- */
 
 /** Survives a visit to a model, so that the list looks the same on the way back. */
 const filter = { text: '', task: '' };
 
-function Catalogue() {
-  const account = useAccount();
+export function Catalogue() {
   const query = useModels();
   const [text, setText] = useState(filter.text);
   const [task, setTask] = useState(filter.task);
   Object.assign(filter, { text, task });
   const all = query.data ?? [];
   return (
-    <Page title="Workers AI" sub="Try the models that run on Cloudflare’s network." actions={<Button onClick={() => bridge.openExternal(`https://dash.cloudflare.com/${account.id}/ai/workers-ai`)}><Gauge size={15} /> See your usage</Button>}>
-      <Async query={query} needs={NEEDS} bare rows={8}>
-        {() => {
-          const shown = findModels(all, text, task);
-          return (
-            <div className="stack">
-              <div className="ai-filters">
-                <SearchBox value={text} onChange={setText} placeholder="Find a model" />
-                <select aria-label="Task" value={task} onChange={(e) => setTask(e.target.value)}>
-                  <option value="">All tasks ({all.length})</option>
-                  {tasksOf(all).map(([name, count]) => <option key={name} value={name}>{name} ({count})</option>)}
-                </select>
-              </div>
-              {!shown.length && <Card><Empty title={all.length ? 'No model matches' : 'Cloudflare lists no models for this account'} action={(text || task) && <Button onClick={() => { setText(''); setTask(''); }}>Show all models</Button>} /></Card>}
-              {[...tasksOf(shown).map(([name]) => name), ''].map((group) => {
-                const models = shown.filter((m) => (m.task?.name ?? '') === group);
-                if (!models.length) return null;
-                return (
-                  <section className="stack tight" key={group} aria-label={group || 'Other'}>
-                    <div className="ai-group"><h2>{group || 'Other'}</h2><span className="count">{models.length}</span></div>
-                    <div className="grid">{models.map((m) => <ModelCard key={m.name} model={m} />)}</div>
-                  </section>
-                );
-              })}
+    <Async query={query} needs={NEEDS} bare rows={8}>
+      {() => {
+        const shown = findModels(all, text, task);
+        return (
+          <div className="stack">
+            <div className="ai-filters">
+              <SearchBox value={text} onChange={setText} placeholder="Find a model" />
+              <select aria-label="Task" value={task} onChange={(e) => setTask(e.target.value)}>
+                <option value="">All tasks ({all.length})</option>
+                {tasksOf(all).map(([name, count]) => <option key={name} value={name}>{name} ({count})</option>)}
+              </select>
             </div>
-          );
-        }}
-      </Async>
-    </Page>
+            {!shown.length && <Card><Empty title={all.length ? 'No model matches' : 'Cloudflare lists no models for this account'} action={(text || task) && <Button onClick={() => { setText(''); setTask(''); }}>Show all models</Button>} /></Card>}
+            {[...tasksOf(shown).map(([name]) => name), ''].map((group) => {
+              const models = shown.filter((m) => (m.task?.name ?? '') === group);
+              if (!models.length) return null;
+              return (
+                <section className="stack tight" key={group} aria-label={group || 'Other'}>
+                  <div className="ai-group"><h2>{group || 'Other'}</h2><span className="count">{models.length}</span></div>
+                  <div className="grid">{models.map((m) => <ModelCard key={m.name} model={m} />)}</div>
+                </section>
+              );
+            })}
+          </div>
+        );
+      }}
+    </Async>
   );
 }
 
@@ -93,7 +86,10 @@ function ModelCard({ model }: { model: Model }) {
 
 /* ---------- The playground ---------- */
 
-function Playground({ name }: { name: string }) {
+export const MODEL_TABS: [string, string][] = [['try', 'Try it'], ['code', 'Code']];
+
+/** One model of Workers AI. */
+export function Playground({ name, tab }: { name: string; tab?: string }) {
   const account = useAccount();
   const models = useModels();
   const model = models.data?.find((m) => m.name === name);
@@ -103,7 +99,7 @@ function Playground({ name }: { name: string }) {
   return (
     <Page
       title={shortName(name)}
-      back={{ label: 'Workers AI', onClick: () => go('ai') }}
+      back={{ label: 'Workers AI', onClick: () => go('ai') }} part={tab === 'code' ? 'Code' : undefined}
       sub={about && (
         <span className="row wrap" style={{ gap: 6 }}>
           {model.task && <span className="stat-pill">{model.task.name}</span>}
@@ -115,30 +111,36 @@ function Playground({ name }: { name: string }) {
     >
       <Async query={models} needs={NEEDS} bare>
         {() => !model ? <Card><Empty title="This model is not in the catalog" action={<Button onClick={() => go('ai')}>See all models</Button>}>Cloudflare may have retired it.</Empty></Card> : (
-          <Async query={schema} needs={NEEDS} bare rows={6}>{(s) => <Workbench model={model} schema={s} />}</Async>
+          <>
+            <Tabs tabs={MODEL_TABS} value={tab === 'code' ? 'code' : 'try'} onChange={(next) => go('ai', name, next)} />
+            <Async query={schema} needs={NEEDS} bare rows={6}>{(s) => (tab === 'code' ? <CodeFor id={name} input={sample(plan(model.task?.name, s).input ?? s.input)} /> : <Workbench model={model} schema={s} />)}</Async>
+          </>
         )}
       </Async>
     </Page>
   );
 }
 
+/** Requests to models of other providers go through a gateway, and are paid differently. */
+export interface Route { gateway: string; /** Do not take an answer from the cache. */ fresh: boolean; cost: string }
+export const Through = createContext<Route | null>(null);
 const COST = 'Every run counts towards the free daily allowance of this account. What goes beyond it costs money on a paid plan.';
+const Cost = () => useContext(Through)?.cost ?? COST;
 
-/** The form that fits the model. */
-function Workbench({ model, schema }: { model: Model; schema: ModelSchema }) {
+/** The form that fits the model. `example` is a request that is known to work. */
+export function Workbench({ model, schema, example, about = <About model={model} /> }: { model: Model; schema: ModelSchema; example?: unknown; about?: ReactNode }) {
   const { mode, input, multipart } = plan(model.task?.name, schema);
   const [json, setJson] = useState(false);
-  const about = <About model={model} />;
   const props: FormProps = { model, input, about, toJson: () => setJson(true) };
   if (mode === 'file') {
     return (
       <div className="ai-play">
-        <Card><Empty title="This model answers with a file" action={<Button onClick={() => docs(model.name)}>Read about this model</Button>}>Slopflare can only receive answers that are text or JSON, so it cannot run this one. You can call it from a Worker or through the API.</Empty></Card>
+        <Card><Empty title="This model answers with a file" action={<Button onClick={() => go('ai', model.name, 'code')}>Show the code</Button>}>Slopflare can receive text and pictures, but no sound yet. You can call this model from a Worker or through the API.</Empty></Card>
         <div className="ai-side">{about}</div>
       </div>
     );
   }
-  if (json || mode === 'json') return <JsonForm model={model} schema={schema.input} start={input ?? schema.input} about={about} toForm={mode === 'json' ? undefined : () => setJson(false)} />;
+  if (json || mode === 'json') return <JsonForm model={model} schema={schema.input} start={example ?? sample(input ?? schema.input)} about={about} toForm={mode === 'json' ? undefined : () => setJson(false)} />;
   switch (mode) {
     case 'chat': return <Chat {...props} />;
     case 'image': return <Pictures {...props} multipart={multipart} />;
@@ -190,13 +192,16 @@ interface Outcome {
 interface SentFile {
   bytes?: number;
   contentType: string;
+  /** The file itself, if it is a picture that is not too large. */
+  base64?: string;
 }
 type Input = Pick<ApiRequest, 'body' | 'form' | 'text' | 'contentType'>;
 
 function useRun(model: Model) {
-  const account = useAccount();
+  const account = useAccount(), through = useContext(Through);
   return async (input: Input): Promise<Outcome> => {
-    const res = await call<unknown>({ method: 'POST', path: `/accounts/${account.id}/ai/run/${modelPath(model.name)}`, ...input });
+    const wrapped = () => `{"model":${JSON.stringify(model.name)},"input":${input.text ?? JSON.stringify(input.body)},"options":${JSON.stringify({ gateway: { id: through!.gateway, ...(through!.fresh && { skipCache: true }) } })}}`;
+    const res = await call<unknown>({ method: 'POST', ...(through ? { path: `/accounts/${account.id}/ai/run`, text: wrapped(), contentType: 'application/json' } : { path: `/accounts/${account.id}/ai/run/${modelPath(model.name)}`, ...input }) });
     return { sent: input.body, result: res.result ?? res.text, ms: res.ms, file: res.binary };
   };
 }
@@ -235,9 +240,21 @@ function Meta({ ms, usage, children }: { ms?: number; usage?: { input?: number; 
   );
 }
 
-const FileAnswer = ({ file }: { file: SentFile }) => <div className="note-box">The model answered with a file ({[file.contentType, file.bytes && bytes(file.bytes)].filter(Boolean).join(', ')}), which Slopflare cannot show.</div>;
+const FileAnswer = ({ file }: { file: SentFile }) => {
+  const picture = pictureIn(file);
+  return picture ? <img className="ai-answer-picture" src={picture.src} alt="The answer of the model" /> : <div className="note-box">The model answered with a file ({[file.contentType, file.bytes && bytes(file.bytes)].filter(Boolean).join(', ')}), which Slopflare cannot show.</div>;
+};
 
-const Raw = ({ result }: { result: unknown }) => <pre style={{ maxHeight: 460, padding: 0 }}>{typeof result === 'string' ? result : JSON.stringify(shorten(result), null, 2)}</pre>;
+const Raw = ({ result }: { result: unknown }) => {
+  const sound = soundOf(result), link = linkOf(result);
+  return (
+    <div className="stack tight">
+      {link && <div className="row wrap"><Button onClick={() => bridge.openExternal(link)}><ExternalLink size={14} /> Open in browser</Button><span className="ai-quiet">The answer is a file at the provider. It may be deleted there later, so save it.</span></div>}
+      {sound && <div className="row wrap"><a className="btn" href={sound.src} download={`answer.${sound.type}`}><Volume2 size={14} /> Save sound</a><span className="ai-quiet">The model answered with a sound. Save it to listen to it.</span></div>}
+      <pre style={{ maxHeight: 460, padding: 0 }}>{typeof result === 'string' ? result : JSON.stringify(shorten(result), null, 2)}</pre>
+    </div>
+  );
+};
 
 /** The answer to a single run. `children` shows it, or returns null if it has another shape than expected. */
 function Result({ state, title = 'Answer', copy, children }: { state: { busy?: boolean; error?: Error; outcome?: Outcome }; title?: string; copy?: (result: unknown) => string | undefined; children: (result: unknown) => ReactNode }) {
@@ -313,10 +330,12 @@ function Chat({ model, input, about, toJson }: FormProps) {
     // When an answer is asked for again, the old one comes back if that fails.
     const before = history.length < turns.length ? turns : history;
     change((c) => ({ ...c, turns: history, busy: true, error: undefined }));
-    const messages = [...(system.trim() ? [{ role: 'system', content: system.trim() }] : []), ...history.filter((t) => t.text).map((t) => ({ role: t.role, content: t.text }))];
+    // Some providers want the system prompt beside the messages.
+    const beside = !!property(input, 'system'), rules = system.trim();
+    const messages = [...(rules && !beside ? [{ role: 'system', content: rules }] : []), ...history.filter((t) => t.text).map((t) => ({ role: t.role, content: t.text }))];
     const settings = numbers({ temperature, [limitName]: limit });
     try {
-      const outcome = await run({ body: { messages, ...settings } });
+      const outcome = await run({ body: { messages, ...(rules && beside && { system: rules }), ...settings } });
       const answer = readAnswer(outcome.result, settings[limitName]);
       const turn: Turn = { role: 'assistant', ms: outcome.ms, ...(answer ?? { text: '', other: outcome, usage: usageOf(outcome.result) }) };
       change((c) => ({ ...c, turns: [...history, turn], busy: false }));
@@ -364,7 +383,7 @@ function Chat({ model, input, about, toJson }: FormProps) {
           <textarea rows={1} autoFocus aria-label="Message" placeholder="Write a message" value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(); } }} />
           <Button type="submit" kind="primary" busy={busy} disabled={!text.trim()}>{!busy && <ArrowUp size={15} />} Send</Button>
         </form>
-        <p className="ai-quiet">{COST}</p>
+        <p className="ai-quiet"><Cost /></p>
       </section>
       <div className="ai-side">
         <section className="card pad stack">
@@ -380,7 +399,7 @@ function Chat({ model, input, about, toJson }: FormProps) {
   );
 }
 
-function Prose({ text }: { text: string }) {
+export function Prose({ text }: { text: string }) {
   return (
     <div className="ai-prose">
       {blocks(text).map((b, i) => b.kind === 'code' ? (
@@ -423,7 +442,7 @@ function Pictures({ model, input, about, toJson, multipart }: FormProps & { mult
     change((s) => ({ ...s, busy: true, error: undefined, odd: undefined }));
     try {
       const outcome = await run(multipart ? { form: Object.fromEntries(Object.entries(body).map(([k, v]) => [k, String(v)])) } : { body });
-      const picture = pictureOf(outcome.result);
+      const picture = pictureOf(outcome.result) ?? pictureIn(outcome.file);
       change((s) => (picture ? { pictures: [{ ...picture, prompt: text, ms: outcome.ms }, ...s.pictures].slice(0, KEPT) } : { ...s, busy: false, odd: outcome }));
     } catch (e) {
       change((s) => ({ ...s, busy: false, error: e as Error }));
@@ -442,7 +461,7 @@ function Pictures({ model, input, about, toJson, multipart }: FormProps & { mult
                   : <Setting key={name} label={label} schema={schemas[name]} hint={HINTS[name]} value={values[name] ?? ''} onChange={(v) => setValues({ ...values, [name]: v })} />)}
               </div>
             )}
-            <div className="row wrap"><Button type="submit" kind="primary" busy={busy} disabled={!prompt.trim()}>{!busy && <Sparkles size={14} />} Create picture</Button><span className="ai-quiet grow">{COST}</span></div>
+            <div className="row wrap"><Button type="submit" kind="primary" busy={busy} disabled={!prompt.trim()}>{!busy && <Sparkles size={14} />} Create picture</Button><span className="ai-quiet grow"><Cost /></span></div>
           </form>
         </Card>
         {error && <ErrorBox error={error} bare needs={NEEDS} />}
@@ -477,7 +496,7 @@ function TextForm({ title, action, state, onRun, toJson, ready, about, result, c
         <Card title={title} actions={<FormSwitch json={false} onChange={toJson} />} pad>
           <form className="stack" onSubmit={(e) => { e.preventDefault(); if (ready && !state.busy) onRun(); }}>
             {children}
-            <div className="row wrap"><Button type="submit" kind="primary" busy={state.busy} disabled={!ready}>{action}</Button><span className="ai-quiet grow">{COST}</span></div>
+            <div className="row wrap"><Button type="submit" kind="primary" busy={state.busy} disabled={!ready}>{action}</Button><span className="ai-quiet grow"><Cost /></span></div>
           </form>
         </Card>
         {result}
@@ -580,12 +599,12 @@ function Embed({ model, about, toJson }: FormProps) {
 /** In bytes. As a list of numbers, a file is sent as almost four times as much text. */
 const FILE_LIMIT = 10_000_000;
 
-function JsonForm({ model, schema, start, about, toForm }: { model: Model; schema?: Schema; start?: Schema; about: ReactNode; toForm?: () => void }) {
+function JsonForm({ model, schema, start, about, toForm }: { model: Model; schema?: Schema; start?: unknown; about: ReactNode; toForm?: () => void }) {
   const state = useOnce(model);
   const input = useMemo(() => fileInput(schema), [schema]);
   const takes = input === 'other' ? null : input;
   const [text, setText] = useState(() => {
-    const body = sample(start);
+    const body = start;
     // The file goes there when the request is sent.
     return JSON.stringify(takes && body && typeof body === 'object' ? { ...body, [takes.name]: undefined } : body, null, 2);
   });
@@ -621,7 +640,7 @@ function JsonForm({ model, schema, start, about, toForm }: { model: Model; schem
             {takes && <Field label={takes.name === 'audio' ? 'Sound file' : 'Picture'} hint={`Sent as “${takes.name}” with the request body. At most ${bytes(FILE_LIMIT)}.`}><input type="file" accept={`${takes.name}/*`} onChange={(e) => setFile(e.target.files?.[0])} /></Field>}
             <Field label="Request body" hint={toForm ? 'Sent to the model exactly as written.' : 'There is no form for this model, so its input is written as JSON.'}><textarea rows={9} autoFocus spellCheck={false} value={text} onChange={(e) => setText(e.target.value)} /></Field>
             <FormError error={problem} attempt={tries} />
-            <div className="row wrap"><Button type="submit" kind="primary" busy={state.busy}>Run</Button><span className="ai-quiet grow">{COST}</span></div>
+            <div className="row wrap"><Button type="submit" kind="primary" busy={state.busy}>Run</Button><span className="ai-quiet grow"><Cost /></span></div>
           </form>
         </Card>
         <Result state={state}>{(r) => <Raw result={r} />}</Result>

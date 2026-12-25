@@ -54,7 +54,9 @@ describe('choosing the form', () => {
     expect(plan('Translation').mode).toBe('translate');
   });
   it('recognises models that only answer with a file, and those that want form data', () => {
-    expect(plan('Text-to-Image', { input: { properties: { prompt: text } }, output: { type: 'string', contentType: 'image/jpeg', format: 'binary' } }).mode).toBe('file');
+    expect(plan('Text-to-Speech', { input: { properties: { text } }, output: { type: 'string', contentType: 'audio/mpeg', format: 'binary' } }).mode).toBe('file');
+    // A picture that comes as a file can be shown all the same.
+    expect(plan('Text-to-Image', { input: { properties: { prompt: text } }, output: { type: 'string', contentType: 'image/jpeg', format: 'binary' } }).mode).toBe('image');
     expect(plan('Text-to-Image', { input: { properties: { multipart: { type: 'object' } }, required: ['multipart'] }, output: { type: 'object', properties: { image: text } } })).toMatchObject({ mode: 'image', multipart: true });
   });
   it('gives every alternative the shared properties', () => {
