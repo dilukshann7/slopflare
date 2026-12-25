@@ -12,8 +12,10 @@ import { ask, Async, Badge, Button, Card, CopyButton, Dialog, Empty, Field, Page
 import { toast } from '../ui/toast';
 import { Zaraz } from './zaraz';
 import { Analytics } from './zone-analytics';
-import { Dns } from './zone-dns';
-import { Email } from './zone-email';
+import { ApiShield } from './api-shield';
+import { DnsTab } from './zone-dns-parts';
+import { EmailTab } from './email-domain';
+import { LogsTab } from './logpush';
 import { Parts } from './zone-parts';
 import { Rules } from './zone-rules';
 import { Security } from './zone-security';
@@ -27,6 +29,7 @@ const TABS: [string, string][] = [
   ['dns', 'DNS'],
   ['ssl', 'SSL/TLS'],
   ['security', 'Security'],
+  ['api-shield', 'API Shield'],
   ['rules', 'Rules'],
   ['caching', 'Caching'],
   ['speed', 'Speed and network'],
@@ -81,6 +84,7 @@ export function ZonePage({ zoneId, tab = 'analytics', sub }: { zoneId: string; t
             {tab === 'dns' ? <DnsTab zone={data} part={sub} onPart={open} />
               : tab === 'ssl' ? <Ssl zone={data} part={sub} onPart={open} />
               : tab === 'security' ? <Security zone={data} part={sub} onPart={open} />
+              : tab === 'api-shield' ? <ApiShield zone={data} part={sub} onPart={open} />
               : tab === 'rules' ? <Rules zone={data} part={sub} onPart={open} />
               : tab === 'caching' ? <Caching zone={data} />
               : tab === 'speed' ? <SpeedTab zone={data} part={sub} onPart={open} />

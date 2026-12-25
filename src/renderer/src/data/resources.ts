@@ -1,5 +1,6 @@
 import type { Field, Form, Resource, Row, Source } from '../lib/resource.ts';
 import { fromOrigins, fromRules, toOrigins, toRules } from '../lib/access.ts';
+import { labels, schemas, tokenConfigs, tokenRules } from './api-shield.ts';
 import { acls, detections, peers, tsigs } from './domain.ts';
 import { suppressions } from './email.ts';
 import { canPause, canStop, consumerBody, CONTAINER_HEALTH, DEPLOYED_WITH, isOver, messageBody, REGISTRIES, RUN_STATUS, runningIn, startBody, STARTED_BY } from '../lib/compute.ts';
@@ -792,4 +793,5 @@ export const ZONE = {
   hostnames: [customHostnames, spectrum],
   snippets: [snippets, errorPages],
   transfers: [peers, acls, tsigs],
+  apishield: [labels, schemas, tokenConfigs, tokenRules],
 };

@@ -3,6 +3,8 @@
  * People, companies and hosts are invented: only names and addresses that are reserved for examples.
  */
 import { createHash } from 'node:crypto';
+import * as shield from './api-shield.mjs';
+import { start as zeroTrust } from './zerotrust.mjs';
 
 const DAY = 86_400_000;
 const hex = (seed) => createHash('md5').update(`seed ${seed}`).digest('hex');
@@ -613,5 +615,17 @@ export const SEEDS = {
   ],
   'hostnames/spectrum': [spectrum(1, 'ssh.example.com', 'tcp/22', ['tcp://203.0.113.22:22'], 40), spectrum(2, 'game.example.com', 'udp/27015', ['udp://198.51.100.8:27015', 'udp://198.51.100.9:27015', 'udp://198.51.100.10:27015'], 3), spectrum(3, 'mqtt-devices-europe.example.com', 'tcp/8883', ['tcp://mqtt.example.net:8883'], 200), spectrum(4, 'mail.example.com', 'tcp/25-26', ['tcp://203.0.113.25:25-26'], 420)],
   'snippets/snippets': [snippet('add_security_headers', 200, 14), snippet('redirect_old_blog', 90, 90), snippet('ab_test_checkout_button_colour_for_returning_visitors', 12, 0.2), snippet('strip_tracking_parameters', 40, 33)],
+  'logins/detections': [
+    { id: hex('login 1'), username: 'lookup_json_string(http.request.body.raw, "user")', password: 'lookup_json_string(http.request.body.raw, "secret")' },
+    { id: hex('login 2'), username: 'url_decode(http.request.body.form["customer_number_or_email_address"][0])' },
+  ],
+  'transfers/peers': [
+    { id: hex('peer 1'), name: 'Second provider, Frankfurt', ip: '192.0.2.53', port: 53, ixfr_enable: true, tsig_id: hex('tsig 1') },
+    { id: hex('peer 2'), name: 'Second provider, Singapore', ip: '2001:db8:53::1', port: 5353, ixfr_enable: false, tsig_id: hex('tsig 1') },
+    { id: hex('peer 3'), name: 'Old nameserver in the office', ip: null, port: null, ixfr_enable: null, tsig_id: null },
+  ],
+  'transfers/acls': [{ id: hex('acl 1'), name: 'Second provider', ip_range: '192.0.2.0/28' }, { id: hex('acl 2'), name: 'Second provider, IPv6', ip_range: '2001:db8:53::/64' }],
+  'transfers/tsigs': [{ id: hex('tsig 1'), name: 'tsig.example.com.', algo: 'hmac-sha512.', secret: 'made-up-secret-1' }, { id: hex('tsig 2'), name: 'old-key.example.com.', algo: 'hmac-sha512.', secret: 'made-up-secret-2' }],
+  'apishield/labels': shield.LABELS, 'apishield/schemas': shield.SCHEMAS, 'apishield/token-configs': shield.CONFIGS, 'apishield/token-rules': shield.RULES,
   'snippets/error-pages': [asset('500_error_template', 'Shown when the server fails', 18_440, 60), asset('maintenance', 'Planned work, with a link to the status page', 7210, 9), asset('blocked_visitors_from_regions_that_the_shop_does_not_serve', 'Shown instead of the shop', 25_900, 210)],
 };

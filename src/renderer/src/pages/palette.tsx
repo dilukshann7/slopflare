@@ -32,6 +32,7 @@ const TABS: [id: string, label: string, words: string][] = [
   ['dns', 'DNS', 'records nameservers dnssec soa cname flattening'],
   ['ssl', 'SSL/TLS', 'https certificates encryption'],
   ['security', 'Security', 'waf firewall bots page shield'],
+  ['api-shield', 'API Shield', 'api gateway endpoints web assets'],
   ['rules', 'Rules', 'redirects page rules routes'],
   ['caching', 'Caching', 'cache purge development mode'],
   ['speed', 'Speed and network', 'performance http/3 compression image resizing transformations challenge passage wordpress apo'],
@@ -42,7 +43,7 @@ const TABS: [id: string, label: string, words: string][] = [
 ];
 const tabName = (tab: string) => TABS.find(([id]) => id === tab)![1];
 /** Other words for a part of a tab. */
-const PART_WORDS: Record<string, string> = { 'managed-headers': 'security headers x-powered-by transforms visitor location', scripts: 'page shield script monitoring', 'page-rules': 'forwarding url' };
+const PART_WORDS: Record<string, string> = { triggers: 'click form scroll timer page view event', consent: 'banner gdpr privacy purposes cmp', routing: 'forward inbox catch-all', sending: 'subdomains smtp transactional spam reports', dmarc: 'dkim policy reject quarantine spoofing lookups authentication', 'managed-headers': 'security headers x-powered-by transforms visitor location', scripts: 'page shield script monitoring', 'page-rules': 'forwarding url', snippets: 'javascript code', 'url-normalization': 'address spelling rfc 3986', 'leaked-passwords': 'credentials sign-in login detection', 'security-txt': 'vulnerability disclosure contact', tests: 'observatory lighthouse performance score web vitals slow', 'dns-settings': 'soa cname flattening nameservers multi-provider ttl', transfers: 'secondary dns axfr ixfr peers acl tsig keys notify', endpoints: 'operations routes methods requests', discovered: 'discovery new unknown', schemas: 'openapi swagger validation yaml json upload', sessions: 'authorization cookie header jwt claim', tokens: 'json web token validation jwks keys rules', labels: 'tags risks' };
 const PLACES: Place[] = [
   ...TABS.map(([id, label, words]) => ({ label, group: 'In your domains', to: [id], words: forms(words, label) })),
   { label: 'Purge the cache of {zone}', group: 'Actions', to: ['caching'], words: 'clear empty delete' },
@@ -52,6 +53,7 @@ const PLACES: Place[] = [
     ['ssl', 'encryption', 'Encryption'], ['security', 'events', 'Events'], ['security', 'bots', 'Bots'], ['security', 'managed', 'Managed rules'], ['rules', 'routes', 'Worker routes'], ['rules', 'page-rules', 'Page rules'], ['rules', 'managed-headers', 'Managed headers'],
     ['speed', 'tests', 'Speed tests'], ['rules', 'url-normalization', 'URL normalization'], ['security', 'leaked-passwords', 'Leaked passwords'], ['security', 'security-txt', 'security.txt'], ['dns', 'dns-settings', 'DNS settings'], ['dns', 'transfers', 'Zone transfers'],
     ['email', 'routing', 'Email routing'], ['email', 'sending', 'Sending domains'], ['email', 'dmarc', 'DMARC and SPF'],
+    ['api-shield', 'endpoints', 'Endpoints'], ['api-shield', 'discovered', 'Endpoints found by Cloudflare'], ['api-shield', 'schemas', 'Schema checks'], ['api-shield', 'sessions', 'Session identifiers'], ['api-shield', 'tokens', 'JWT checks'], ['api-shield', 'labels', 'Endpoint labels'],
     ['zaraz', 'triggers', 'Zaraz triggers'], ['zaraz', 'variables', 'Zaraz variables'], ['zaraz', 'consent', 'Cookie consent'], ['zaraz', 'settings', 'Zaraz settings'], ['zaraz', 'history', 'Zaraz history'],
     ...PHASES.map((p) => [p.where, p.id, p.title]),
     ...([['ssl', ZONE.ssl], ['security', ZONE.security], ['rules', ZONE.snippets], ['balancing', ZONE.balancing], ['hostnames', ZONE.hostnames]] as const).flatMap(([tab, defs]) => defs.map((d) => [tab, d.id, d.title])),
