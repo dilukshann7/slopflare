@@ -1,0 +1,61 @@
+/** Removes comments and quoted text, so that keywords inside them are not mistaken for statements. */
+function strip(sql: string): string {
+  return sql.replace(/--[^\n]*|\/\*[\s\S]*?(?:\*\/|$)|'(?:[^']|'')*'|"(?:[^"]|"")*"|`(?:[^`]|``)*`|\[[^\]]*\]/g, ' ');
+}
+
+/** "PRAGMA x(y)" sets x to y, except for these, where y is the thing to look up. */
+const LOOKUPS = /^pragma\s+(?:\w+\s*\.\s*)?(table_list|table_x?info|index_list|index_x?info|foreign_key_list|foreign_key_check|quick_check|integrity_check)\b/i;
+
+/**
+ * True unless every statement clearly only reads. This decides whether to ask first,
+ * so anything unrecognised counts as a change.
+ */
+export function changesData(sql: string): boolean {
+  return strip(sql)
+    .split(';')
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .some((s) => {
+      if (/^(select|values|explain)\b/i.test(s)) return false;
+      if (/^with\b/i.test(s)) return /\b(insert|update|delete|replace)\b/i.test(s);
+      if (/^pragma\b/i.test(s)) return s.includes('=') || (s.includes('(') && !LOOKUPS.test(s));
+      return true;
+    });
+}
+
+export const quoteIdent = (name: string) => `"${name.replace(/"/g, '""')}"`;
+export const quoteText = (text: string) => `'${text.replace(/'/g, "''")}'`;
+
+/** Tables and views, without the ones that SQLite and Cloudflare keep for themselves. */
+export const LIST_TABLES = "SELECT name, type FROM sqlite_master WHERE type IN ('table', 'view') AND substr(name, 1, 7) <> 'sqlite_' AND substr(name, 1, 4) <> '_cf_' ORDER BY name";
+
+/** One page of a table. Asks for one row more than it shows, because counting rows is billed per row. */
+export const pageOf = (table: string, page: number, size: number) => `SELECT * FROM ${quoteIdent(table)} LIMIT ${size + 1}${page ? ` OFFSET ${page * size}` : ''}`;
+
+/** Everything about the shape of a table, as one request with four answers. */
+export const describeTable = (table: string) =>
+  [`PRAGMA table_xinfo(${quoteIdent(table)})`, `PRAGMA index_list(${quoteIdent(table)})`, `PRAGMA foreign_key_list(${quoteIdent(table)})`, `SELECT type, name, sql FROM sqlite_master WHERE tbl_name = ${quoteText(table)} ORDER BY type NOT IN ('table', 'view'), name`].join('; ');
+
+export interface Answer {
+  results: { columns: string[]; rows: unknown[][] };
+}
+
+export interface TableShape {
+  columns: { name: string; type: string; required: boolean; fallback: string | null; key: boolean; generated: boolean }[];
+  indexes: { name: string; unique: boolean; from: 'index' | 'unique' | 'key' }[];
+  references: { column: string; table: string; target: string; onDelete: string }[];
+  sql: string;
+}
+
+const records = (a?: Answer) => (a?.results.rows ?? []).map((row) => Object.fromEntries(a!.results.columns.map((c, i) => [c, row[i]])));
+const str = (v: unknown) => (v === null || v === undefined ? '' : String(v));
+
+export function readShape([info, indexes, keys, master]: Answer[]): TableShape {
+  return {
+    // "hidden" is 1 for the internal columns of virtual tables, and 2 or 3 for generated ones.
+    columns: records(info).filter((r) => Number(r.hidden) !== 1).map((r) => ({ name: str(r.name), type: str(r.type), required: Number(r.notnull) === 1, fallback: r.dflt_value === null || r.dflt_value === undefined ? null : str(r.dflt_value), key: Number(r.pk) > 0, generated: Number(r.hidden) > 1 })),
+    indexes: records(indexes).map((r) => ({ name: str(r.name), unique: Number(r.unique) === 1, from: r.origin === 'pk' ? 'key' : r.origin === 'u' ? 'unique' : 'index' })),
+    references: records(keys).map((r) => ({ column: str(r.from), table: str(r.table), target: str(r.to), onDelete: str(r.on_delete) })),
+    sql: records(master).map((r) => str(r.sql)).filter(Boolean).map((s) => `${s.trim()};`).join('\n\n'),
+  };
+}
