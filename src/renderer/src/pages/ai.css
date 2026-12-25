@@ -28,13 +28,13 @@
 .ai-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 12px; min-height: 30px; margin-top: 4px; color: var(--ink-3); font-size: 12.5px; font-variant-numeric: tabular-nums; }
 .ai-meta .icon-btn { margin-left: -4px; }
 .ai-meta .icon-btn + .icon-btn { margin-left: -12px; }
-.ai-meta .stop { color: #8a5200; }
+.ai-meta .stop { color: var(--warn-ink); }
 .ai-wait { display: inline-flex; gap: 5px; padding: 8px 2px; }
 .ai-wait i { width: 7px; height: 7px; border-radius: 50%; background: var(--series-1); animation: ai-wait 1.1s ease-in-out infinite; }
 .ai-wait i:nth-child(2) { animation-delay: 140ms; }
 .ai-wait i:nth-child(3) { animation-delay: 280ms; }
 @keyframes ai-wait { 0%, 70%, 100% { opacity: 0.25; } 35% { opacity: 1; } }
-.ai-compose { flex: none; display: flex; align-items: flex-end; gap: 8px; margin: 0 14px; padding: 6px 6px 6px 8px; border: 1px solid var(--line-strong); border-radius: 22px; transition: border-color var(--ease); }
+.ai-compose { flex: none; display: flex; align-items: flex-end; gap: 8px; margin: 0 14px; padding: 6px 6px 6px 8px; border: 1px solid var(--field-line); border-radius: 22px; transition: border-color var(--ease); }
 .ai-compose:focus-within { border-color: var(--accent); outline: 2px solid color-mix(in srgb, var(--accent) 35%, transparent); }
 .ai-compose textarea { flex: 1; min-width: 0; min-height: 34px; max-height: 180px; padding: 6px 8px; border: 0; background: none; font: 14px/1.55 var(--sans); resize: none; field-sizing: content; }
 .ai-compose textarea:focus { outline: 0; }
@@ -54,7 +54,7 @@
 .ai-langs .icon-btn { width: 34px; height: 34px; margin-bottom: 1px; }
 .ai-pictures { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 16px; }
 .ai-pictures figure { margin: 0; overflow: hidden; }
-.ai-pictures img { display: block; width: 100%; max-height: 520px; object-fit: contain; background: var(--raised); }
+.ai-pictures img { display: block; width: 100%; max-height: 520px; object-fit: contain; background: var(--picture); }
 .ai-pictures figcaption { display: flex; align-items: center; gap: 8px; padding: 8px 10px 10px 16px; font-size: 13px; }
 .ai-pictures .picture-wait { display: grid; place-items: center; aspect-ratio: 1; background: var(--raised); }
 .ai-vector { display: block; color: var(--ink-2); font: 12px/1.6 var(--mono); overflow-wrap: anywhere; }

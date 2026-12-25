@@ -134,7 +134,7 @@ export default async function ({ is, A, q, body, raw, headers, db, ok, fail, pag
   if (is(`POST ${A}/registrar/domain-check`)) {
     ok({ domains: body.domains.map((name, i) => name.endsWith('.uk') ? { name, registrable: false, reason: 'extension_not_supported_via_api' } : name.endsWith('.horse') ? { name, registrable: false, reason: 'extension_not_supported' } : i === 0 || !name.includes('.') ? { name, registrable: false, reason: 'domain_unavailable' } : domain(name, i).tier === 'premium' ? { name, registrable: false, reason: 'domain_premium', tier: 'premium' } : domain(name, i)) }); return true;
   }
-  if (is(`GET ${A}/access/organizations`)) { if (state.zeroTrust === false) fail(403, 9999, 'access.api.error.not_enabled: Access is not enabled. Visit the Access dashboard at https://one.dash.cloudflare.com and click the \'Enable Access\' button.'); else ok({ name: 'Acme', auth_domain: 'acme-lab.cloudflareaccess.com', created_at: daysAgo(300) }); return true; }
+  if (state.zeroTrust === false && is(`GET ${A}/access/organizations`)) { fail(403, 9999, 'access.api.error.not_enabled: Access is not enabled. Visit the Access dashboard at https://one.dash.cloudflare.com and click the \'Enable Access\' button.'); return true; }
   if (state.zeroTrust === false && is(`GET ${A}/access/.*`)) { fail(403, 9999, 'access.api.error.not_enabled: Access is not enabled.'); return true; }
   if ((m = is(`PUT ${A}/security-center/insights/([\\w-]+)/dismiss`))) { const rows = db.products.get('security-center/insights') ?? [], at = rows.findIndex((r) => r.id === m[2]); if (at >= 0) rows.splice(at, 1); ok(null); return true; }
   if (is(`GET ${A}/security-center/insights/severity`)) {

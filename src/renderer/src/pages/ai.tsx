@@ -1,4 +1,3 @@
-import { skipToken, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlignLeft, ArrowLeftRight, ArrowUp, BookOpen, Download, Eraser, Gauge, Image, Languages, MessageSquareText, Mic, RotateCcw, ScanSearch, Sparkles, Tags, Volume2, Waypoints, type LucideIcon } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { ApiRequest } from '../../../shared/types';
@@ -6,6 +5,7 @@ import { useAccount } from '../lib/account';
 import { accepts, author, blocks, facts, fileInput, findModels, labelsOf, LANGUAGES, modelPath, pictureOf, plan, property, readAnswer, sample, shorten, shortName, similarity, spans, tasksOf, tokens, usageOf, vectorsOf, withFile, type Answer, type Model, type ModelSchema, type Schema } from '../lib/ai';
 import { bridge, call, get, getAll, useApi } from '../lib/api';
 import { bytes, num, percent } from '../lib/format';
+import { useKept as useKeptState } from '../lib/kept';
 import { go, useRoute } from '../lib/route';
 import { Async, Badge, Button, Card, CopyButton, Empty, ErrorBox, Field, FormError, IconButton, Page, SearchBox, Segmented } from '../ui/kit';
 import './ai.css';
@@ -114,7 +114,7 @@ function Playground({ name }: { name: string }) {
       actions={<Button onClick={() => docs(name)}><BookOpen size={15} /> Read about this model</Button>}
     >
       <Async query={models} needs={NEEDS} bare>
-        {() => !model ? <Card><Empty title="This model is not in the catalogue" action={<Button onClick={() => go('ai')}>See all models</Button>}>Cloudflare may have retired it.</Empty></Card> : (
+        {() => !model ? <Card><Empty title="This model is not in the catalog" action={<Button onClick={() => go('ai')}>See all models</Button>}>Cloudflare may have retired it.</Empty></Card> : (
           <Async query={schema} needs={NEEDS} bare rows={6}>{(s) => <Workbench model={model} schema={s} />}</Async>
         )}
       </Async>
@@ -219,10 +219,7 @@ function useOnce(model: Model) {
 /** Keeps what the models made while the app is open, so that leaving the page does not lose it. */
 function useKept<T>(kind: string, model: Model, empty: T) {
   const account = useAccount();
-  const client = useQueryClient();
-  const key = ['ai-kept', kind, account.id, model.name];
-  const { data } = useQuery<T>({ queryKey: key, queryFn: skipToken, initialData: empty, gcTime: Infinity, staleTime: Infinity });
-  return [data as T, (change: (old: T) => T) => client.setQueryData<T>(key, (old) => change(old ?? empty))] as const;
+  return useKeptState<T>(['ai-kept', kind, account.id, model.name], empty);
 }
 
 const took = (ms: number) => (ms < 1000 ? `${ms} ms` : `${num(ms / 1000)} s`);
@@ -437,7 +434,7 @@ function Pictures({ model, input, about, toJson, multipart }: FormProps & { mult
       <div className="stack">
         <Card title="Picture" actions={!multipart && <FormSwitch json={false} onChange={toJson} />} pad>
           <form className="stack" onSubmit={(e) => { e.preventDefault(); if (prompt.trim() && !busy) void create(); }}>
-            <Field label="What should it show?"><textarea className="ai-text" style={{ minHeight: 76 }} rows={3} autoFocus value={prompt} placeholder="A lighthouse at dusk, painted in watercolour" onChange={(e) => setPrompt(e.target.value)} /></Field>
+            <Field label="What should it show?"><textarea className="ai-text" style={{ minHeight: 76 }} rows={3} autoFocus value={prompt} placeholder="A lighthouse at dusk, painted in watercolor" onChange={(e) => setPrompt(e.target.value)} /></Field>
             {fields.length > 0 && (
               <div className="cols">
                 {fields.map(([name, label]) => name === 'negative_prompt'
@@ -524,7 +521,7 @@ function OneText({ model, input, about, toJson, mode }: FormProps & { mode: 'sum
   const summary = mode === 'summarize';
   const read = (result: unknown) => (result as { summary?: string } | undefined)?.summary;
   return (
-    <TextForm title={summary ? 'Summarise' : 'Classify'} action={summary ? 'Summarise' : 'Classify'} state={state} toJson={toJson} about={about} ready={!!text.trim()}
+    <TextForm title={summary ? 'Summarize' : 'Classify'} action={summary ? 'Summarize' : 'Classify'} state={state} toJson={toJson} about={about} ready={!!text.trim()}
       onRun={() => state.start({ body: summary ? { input_text: text.trim(), ...numbers({ max_length: limit }) } : { text: text.trim() } })}
       result={
         <Result state={state} title={summary ? 'Summary' : 'Labels'} copy={summary ? read : undefined}>
