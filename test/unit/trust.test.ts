@@ -10,7 +10,7 @@ import { startMock, TOKEN } from '../mock/server.mjs';
  * Runs one component of a page without a window: its state stays between two draws, its answers come from the mock server, and the test
  * presses what it drew. Only what the component itself returns is drawn, not the components inside.
  */
-const run = vi.hoisted(() => ({ cells: [] as unknown[], at: 0, effects: [] as (() => void)[], client: undefined as unknown, account: undefined as unknown, asked: [] as { body: unknown }[], wanted: new Map<string, { queryKey: unknown; queryFn: unknown }>() }));
+const run = vi.hoisted(() => ({ cells: [] as unknown[], at: 0, effects: [] as (() => void)[], client: undefined as unknown, account: undefined as unknown, asked: [] as { body: unknown }[], yes: false, ended: [] as string[], said: [] as string[], failed: new Map<string, unknown>(), wanted: new Map<string, { queryKey: unknown; queryFn: unknown }>() }));
 vi.mock('react', async (load) => {
   const cell = <T,>(first: () => T) => { const i = run.at++; if (i >= run.cells.length) run.cells.push(first()); return i; };
   const useState = (first: unknown) => {
@@ -22,7 +22,7 @@ vi.mock('react', async (load) => {
     if (!old || !deps || deps.some((d, n) => !Object.is(d, old[n]))) run.effects.push(() => { expect([undefined, 'function']).toContain(typeof effect() === 'function' ? 'function' : undefined); });
     run.cells[i] = deps ?? [];
   };
-  return { ...(await load<object>()), useState, useEffect, useRef: (first: unknown) => run.cells[cell(() => ({ current: first }))], useContext: () => run.account, useId: () => 'id' };
+  return { ...(await load<object>()), useState, useEffect, useRef: (first: unknown) => run.cells[cell(() => ({ current: first }))], useContext: () => run.account, useId: () => 'id', useSyncExternalStore: (_watch: unknown, now: () => unknown) => now() };
 });
 vi.mock('@tanstack/react-query', async (load) => ({
   ...(await load<object>()),
@@ -31,15 +31,18 @@ vi.mock('@tanstack/react-query', async (load) => ({
     const client = run.client as QueryClient;
     if (initialData !== undefined && client.getQueryData(queryKey) === undefined) client.setQueryData(queryKey, initialData);
     else if (enabled && typeof queryFn === 'function') run.wanted.set(JSON.stringify(queryKey), { queryKey, queryFn });
-    return { data: client.getQueryData(queryKey), error: null, refetch: () => {} };
+    return { data: client.getQueryData(queryKey), error: run.failed.get(JSON.stringify(queryKey)) ?? null, refetch: () => {} };
   },
+  useInfiniteQuery: ({ queryKey }: { queryKey: QueryKey }) => ({ data: (run.client as QueryClient).getQueryData(queryKey), error: null }),
   useMutation: ({ mutationFn, onSuccess, onError }: { mutationFn: (v: unknown) => Promise<unknown>; onSuccess: (r: unknown, v: unknown) => void; onError: (e: Error, v: unknown) => void }) => {
-    const mutateAsync = async (v: unknown) => { try { onSuccess(await mutationFn(v), v); } catch (e) { onError(e as Error, v); throw e; } };
+    const mutateAsync = async (v: unknown) => { try { onSuccess(await mutationFn(v), v); run.ended.push('done'); } catch (e) { onError(e as Error, v); run.ended.push((e as Error).message); throw e; } };
     return { isPending: false, error: null, reset: () => {}, mutateAsync, mutate: (v: unknown) => { void mutateAsync(v).catch(() => {}); } };
   },
 }));
 vi.mock('../../src/renderer/src/lib/route', () => ({ useRoute: () => ['home'], go: () => {} }));
-vi.mock('../../src/renderer/src/ui/kit', async (load) => ({ ...(await load<object>()), ask: async (question: { body: unknown }) => { run.asked.push(question); return false; } }));
+vi.mock('../../src/renderer/src/lib/leave', () => ({ useLeaveGuard: () => ({ current: false }), leave: () => {} }));
+vi.mock('../../src/renderer/src/ui/toast', () => ({ toast: { ok: (text: string) => run.said.push(text), error: (text: string) => run.said.push(text) } }));
+vi.mock('../../src/renderer/src/ui/kit', async (load) => ({ ...(await load<object>()), ask: async (question: { body: unknown }) => { run.asked.push(question); return run.yes; } }));
 
 type Mock = Awaited<ReturnType<typeof startMock>>;
 type Element = ReactElement<Record<string, never>>;
@@ -48,10 +51,10 @@ beforeAll(async () => {
   mock = await startMock();
   cloudflare = new CloudflareClient(() => TOKEN, mock.base);
   run.account = mock.db.accounts[0];
-  (globalThis as Row).window = { slopflare: { request: (req: Parameters<CloudflareClient['request']>[0]) => cloudflare.request(req), onUpload: () => () => {} } };
+  (globalThis as Row).window = { slopflare: { request: (req: Parameters<CloudflareClient['request']>[0]) => cloudflare.request(req), onUpload: () => () => {}, onDownload: () => () => {}, data: { onMove: () => () => {} } } };
 });
 afterAll(() => mock.close());
-beforeEach(() => { client = new QueryClient(); run.client = client; });
+beforeEach(() => { client = new QueryClient(); run.client = client; run.yes = false; run.ended = []; run.said = []; run.failed.clear(); });
 
 /** Everything that was drawn, also what is handed over in properties other than the children. */
 function* parts(node: unknown): Generator<Element> {
@@ -90,6 +93,20 @@ async function answering(answer: (req: Parameters<CloudflareClient['request']>[0
   bridge.request = async (req: Parameters<CloudflareClient['request']>[0]) => answer(req) ?? request(req);
   try { await act(); } finally { bridge.request = request; }
 }
+/** A window of a page. What it was given can change while it is open, as it does when the page loads its data again. */
+async function windowOf(node: unknown, name: string) {
+  const { type, props } = named(node, name), given: Row = { ...props, onClose: vi.fn() };
+  const own = await open({ type, props: given } as unknown as Element);
+  mock.log.length = 0;
+  return {
+    ...own, given,
+    meanwhile: (change: Row) => { Object.assign(given, change); own.redraw(); },
+    type: (label: string, value: unknown) => { const field = own.all().find((e) => String(e.props.label).startsWith(label)); ([...parts(field)].find((e) => typeof e.props.onChange === 'function')!.props.onChange as unknown as (v: unknown) => void)(typeof value === 'string' ? { target: { value } } : value); own.redraw(); },
+    save: () => (own.root().props.onSubmit as unknown as () => unknown)(),
+    blocked: () => [...parts(own.root().props.footer)].find((e) => e.props.type === 'submit')!.props.disabled as unknown as boolean,
+  };
+}
+const writes = () => mock.log.filter((l: Row) => l.method !== 'GET').map((l: Row) => `${l.method} ${l.path.split('/').slice(3).join('/')}`);
 const element = async (file: string, name: string, props: Row = {}) => ({ type: (await import(`../../src/renderer/src/pages/${file}.tsx`))[name], props }) as unknown as Element;
 
 describe('an item that somebody else changes while its form is open', () => {
@@ -122,6 +139,161 @@ describe('an item that somebody else changes while its form is open', () => {
     page.redraw();
     expect(page.form()).toBeUndefined();
     expect(find()).toMatchObject('name' in mine ? { name: mine.name } : { allowed_match_count: 1 });
+  });
+});
+
+describe('a window whose page loads its data again', () => {
+  const pressed = async (page: Awaited<ReturnType<typeof open>>, label: string, name: string) => { page.button(label).onClick(); page.redraw(); return windowOf(page.root(), name); };
+  const look = async () => pressed(await open(await element('access-pages', 'LoginLook')), 'Change the look', 'LookDialog');
+  it('does not write over another look of the sign-in page', async () => {
+    const dialog = await look(), { organization } = mock.db.access, before = organization.login_design;
+    dialog.type('Text at the top', 'Welcome');
+    organization.login_design = { ...before, footer_text: 'Changed elsewhere' };
+    dialog.meanwhile({ look: organization.login_design });
+    dialog.save();
+    await vi.waitFor(() => expect(run.ended).toEqual([expect.stringContaining('changed elsewhere')]));
+    expect(writes()).toEqual([]);
+    organization.login_design = before;
+  });
+  it('does not write over other alerts or another HSTS', async () => {
+    const [zone] = mock.db.zones;
+    const alerts = await pressed(await open(await element('ct-alerts', 'CertificateAlerts', { zone })), 'Set up alerts', 'AlertDialog');
+    alerts.type('Email addresses', 'ana@example.com');
+    const theirs = { enabled: true, emails: ['kit@example.net'] };
+    await cloudflare.request({ method: 'PATCH', path: `/zones/${zone.id}/ct/alerting`, body: theirs });
+    alerts.meanwhile({ now: theirs });
+    alerts.save();
+    await vi.waitFor(() => expect(run.ended).toEqual([expect.stringContaining('changed elsewhere')]));
+
+    const tab = await open(await element('zone-ssl', 'Ssl', { zone })), { custom } = tab.root().props as unknown as { custom: { show: () => Element }[] };
+    const hsts = await pressed(await open(named((await open(custom[0].show())).root(), 'Hsts')), 'Set up HSTS', 'HstsDialog');
+    hsts.type('Send the HSTS header', false);
+    const other = { enabled: true, max_age: 2_592_000, include_subdomains: true, preload: false, nosniff: false };
+    await cloudflare.request({ method: 'PATCH', path: `/zones/${zone.id}/settings/security_header`, body: { value: { strict_transport_security: other } } });
+    hsts.meanwhile({ now: other });
+    mock.log.length = 0;
+    hsts.save();
+    await vi.waitFor(() => expect(run.ended.slice(1)).toEqual([expect.stringContaining('changed elsewhere')]));
+    expect(writes()).toEqual([]);
+  });
+  it('closes without a request if nothing was typed', async () => {
+    const [[node], [tunnel]] = await Promise.all(['warp_connector', 'cfd_tunnel'].map(async (kind) => (await cloudflare.request<Row[]>({ path: `/accounts/${mock.db.accounts[0].id}/${kind}` })).result!));
+    const inner = async (file: string, name: string, id: string) => open((await open(await element(file, name, { id }))).root());
+    const check = async (dialog: Awaited<ReturnType<typeof windowOf>>, change: Row) => {
+      dialog.meanwhile(change);
+      await dialog.save();
+      expect(dialog.given.onClose).toHaveBeenCalledOnce();
+      expect(writes()).toEqual([]);
+    };
+    await check(await pressed(await open(await element('access-pages', 'SigningKeys')), 'Change how often', 'IntervalDialog'), { keys: { key_rotation_interval_days: 90 } });
+    await check(await pressed(await inner('mesh', 'Mesh', node.id), 'Rename', 'NameDialog'), { node: { ...node, name: 'renamed-elsewhere' } });
+    await check(await pressed(await inner('tunnels', 'Tunnels', tunnel.id), 'Rename', 'NameDialog'), { tunnel: { ...tunnel, name: 'renamed-elsewhere' } });
+  });
+  it('offers to save only what was typed', async () => {
+    const [{ id: account }] = mock.db.accounts, [{ id }] = (await cloudflare.request<Row[]>({ path: `/accounts/${account}/storage/kv/namespaces` })).result!;
+    const name = await pressed(await open((await open(await element('kv', 'KV', { namespaceId: id }))).root()), 'Rename', 'NameDialog');
+    name.meanwhile({ initial: 'renamed elsewhere' });
+    expect(name.blocked()).toBe(true);
+    name.type('Name', 'Mine');
+    expect(name.blocked()).toBe(false);
+
+    const catalog = await open(named((await open(await element('r2-catalog', 'DataCatalog', { target: { name: 'media', jurisdiction: 'default' } }))).root(), 'Catalog'));
+    ([...parts(answered(catalog))].find((e) => text(e) === 'Change maintenance' && 'onClick' in e.props)!.props.onClick as unknown as () => void)();
+    catalog.redraw();
+    const maintenance = await windowOf(answered(catalog), 'MaintenanceDialog');
+    maintenance.meanwhile({ now: { ...maintenance.given.now, compact: !maintenance.given.now.compact } });
+    expect(maintenance.blocked()).toBe(true);
+  });
+  it('keeps the rule for all other addresses as it was opened', async () => {
+    const [zone] = mock.db.zones;
+    const rules = await open(named(answered(await open(await element('zone-email', 'Email', { zone }))), 'Rules'));
+    const edit = () => [...parts(rules.all().filter((e) => 'query' in e.props).map((e) => (e.props as unknown as { query: { data: unknown }; children: (data: unknown) => unknown }).children((e.props as unknown as { query: { data: unknown } }).query.data)))].find((e) => e.props.label === 'Edit the rule for all other addresses')!;
+    (edit().props.onClick as unknown as () => void)();
+    rules.redraw();
+    const { rule: before } = named(rules.root(), 'RuleDialog').props as unknown as { rule: Row };
+    expect(before.matchers).toEqual([{ type: 'all' }]);
+    const theirs = { ...before, name: 'Changed elsewhere' };
+    client.setQueryData(['email', zone.id, 'catch-all'], theirs);
+    rules.redraw();
+    expect((named(rules.root(), 'RuleDialog').props as unknown as { rule: Row }).rule).toBe(before);
+  });
+  it('lets an old value of the look stay that Cloudflare took once', async () => {
+    const { organization } = mock.db.access, before = organization.login_design;
+    organization.login_design = { ...before, logo_path: 'http://example.com/logo.png' };
+    const dialog = await look();
+    dialog.type('Text at the top', 'Welcome');
+    dialog.save();
+    await vi.waitFor(() => expect(run.ended).toEqual(['done']));
+    expect(organization.login_design).toMatchObject({ header_text: 'Welcome', logo_path: 'http://example.com/logo.png' });
+    organization.login_design = before;
+  });
+});
+
+describe('deleting a block page', () => {
+  const start = async (name: string, meanwhile = () => {}) => {
+    const { result } = await cloudflare.request<Row[]>({ path: `/accounts/${mock.db.accounts[0].id}/access/custom_pages` });
+    const page = await open((await open((await open(await element('access-pages', 'AccessItem', { part: 'block-pages', id: result!.find((p) => p.name === name)!.uid }))).root())).root());
+    mock.log.length = 0;
+    meanwhile();
+    page.button('Delete').onClick();
+    await vi.waitFor(() => expect(run.ended).toHaveLength(1));
+  };
+  it('names the permission that is missing to look who uses it', async () => {
+    const no = { ok: false, status: 403, errors: [{ code: 10000, message: 'Authentication error' }], result: null };
+    for (const [end, permission] of [['/access/organizations', 'Access: Organizations, Identity Providers, and Groups Read'], ['/access/apps', 'Access: Apps and Policies Read']]) {
+      run.ended = [];
+      client.clear();
+      let refuse = false;
+      await answering(({ path }) => (refuse && path.endsWith(end) ? no : undefined), () => start('Old page of the intranet', () => { refuse = true; }));
+      expect(run.ended[0]).toContain(`the permission ${permission} in`);
+      expect(run.ended[0]).toContain('nothing was deleted');
+    }
+    expect(writes()).toEqual([]);
+  });
+  it('says that it is gone, but only if it is', async () => {
+    const made = await cloudflare.request<Row>({ method: 'POST', path: `/accounts/${mock.db.accounts[0].id}/access/custom_pages`, body: { name: 'Unused', type: 'forbidden', custom_html: '<p>No</p>', contract_version: 2 } });
+    expect(made.ok).toBe(true);
+    await start('Unused');
+    expect([run.said, writes()]).toEqual([[], []]);
+    run.yes = true;
+    run.ended = [];
+    await start('Unused');
+    expect(run.said).toEqual(['Page deleted']);
+    expect(writes()).toHaveLength(1);
+  });
+});
+
+describe('Email security', () => {
+  it('does not take a lost connection for a missing product', async () => {
+    const page = await open(await element('email-security', 'EmailSecurity')), bought = named(page.root(), 'Bought');
+    const shown = async (status: number) => {
+      const { CfError } = await import('../../src/renderer/src/lib/api');
+      run.failed.set(JSON.stringify(['email-security', mock.db.accounts[0].id, 'domains']), new CfError([{ message: 'No answer' }], status));
+      run.cells = [];
+      run.at = 0;
+      const tree = (bought.type as unknown as (props: unknown) => ReactNode)(bought.props);
+      return [...parts(tree)].some((e) => (e.type as unknown as { name?: string }).name === 'ErrorBox') ? 'try again' : 'no product';
+    };
+    expect([await shown(0), await shown(503), await shown(404)]).toEqual(['try again', 'try again', 'no product']);
+  });
+  it('shows what turns the direction of a text, wherever a stranger wrote it', async () => {
+    const odd = (word: string) => `${word}\u202e`, account = mock.db.accounts[0].id;
+    const mail = { id: 'x', subject: odd('subject'), from_name: odd('name'), from: odd('from'), envelope_from: odd('envelope'), replyto: odd('replyto'), to: [odd('first'), odd('second')], final_disposition: 'SPOOF', is_quarantined: true, scanned_at: '2026-01-01T00:00:00Z' };
+    const strings = (node: unknown): string[] => [...parts(node)].flatMap((e) => Object.values(e.props).flat()).filter((v): v is never => typeof v === 'string');
+    const list = named((await open(await element('email-security', 'EmailSecurity'))).root(), 'Messages');
+    client.setQueryData(['email-messages', account, { text: '', verdict: '', where: '', days: '7' }], [{ items: [mail] }]);
+    const page = await open(list), rows = answered(page);
+    const seen = strings(rows);
+    for (const word of ['subject', 'name', 'from', 'first']) expect(seen.some((s) => s.includes(`${word}[U+202E]`)), word).toBe(true);
+    expect(seen.join()).not.toContain('\u202e');
+
+    ([...parts(rows)].find((e) => e.type as unknown === 'button')!.props.onClick as unknown as () => void)();
+    page.redraw();
+    await answering(({ path }) => (path.endsWith('/detections') ? { ok: true, status: 200, errors: [], result: { attachments: [{ filename: odd('file') }], links: [{ href: odd('link') }] } } : path.endsWith('/action_log') ? { ok: true, status: 200, errors: [], result: [] } : undefined), async () => {
+      const dialog = await open(named(page.root(), 'MessageDialog')), all = strings(dialog.root());
+      for (const word of ['subject', 'name', 'from', 'envelope', 'replyto', 'first', 'second', 'file', 'link']) expect(all.some((s) => s.includes(`${word}[U+202E]`)), word).toBe(true);
+      expect(all.join()).not.toContain('\u202e');
+    });
   });
 });
 

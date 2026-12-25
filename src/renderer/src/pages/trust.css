@@ -1,0 +1,46 @@
+/* Rights of people, pages of Access, Mesh nodes and email security. */
+.trust-warn { display: flex; gap: 10px; padding: 11px 14px; border-radius: 12px; background: var(--warn-soft); color: var(--warn-ink); font-size: 13px; }
+.trust-warn svg { flex: none; margin-top: 2px; }
+.trust-warn > div { min-width: 0; overflow-wrap: anywhere; }
+.trust-right { display: flex; flex-direction: column; gap: 12px; padding: 14px 16px 16px; border: 1px solid var(--line-strong); border-radius: 16px; }
+.trust-pick { max-height: 200px; }
+.trust-pick label { align-items: flex-start; }
+.trust-pick input { margin-top: 3px; }
+.trust-pick .hint { display: block; }
+.trust-list { margin: 6px 0 0; padding-left: 18px; }
+.trust-list li { overflow-wrap: anywhere; }
+.trust-result { position: sticky; bottom: -20px; border: 1px solid var(--line); }
+.trust-warn.bad { background: var(--bad-soft); color: var(--bad-ink); }
+.trust-editor { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
+.trust-fields { margin: 0; padding: 0; border: 0; min-width: 0; }
+/* The page inside brings its own colours. Without any, a browser shows it as black on white. */
+.trust-frame { display: block; width: 100%; height: 420px; border: 1px solid var(--line-strong); border-radius: 12px; background: Canvas; color-scheme: light; }
+.trust-under { margin-top: 10px; }
+.trust-values { margin: 12px 0 0; }
+.trust-values > div { display: flex; align-items: center; gap: 12px; min-height: 30px; }
+.trust-values dt { flex: 0 0 150px; font-size: 12.5px; }
+.trust-values dd { display: flex; align-items: center; gap: 6px; flex: 1; margin: 0; color: var(--ink-2); font-size: 13px; }
+.trust-values dd > button { margin-left: auto; }
+.trust-line { gap: 18px; padding: 4px 20px 16px; }
+.trust-look { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 22px; }
+.trust-login { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; min-height: 240px; padding: 20px; border: 1px solid var(--line-strong); border-radius: 14px; text-align: center; overflow-wrap: anywhere; }
+.trust-login > * { max-width: 100%; }
+.trust-choice { padding: 8px 18px; border: 1px solid currentColor; border-radius: 9px; opacity: 0.8; }
+.trust-swatch { flex: none; width: 34px; height: 34px; border: 1px solid var(--line-strong); border-radius: 10px; }
+.trust-para + .trust-para { margin-top: 10px; }
+.trust-facts { display: flex; flex-wrap: wrap; gap: 12px 40px; padding: 2px 20px 18px; }
+.trust-facts > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.trust-facts > p { flex: 1 0 100%; }
+@media (max-width: 1080px) { .trust-editor { grid-template-columns: minmax(0, 1fr); } }
+.trust-aside { margin: 0; padding: 0 4px; }
+.trust-answer { display: block; margin-top: 10px; overflow-wrap: anywhere; }
+.trust-search { gap: 10px; }
+.trust-search select { width: auto; }
+.trust-search > .grow { flex: 1 1 260px; }
+.trust-more { padding: 12px 20px 18px; text-align: center; }
+.trust-mail { display: flex; flex-direction: column; gap: 9px; margin: 0; }
+.trust-mail > div { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 14px; }
+.trust-mail dt { color: var(--ink-2); }
+.trust-mail dd { margin: 0; overflow-wrap: anywhere; user-select: text; }
+.trust-head { margin: 0; font-size: 13.5px; font-weight: 500; }
+.trust-shot { display: block; max-width: 100%; max-height: 60vh; object-fit: contain; border: 1px solid var(--line-strong); border-radius: 12px; background: var(--picture); }
