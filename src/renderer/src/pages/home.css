@@ -1,20 +1,16 @@
 /* ---------- Header ---------- */
-.hero-slot:has(.home-hello) { --below: clamp(12px, 3vh, 32px); padding-top: clamp(2px, 2.4vh, 26px); padding-bottom: var(--below); }
-.page-head h1:has(.home-hello) { font-size: clamp(30px, 3.1vw, 40px); font-weight: 350; line-height: 1.12; }
-.home-hello { display: block; min-width: 0; }
-.home-hello b { display: block; margin-bottom: -0.12em; padding: 0 0.12em 0.12em 0; overflow: hidden; font-weight: 700; font-style: italic; text-overflow: ellipsis; white-space: nowrap; }
-.page-head:has(.home-hello) { position: relative; z-index: 1; }
-.page-head:has(.home-hello) .sub { margin-top: clamp(8px, 2vh, 20px); }
-.home-pills { gap: 6px; min-height: 28px; }
+/* The Overview greets, and has the name of the account in place of a product. */
+.page-head:has(.home-pills) h1 { font-weight: 700; font-style: italic; }
+.home-pills { gap: 6px; }
 .home-pills .stat-pill svg { color: var(--night-good); }
 
-.page-head:has(.home-hello) select { display: flex; align-items: center; gap: 10px; height: 36px; max-width: 190px; padding: 0 14px 0 16px; appearance: base-select; }
-.page-head:has(.home-hello) select::picker-icon { content: ''; width: 9px; height: 6px; background: currentColor; clip-path: polygon(0 0, 100% 0, 50% 100%); transition: rotate var(--ease); }
-.page-head:has(.home-hello) select:open::picker-icon { rotate: 180deg; }
-.page-head:has(.home-hello) select::picker(select) { appearance: base-select; min-width: 190px; max-height: min(380px, 60vh); margin-top: 6px; padding: 6px; border: 0; border-radius: 16px; background: var(--float); color: var(--ink); box-shadow: var(--shadow-float); }
-.page-head:has(.home-hello) option { padding: 7px 12px; border-radius: 10px; font-size: 13px; cursor: pointer; }
-.page-head:has(.home-hello) option:is(:hover, :focus-visible) { outline: 0; background: var(--hover); }
-.page-head:has(.home-hello) option::checkmark { order: 1; margin-left: auto; color: var(--accent); }
+.page-head:has(.home-pills) select { display: flex; align-items: center; gap: 10px; height: 36px; max-width: 190px; padding: 0 14px 0 16px; appearance: base-select; }
+.page-head:has(.home-pills) select::picker-icon { content: ''; width: 9px; height: 6px; background: currentColor; clip-path: polygon(0 0, 100% 0, 50% 100%); transition: rotate var(--ease); }
+.page-head:has(.home-pills) select:open::picker-icon { rotate: 180deg; }
+.page-head:has(.home-pills) select::picker(select) { appearance: base-select; min-width: 190px; max-height: min(380px, 60vh); margin-top: 6px; padding: 6px; border: 0; border-radius: 16px; background: var(--float); color: var(--ink); box-shadow: var(--shadow-float); }
+.page-head:has(.home-pills) option { padding: 7px 12px; border-radius: 10px; font-size: 13px; cursor: pointer; }
+.page-head:has(.home-pills) option:is(:hover, :focus-visible) { outline: 0; background: var(--hover); }
+.page-head:has(.home-pills) option::checkmark { order: 1; margin-left: auto; color: var(--accent); }
 
 /* ---------- Cards ---------- */
 .home-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
@@ -101,11 +97,16 @@
 button.pin { cursor: pointer; transition: background var(--ease); }
 button.pin:hover { background: var(--hover); }
 .pin .chip-icon { background: var(--control); }
-.pin b { display: block; font-weight: 500; line-height: 1.35; }
-.pin small { display: block; color: var(--ink-2); font-size: 12px; line-height: 1.35; }
 .pin.gone { padding-right: 8px; }
 .pin.gone b { color: var(--ink-2); text-decoration: line-through; }
 .pin.gone small { color: var(--bad-ink); }
+.pins-none { display: flex; gap: 11px; padding: 4px 20px 18px; color: var(--ink-2); font-size: 13.5px; }
+.pins-none svg { flex: none; margin-top: 3px; color: var(--accent); }
+.pins-recent { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 0 14px 14px; }
+.pins-recent h3 { padding: 0 6px 0 4px; color: var(--ink-2); font-size: 12.5px; }
+.pins-recent button { display: inline-flex; align-items: center; gap: 6px; max-width: 220px; height: 28px; padding: 0 11px; border: 0; border-radius: 99px; background: none; color: var(--ink-2); font-size: 13px; cursor: pointer; transition: background var(--ease), color var(--ease); }
+.pins-recent button:hover { background: var(--hover); color: var(--ink); }
+.pins-recent svg { flex: none; }
 .pins.editing { grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); }
 .pins.editing .pin { gap: 4px; padding-right: 8px; }
 .pins.editing .chip-icon { margin-right: 7px; }
@@ -133,10 +134,6 @@ button.pin:hover { background: var(--hover); }
 .home-counts small { display: block; font-size: 11.5px; }
 .home-counts b { font-size: 15px; font-weight: 500; color: var(--ink); }
 
-@media (min-width: 1260px) {
-  /* Beside the search button, which is 157px wide and belongs to the row below. */
-  .page-head:has(.home-hello) .actions { margin: 0 165px calc(-36px - var(--below)) 0; }
-}
 @media (max-width: 1140px) {
   .home-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .home-card { min-height: 0; }
@@ -147,4 +144,3 @@ button.pin:hover { background: var(--hover); }
   .home-workers .home-figures { margin-top: 0; }
   .home-counts { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
-@media (max-height: 720px) { .page-head h1:has(.home-hello) { font-size: 28px; } }

@@ -58,11 +58,10 @@ void main() {
   float lens = f * (7. + 14. * f * f) * RIB;
   // White text needs calm places. In a header: the left, the bar at the top, the tabs and choices at the bottom.
   float left = 1. - smoothstep(270., 470., q.x);
-  float drop = 38. * smoothstep(170., 250., area.y); // A tall header has a greeting above the long name.
-  float title = .5 * smoothstep(34. + drop, 82. + drop, q.y) * (1. - smoothstep(620., 860., q.x));
+  float title = .5 * smoothstep(34., 82., q.y) * (1. - smoothstep(620., 860., q.x));
   float bar = .8 * (1. - smoothstep(40., 90., q.y)) * smoothstep(area.x - 620., area.x - 380., q.x);
   float tabs = smoothstep(area.y - 100., area.y - 40., q.y) * (1. - smoothstep(660., 900., q.x));
-  float picks = .8 * smoothstep(area.y - 84., area.y - 52., q.y) * smoothstep(area.x - 600., area.x - 440., q.x);
+  float picks = .8 * smoothstep(area.y - 142., area.y - 100., q.y) * smoothstep(area.x - 600., area.x - 440., q.x);
   float hold = max(max(left, title), max(max(bar, picks), tabs));
   // On a full window: the name and the window buttons at the top, the headline in the lower left.
   float ends = (1. - smoothstep(30., 90., q.y)) * max(1. - smoothstep(90., 210., q.x), smoothstep(area.x - 170., area.x - 80., q.x));

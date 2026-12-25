@@ -63,7 +63,7 @@ describe.each([['light', light], ['dark', dark]])('the %s theme', (name, own) =>
 
 describe('colours', () => {
   it('have a value for each theme', () => {
-    const shared = ['mono', 'sans', 'radius', 'ease'];
+    const shared = ['mono', 'sans', 'radius', 'ease', 'glide', 'spring'];
     expect(Object.keys(dark).sort()).toEqual(Object.keys(light).filter((name) => !shared.includes(name)).sort());
     expect(Object.keys(art).filter((name) => name in light)).toEqual([]);
   });

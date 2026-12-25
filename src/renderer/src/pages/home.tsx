@@ -13,7 +13,7 @@ import { Async, Badge, Button, Card, Empty, ErrorBox, Page, Segmented, StaleNote
 import { useResource } from '../ui/resource';
 import { toast } from '../ui/toast';
 import { BandwidthCard, dayLabel, Frame, RequestsCard, Waiting, WorkersCard } from './home-cards';
-import { Pinned } from './home-pins';
+import { QuickCard } from './home-pins';
 import './home.css';
 
 /** Cloudflare allows ten domains per analytics query. */
@@ -106,9 +106,10 @@ export function Home() {
 
   return (
     <Page
-      title={<span className="home-hello">{greeting(new Date().getHours())} <b title={account.name}>{account.name}</b></span>}
+      above={greeting(new Date().getHours())}
+      title={account.name}
       sub={
-        <div className="row wrap home-pills">
+        <div className="row home-pills">
           {!!zones.data?.length && <span className="stat-pill"><Globe size={13} /> Active domains <b>{active.length} of {zones.data.length}</b></span>}
           {!!sum?.requests && <span className="stat-pill"><Zap size={13} /> Cached <b>{percent(sum.cached, sum.requests)}</b></span>}
           {traffic && <span className="stat-pill"><Activity size={13} /> Today so far <b>{num(traffic.today.requests)}</b> requests</span>}
@@ -128,7 +129,7 @@ export function Home() {
         </>
       }
     >
-      <Pinned />
+      <QuickCard />
       <StaleNote query={source.now} bare />
       <div className={`home-cards ${source.now.isPlaceholderData ? 'waiting' : ''}`}>
         {traffic ? (

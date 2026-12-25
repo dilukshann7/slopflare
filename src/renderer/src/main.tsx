@@ -6,6 +6,7 @@ import { focusManager, QueryClient, QueryClientProvider } from '@tanstack/react-
 import { createRoot } from 'react-dom/client';
 import { App } from './App';
 import { CfError } from './lib/api';
+import { movePages } from './lib/motion';
 import { watchTheme } from './lib/theme';
 import { ConfirmHost } from './ui/kit';
 import { SettingsHost } from './ui/settings';
@@ -15,6 +16,8 @@ const client = new QueryClient({
   defaultOptions: {
     queries: {
       staleTime: 30_000,
+      // A page that was open in the last half hour is there at once, and only what changed is drawn again.
+      gcTime: 30 * 60_000,
       // Only connection problems are worth retrying: a refusal will not change by itself.
       retry: (count, error) => count < 2 && error instanceof CfError && (error.status === 0 || error.status >= 500),
       networkMode: 'always',
@@ -33,6 +36,7 @@ focusManager.setEventListener((check) => {
 });
 
 watchTheme();
+movePages();
 
 createRoot(document.getElementById('root')!).render(
   <QueryClientProvider client={client}>

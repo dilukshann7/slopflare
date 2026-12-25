@@ -1,16 +1,17 @@
 import { ChevronLeft, CircleAlert, CloudOff, Copy, LoaderCircle, Search, X } from 'lucide-react';
-import { cloneElement, createContext, isValidElement, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
+import { cloneElement, createContext, isValidElement, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type PointerEvent, type ReactNode } from 'react';
 import { createPortal, flushSync } from 'react-dom';
-import { SECTIONS } from '../data/resources';
 import { useAccount } from '../lib/account';
 import { bridge, CfError, copy, explain } from '../lib/api';
 import { dropSecondClick, Entered } from '../lib/dialog';
 import { startOf } from '../lib/focus';
 import { dateTime } from '../lib/format';
 import { openLogins } from '../lib/logins';
-import { go, useRoute } from '../lib/route';
+import { visited } from '../lib/pins';
+import { useRoute } from '../lib/route';
 import { permissionName } from '../lib/token';
-import { groupOf } from '../nav';
+import { groupOf, itemOf } from '../nav';
+import { PinButton } from './pin';
 
 export function Button({ kind, busy, children, disabled, className = '', ...rest }: ButtonHTMLAttributes<HTMLButtonElement> & { kind?: 'primary' | 'danger'; busy?: boolean }) {
   return (
@@ -32,18 +33,42 @@ export function IconButton({ label, children, danger, ...rest }: ButtonHTMLAttri
 /** Place in the header where the current page puts its title and buttons. */
 export const HeroSlot = createContext<HTMLElement | null>(null);
 
-export function Page({ title, sub, back, actions, children }: { title: ReactNode; sub?: ReactNode; back?: { label: string; onClick: () => void }; actions?: ReactNode; children: ReactNode }) {
+/** A line in the header has no room for more, so a long text shows itself in full under the mouse. */
+const inFull = (e: PointerEvent<HTMLElement>) => { const { currentTarget: line } = e; line.title = line.scrollWidth > line.clientWidth ? (line.textContent ?? '') : ''; };
+
+interface PageProps {
+  /** An empty one still loads. */
+  title?: ReactNode;
+  /** For quick access, if the title is not plain text. */
+  name?: string;
+  /** One line. Without it, a product says what it is for. */
+  sub?: ReactNode;
+  back?: { label: string; onClick: () => void };
+  /** In place of the area, above the title. */
+  above?: string;
+  actions?: ReactNode;
+  /** The name of the open tab, if the address has one. */
+  part?: string;
+  children: ReactNode;
+}
+
+/** The header has the same height and the same places on every page, whatever a page puts into it. */
+export function Page({ title, name = typeof title === 'string' ? title.trim() : '', sub, back, above, actions, part, children }: PageProps) {
   const slot = useContext(HeroSlot);
+  const account = useAccount();
+  const to = useRoute(), [page] = to;
+  const group = groupOf(page), product = itemOf(page);
+  const line = sub ?? (back ? undefined : product?.about);
+  const pin = name && product && page !== 'home' ? (back ? { name, to, note: part } : { name: part ?? name, to }) : undefined;
+  const place = pin && account.id && JSON.stringify(pin);
+  useEffect(() => { if (place) visited(account.id, pin!); }, [account.id, place]);
   const head = (
     <div className="page-head">
       <div className="grow">
-        {back && (
-          <button className="crumb" onClick={back.onClick}>
-            <ChevronLeft size={14} /> {back.label}
-          </button>
-        )}
-        <h1 className="break">{title}</h1>
-        {sub && <div className="sub">{sub}</div>}
+        {back ? <button className="crumb" onClick={back.onClick}><ChevronLeft size={14} /> <span className="truncate">{back.label}</span></button>
+          : <span className="crumb"><span className="truncate">{above ?? (group.items.length > 1 ? group.label : account.name)}</span></span>}
+        <div className="page-title"><h1 className="truncate" onPointerEnter={inFull}>{title ?? '\u00a0'}</h1>{pin && <PinButton pin={pin} />}</div>
+        <div className="sub" onPointerEnter={inFull}>{line}</div>
       </div>
       {actions && <div className="actions">{actions}</div>}
     </div>
@@ -51,27 +76,8 @@ export function Page({ title, sub, back, actions, children }: { title: ReactNode
   return (
     <>
       {slot && createPortal(head, slot)}
-      <div className="page">
-        <SubNav />
-        {children}
-      </div>
+      <div className="page">{children}</div>
     </>
-  );
-}
-
-/** The products of the current area. Hidden while one item is open, where the back link takes over. */
-function SubNav() {
-  const [page, item] = useRoute();
-  const group = groupOf(page);
-  if (group.items.length < 2 || (item && !SECTIONS[page])) return null;
-  return (
-    <nav className="subnav" aria-label={group.label}>
-      {group.items.map(({ id, label, icon: Icon }) => (
-        <button key={id} className="tab" aria-current={page === id ? 'page' : undefined} onClick={() => go(id)}>
-          <Icon size={15} /> {label}
-        </button>
-      ))}
-    </nav>
   );
 }
 
@@ -223,17 +229,31 @@ export function StaleNote({ query: { data, error, dataUpdatedAt, isRefetchError,
   );
 }
 
+/** What takes the place of the grey bars comes in softly. */
+function softly(bars: HTMLElement | null) {
+  if (!bars) return;
+  const { parentElement: parent, previousSibling: before, nextSibling: after } = bars;
+  return () => {
+    // React has not put the new parts in yet.
+    queueMicrotask(() => {
+      if (!parent?.isConnected || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+      for (let node = before ? before.nextSibling : parent.firstChild; node && node !== after; node = node.nextSibling) if (node instanceof HTMLElement) node.animate([{ opacity: 0, transform: 'translateY(5px)' }, {}], { duration: 220, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)' });
+    });
+  };
+}
+
+/** Grey bars until something arrives. */
+const Loading = ({ rows }: { rows: number }) => (
+  <div ref={softly} className="loading" role="status" aria-label="Loading">
+    {Array.from({ length: rows }, (_, i) => <i key={i} style={{ width: `${92 - ((i * 17) % 45)}%` }} />)}
+  </div>
+);
+
 /** Shows a query's loading, error and loaded states. */
 export function Async<T>({ query, children, rows = 4, bare, needs }: { query: QueryLike<T>; children: (data: T) => ReactNode; rows?: number; bare?: boolean; needs?: string }) {
   if (query.data !== undefined) return <><StaleNote query={query} bare={bare} /><div className={query.isPlaceholderData ? 'stale' : ''}>{children(query.data)}</div></>;
   if (query.error) return <ErrorBox error={query.error} retry={() => query.refetch()} bare={bare} needs={needs} />;
-  return (
-    <div className="loading" role="status" aria-label="Loading">
-      {Array.from({ length: rows }, (_, i) => (
-        <i key={i} style={{ width: `${92 - ((i * 17) % 45)}%` }} />
-      ))}
-    </div>
-  );
+  return <Loading rows={rows} />;
 }
 
 export function CopyButton({ text, label = 'Copy', secret }: { text: string; label?: string; /** Keeps it out of the clipboard history. */ secret?: boolean }) {

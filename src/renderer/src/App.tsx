@@ -1,11 +1,12 @@
-import { useIsFetching, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
 import { Info, RefreshCw, Search } from 'lucide-react';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { AuthStatus } from '../../shared/types';
 import { SECTIONS } from './data/resources';
 import { AccountContext, AccountsContext, loadAccounts } from './lib/account';
 import { bridge, refreshAll, useApi } from './lib/api';
 import { nameFrom, openLogins, rememberFor } from './lib/logins';
+import { viewOf } from './lib/motion';
 import { go, useRoute } from './lib/route';
 import type { Account } from './lib/types';
 import { groupOf, NAV } from './nav';
@@ -49,7 +50,8 @@ import { Boundary } from './ui/boundary';
 import { HeroArt } from './ui/hero';
 import { Button, Empty, ErrorBox, HeroSlot, IconButton } from './ui/kit';
 import { Logo } from './ui/logo';
-import { useWantedPage } from './ui/background';
+import { Bell, useWantedPage } from './ui/background';
+import { QuickAccess } from './ui/quick';
 import { closeSettings, SettingsButton } from './ui/settings';
 
 export function App() {
@@ -70,11 +72,26 @@ export function App() {
   return <Shell auth={auth} onAuth={setAuth} />;
 }
 
-/** Turns while anything is loading, so that a refresh is visible also when it brings nothing new. */
-function Refresh() {
-  const client = useQueryClient();
-  const busy = useIsFetching() > 0;
-  return <IconButton label="Refresh (F5)" onClick={() => refreshAll(client)}><RefreshCw size={15} className={busy ? 'spin' : undefined} /></IconButton>;
+/** Turns until everything that somebody asked to refresh is new. What the app loads by itself is not worth a look. */
+function Refresh({ turning, onClick }: { turning: boolean; onClick: () => void }) {
+  return <IconButton label="Refresh (F5)" onClick={onClick}><RefreshCw size={15} className={turning ? 'spin' : undefined} /></IconButton>;
+}
+
+/** The products of the current area. They stay while an item is open, so that nothing jumps, and the next product is one click away. */
+function SubNav({ page }: { page: string }) {
+  const group = groupOf(page);
+  if (group.items.length < 2) return null;
+  return (
+    <div className="subnav-bar">
+      <nav key={group.id} className="subnav" aria-label={group.label}>
+        {group.items.map(({ id, label, icon: Icon }) => (
+          <button key={id} className="tab" aria-current={page === id ? 'page' : undefined} onClick={() => go(id)}>
+            <Icon size={15} /> {label}
+          </button>
+        ))}
+      </nav>
+    </div>
+  );
 }
 
 function Shell({ auth, onAuth }: { auth: AuthStatus; onAuth: (status: AuthStatus) => void }) {
@@ -88,12 +105,11 @@ function Shell({ auth, onAuth }: { auth: AuthStatus; onAuth: (status: AuthStatus
   /** Where the focus was before the search opened. */
   const opener = useRef<{ element: Element | null; hash: string }>(null);
   const [slot, setSlot] = useState<HTMLElement | null>(null);
-  const [page, ...rest] = useRoute();
-  const where = [page, ...rest].join('/');
-  // An item opened from far down a list would otherwise start there, because both share one scrolling area.
-  useLayoutEffect(() => { document.querySelector('.main')?.scrollTo(0, 0); }, [where]);
+  const route = useRoute(), [page, ...rest] = route;
   const listed = (id: string | null) => accounts.data?.find((a) => a.id === id);
   const account = used ? (listed(used.id) ?? used) : (listed(localStorage.getItem('account')) ?? accounts.data?.[0]);
+  // An item opened from far down a list would otherwise start there, because both share one scrolling area.
+  useLayoutEffect(() => { document.querySelector('.main')?.scrollTo(0, 0); }, [account?.id, route.join('/')]);
   const choices = accounts.data && account && !listed(account.id) ? [account, ...accounts.data] : (accounts.data ?? []);
   useEffect(() => {
     if (!used && account) setUsed(account);
@@ -107,6 +123,13 @@ function Shell({ auth, onAuth }: { auth: AuthStatus; onAuth: (status: AuthStatus
     setPalette(false);
     setMenus((n) => n + 1);
   });
+
+  const [turning, setTurning] = useState(0);
+  const refresh = () => {
+    setTurning((n) => n + 1);
+    // A short turn would look like a mistake.
+    void Promise.allSettled([refreshAll(client), new Promise((done) => setTimeout(done, 600))]).then(() => setTurning((n) => n - 1));
+  };
 
   const openPalette = () => {
     opener.current = { element: document.activeElement, hash: location.hash };
@@ -128,7 +151,7 @@ function Shell({ auth, onAuth }: { auth: AuthStatus; onAuth: (status: AuthStatus
       }
       if (e.key === 'F5' || (e.ctrlKey && e.key.toLowerCase() === 'r')) {
         e.preventDefault();
-        void refreshAll(client);
+        refresh();
       }
     };
     window.addEventListener('keydown', onKey);
@@ -165,7 +188,9 @@ function Shell({ auth, onAuth }: { auth: AuthStatus; onAuth: (status: AuthStatus
             </select>
           )}
           <SettingsButton />
-          <Refresh />
+          {account && <Bell />}
+          {account && <QuickAccess account={account.id} route={route} />}
+          <Refresh turning={turning > 0} onClick={refresh} />
           <LoginMenu key={menus} auth={auth} onChange={onAuth} />
         </div>
         <div className="hero-slot" ref={setSlot} />
@@ -181,8 +206,9 @@ function Shell({ auth, onAuth }: { auth: AuthStatus; onAuth: (status: AuthStatus
         </div>
       </header>
 
+      <SubNav page={page} />
       <HeroSlot.Provider value={slot}>
-        <main className="main" key={`${account?.id}/${page}/${rest[0] ?? ''}`}>
+        <main className="main">
           {accounts.error && !accounts.data ? (
             <div className="page"><ErrorBox error={accounts.error} retry={() => accounts.refetch()} bare /></div>
           ) : accounts.data && !account ? (
@@ -198,7 +224,7 @@ function Shell({ auth, onAuth }: { auth: AuthStatus; onAuth: (status: AuthStatus
               <AccountContext.Provider value={account}>
                 {accounts.data && !listed(account.id) && <div className="page account-gone"><div className="note-box" role="status"><Info size={16} /><div>Your API token no longer lists the account {account.name}. It may have lost access to it. {accounts.data.length > 0 && 'You can choose another account at the top.'}</div></div></div>}
                 <Boundary route={[account.id, page, ...rest].join('/')} onCrash={() => setPalette(false)} onReset={() => client.removeQueries({ type: 'inactive' })}>
-                  <Content page={page} rest={rest} />
+                  <Fragment key={`${account.id}/${viewOf(route)}`}><Content page={page} rest={rest} /></Fragment>
                   {palette && <Palette onClose={() => setPalette(false)} />}
                 </Boundary>
               </AccountContext.Provider>
@@ -211,7 +237,7 @@ function Shell({ auth, onAuth }: { auth: AuthStatus; onAuth: (status: AuthStatus
 }
 
 function Content({ page, rest }: { page: string; rest: string[] }) {
-  const [id, tab, sub] = rest;
+  const [id, tab, sub, more] = rest;
   if (page === 'workflows' && tab) return <WorkflowPage name={tab} run={sub} />;
   if (page === 'platforms' && tab) return <PlatformPage namespace={tab} worker={sub} />;
   if (page === 'containers' && id === 'containers' && tab) return <ContainerPage id={tab} />;
@@ -224,7 +250,7 @@ function Content({ page, rest }: { page: string; rest: string[] }) {
   if (page === 'members') return <Members tab={id} id={tab} />;
   if (page === 'email-security') return <EmailSecurity tab={id} />;
   if (page === 'access' && (id === 'block-pages' || id === 'users') && tab) return <AccessItem part={id} id={tab} />;
-  if (SECTIONS[page]) return <Section page={page} tab={id} child={tab} />;
+  if (SECTIONS[page]) return <Section page={page} tab={id} child={tab} sub={sub} more={more} />;
   switch (page) {
     case 'zones':
       return id ? <ZonePage zoneId={id} tab={tab} sub={sub} /> : <Domains />;

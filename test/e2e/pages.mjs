@@ -42,6 +42,12 @@ function inspect() {
   const out = [], main = document.querySelector('.main'), edge = main.getBoundingClientRect().left + main.clientWidth;
   const text = (e) => (e.textContent ?? '').replace(/\s+/g, ' ').trim().slice(0, 60);
   const shown = (e) => e.checkVisibility() && e.getClientRects().length > 0;
+  // The header is the same on every page, and is never made anew.
+  const hero = document.querySelector('.hero'), height = hero.getBoundingClientRect().height, right = innerHeight > 720 ? 202 : 188;
+  if (Math.abs(height - right) > 0.5) out.push(`the header is ${height}px high, not ${right}px`);
+  if ((window.firstHero ??= hero) !== hero || (window.firstMain ??= main) !== main) out.push('the header or the frame of the page was made anew');
+  const actions = document.querySelector('.page-head .actions')?.getBoundingClientRect(), bar = document.querySelector('.hero-bar').getBoundingClientRect();
+  if (actions && actions.top < bar.bottom - 1) out.push(`the buttons in the header take ${Math.round(actions.height)}px, more than there is`);
   if (main.scrollWidth > main.clientWidth + 1) out.push(`the page scrolls sideways by ${main.scrollWidth - main.clientWidth}px`);
   for (const e of document.querySelectorAll('.table-wrap, .hero-tabs, .hero-foot, .hero-bar, .subnav, .tabs, .segmented, .card, .card-head, .card-body, .btn, .tab')) {
     if (shown(e) && e.scrollWidth > e.clientWidth + 2 && !['hidden', 'clip'].includes(getComputedStyle(e).overflowX)) out.push(`${e.className} is ${e.scrollWidth - e.clientWidth}px wider than its box: "${text(e)}"`);
@@ -62,7 +68,7 @@ async function settle(ui) {
   let calls = -1;
   for (const end = Date.now() + 5000; Date.now() < end; await page.waitForTimeout(70)) {
     const busy = await page.locator('.loading').count();
-    if (!busy && calls === mock.log.length) return [];
+    if (!busy && calls === mock.log.length && !(await page.evaluate(() => document.documentElement.dataset.way))) return [];
     calls = mock.log.length;
   }
   return ['still loading after 5 seconds'];
