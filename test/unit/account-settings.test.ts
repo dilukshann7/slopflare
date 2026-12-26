@@ -77,7 +77,25 @@ describe('invitations', () => {
     const after = (await people()).filter((m) => m.email === before.email);
     expect(after).toHaveLength(1);
     expect(rights(after[0].policies)).toEqual(had);
-    expect(mock.log.filter((r) => r.method !== 'GET').map((r) => r.method)).toEqual(['DELETE', 'POST']);
+    expect(mock.log.filter((r) => r.method !== 'GET').map((r) => [r.method, r.path.replace(/^.*\/(members|user_groups)\/\w+/, '$1')])).toEqual([['DELETE', 'members'], ['POST', expect.stringMatching(/members$/)], ['POST', 'user_groups/members']]);
+  });
+  it('are sent again into the same groups, however many there are', async () => {
+    const open = (await people()).find((m) => m.status === 'pending')!, state = mock.db.iam, groups = mock.db.products.get('iam/user_groups');
+    // More groups than the page looks through, and the person is in the first and in the last one.
+    for (let i = 0; i < 30; i++) groups.push({ id: `${i}`.padStart(32, 'e'), name: `Team ${i}` });
+    const [first, last] = [groups[0], groups.at(-1)], inside = (group: Row): string[] => state.people[group.id];
+    state.people[first.id] = [...(state.people[first.id] ?? []), open.email];
+    state.people[last.id] = [open.email];
+    await save.inviteAgain(id, open.id, 'Account Settings');
+    expect([inside(first).includes(open.email), inside(last)]).toEqual([true, [open.email]]);
+    // A group that refuses the new invitation is named, because nobody would notice otherwise.
+    state.closed = last.id;
+    await expect(save.inviteAgain(id, (await people()).find((m) => m.email === open.email)!.id, 'Account Settings')).rejects.toThrow(`is no longer in the group ${last.name}. Add`);
+    expect([inside(first).includes(open.email), inside(last)]).toEqual([true, []]);
+    state.noPeople = true;
+    mock.log.length = 0;
+    await expect(save.inviteAgain(id, (await people()).find((m) => m.email === open.email)!.id, 'Account Settings')).rejects.toThrow('nothing was changed');
+    expect(mock.log.some((r) => r.method !== 'GET')).toBe(false);
   });
   it('are not taken back from somebody who has joined, or whose rights cannot be read', async () => {
     const list = mock.db.products.get('members'), member = list.find((m: Row) => m.status === 'accepted'), open = list.find((m: Row) => m.status === 'pending');
@@ -89,6 +107,6 @@ describe('invitations', () => {
   it('say it when the old one is gone and the new one failed', async () => {
     const open = mock.db.products.get('members').find((m: Row) => m.status === 'pending');
     mock.db.iam.refuse = true;
-    await expect(save.inviteAgain(id, open.id, 'Account Settings')).rejects.toThrow(/was taken back, but the new one could not be sent\. Invite sam@example\.net once more\..*made-up refusal/);
+    await expect(save.inviteAgain(id, open.id, 'Account Settings')).rejects.toThrow(/was taken back, but the new one could not be sent\. Invite sam@example\.net once more, and add this person to Web team\..*made-up refusal/);
   });
 });

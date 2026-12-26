@@ -37,7 +37,7 @@ function AccountPart() {
   /** Reads the account again, because Cloudflare replaces its settings as a whole. */
   const write = async (from: AccountDetails, change: AccountChange) => {
     const now = await get<AccountDetails>(path);
-    if (changedMeanwhile(from, now, change)) throw new Error('This was changed elsewhere after you opened it. Look at the new value, and then try once more.');
+    if (changedMeanwhile(from, now, change)) throw new Error(`This was changed elsewhere after you opened it, so nothing was saved. ${change.enforce_twofactor === undefined ? 'Close this window and open it again to see the new value.' : 'It is loaded again, so look at it first.'}`);
     const { result } = await call<AccountDetails | null>({ method: 'PUT', path, body: accountBody(now, change) });
     if (!accountSaved(result, change)) throw new Error('Cloudflare answered, but kept the old value. Your role in this account may not allow the change.');
   };
@@ -147,7 +147,11 @@ function ProfileDialog({ old: given, refresh, onClose }: { old: Profile; refresh
   const input = (key: keyof Profile, label: string, hint?: string) => <Field label={label} hint={hint}><input value={form[key]} maxLength={LIMITS[key]} spellCheck={false} onChange={(e) => setForm((f) => ({ ...f, [key]: e.target.value }))} /></Field>;
   const code = form.country.trim();
   return (
-    <EditDialog title="Edit your profile" action="Save" needs="User Details" success="Profile saved" refresh={refresh} onClose={onClose} problem={() => null} body={() => profileBody(form, old)} save={(body) => call({ method: 'PATCH', path: '/user', body })}>
+    <EditDialog title="Edit your profile" action="Save" needs="User Details" success="Profile saved" refresh={refresh} onClose={onClose} problem={() => null} body={() => profileBody(form, old)} save={async (body) => {
+      const now = profileOf(await get<User>('/user'));
+      if ((Object.keys(body) as (keyof Profile)[]).some((k) => now[k] !== old[k])) throw new Error('Your profile was changed elsewhere after you opened this, so nothing was saved. Close this window and open it again to see the new values.');
+      await call({ method: 'PATCH', path: '/user', body });
+    }}>
       <div className="mv-pair">{input('first_name', 'First name')}{input('last_name', 'Last name')}</div>
       {input('telephone', 'Phone')}
       <div className="mv-pair">{input('country', 'Country', /^[A-Z]{2}$/.test(code) ? country(code) : 'Two capital letters, such as DE or LK')}{input('zipcode', 'Postal code')}</div>

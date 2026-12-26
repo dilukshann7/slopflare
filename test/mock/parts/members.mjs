@@ -33,7 +33,7 @@ export default async function ({ is, A, body, db, ok, fail, paged, hex, daysAgo 
     if (s.refuse) return no(400, 1001, 'Invalid request: this is a made-up refusal.');
     try {
       const policies = take(body.policies ?? everywhere(body.roles));
-      const made = { id: hex(`member ${body.email}`), email: body.email, status: 'pending', roles: [], user: { email: body.email } };
+      const made = { id: hex(`member ${body.email} ${++s.made}`), email: body.email, status: 'pending', roles: [], user: { email: body.email } };
       members().push(made);
       return store(made, policies);
     } catch (e) { return no(400, 1001, e.message); }
@@ -42,7 +42,12 @@ export default async function ({ is, A, body, db, ok, fail, paged, hex, daysAgo 
     const at = members().findIndex((x) => x.id === m[3]);
     if (at < 0) return no(404, 1003, 'Member not found for account');
     if (m[1] === 'GET') return done(members()[at]);
-    if (m[1] === 'DELETE') { members().splice(at, 1); return done({ id: m[3] }); }
+    if (m[1] === 'DELETE') {
+      const [gone] = members().splice(at, 1);
+      // Groups hold the ID of a membership. The same person gets another one later, and is in no group then.
+      for (const [id, people] of Object.entries(s.people)) s.people[id] = people.filter((x) => x !== gone.email);
+      return done({ id: m[3] });
+    }
     if (s.refuse) return no(400, 1001, 'Invalid request: this is a made-up refusal.');
     // Roles without policies count for the whole account.
     try { return store(members()[at], take(body.policies ?? everywhere(body.roles))); } catch (e) { return no(400, 1001, e.message); }
@@ -83,6 +88,7 @@ export default async function ({ is, A, body, db, ok, fail, paged, hex, daysAgo 
     if (s.noPeople) return no(403, 10000, 'Authentication error');
     if (!teams().some((x) => x.id === m[3])) return no(404, 1003, 'User group not found');
     const people = (s.people[m[3]] ??= []);
+    if (m[1] === 'POST' && s.closed === m[3]) return no(403, 10000, 'Authentication error');
     if (m[1] === 'POST') for (const { id } of body) { const found = members().find((x) => x.id === id); if (found && !people.includes(found.email)) people.push(found.email); }
     paged(members().filter((x) => people.includes(x.email)).map(short));
     return true;

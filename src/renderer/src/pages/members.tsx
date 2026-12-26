@@ -1,8 +1,9 @@
 import { ArrowUpRight, Info, LoaderCircle, Pencil, Plus, Send, Trash2, TriangleAlert, UserPlus } from 'lucide-react';
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useId, useState, type ReactNode } from 'react';
 import { SECTIONS } from '../data/resources';
 import { useAccount, useZones } from '../lib/account';
 import { bridge, call, enc, get, getAll, useAction, useApi } from '../lib/api';
+import { useHere } from '../lib/careful';
 import { explain } from '../lib/errors';
 import { num } from '../lib/format';
 import { leave } from '../lib/leave';
@@ -27,7 +28,7 @@ export function Members({ tab, id }: { tab?: string; id?: string }) {
   if (id && tab === teamList.id) return <TeamPage key={id} id={id} />;
   const shown = TABS.some(([t]) => t === tab) ? tab! : memberList.id;
   return (
-    <Page title="Members" actions={<OpenMembers />}>
+    <Page title="Members" part={shown === memberList.id ? undefined : TABS.find(([t]) => t === shown)![1]} actions={<OpenMembers />}>
       <Segmented label="Show" value={shown} onChange={(t) => go(PAGE, t)} options={TABS} />
       {shown === 'domain-groups' ? <DomainGroups /> : <ResourceCard key={shown} def={shown === teamList.id ? teamList : memberList} toolbar={shown === memberList.id && <InviteButton />} place={[PAGE, shown]} />}
     </Page>
@@ -64,16 +65,6 @@ const useMe = () => useApi(['me'], () => get<{ id?: string; email?: string }>('/
 function usePeople(teams?: string[]) {
   const account = useAccount();
   return useApi(['member-access', account.id, 'people', ...(teams ?? [])], () => loadPeople(account.id, teams!), { enabled: !!teams });
-}
-
-/** False once the window is closed, so that no question appears afterwards. */
-function useHere() {
-  const here = useRef(true);
-  useEffect(() => {
-    here.current = true;
-    return () => { here.current = false; };
-  }, []);
-  return here;
 }
 
 function useNames(known: Known | undefined) {
@@ -125,7 +116,7 @@ function MemberPage({ id }: { id: string }) {
   const remove = useAction(() => call({ method: 'DELETE', path }), { success: 'Member removed', refresh: stale, needs: NEEDS, onDone: () => leave([PAGE, memberList.id, id], PAGE, memberList.id) });
   const again = useAction(() => inviteAgain(account.id, id, NEEDS), { success: 'Invitation sent again', refresh: stale, needs: NEEDS, onDone: () => leave([PAGE, memberList.id, id], PAGE, memberList.id) });
   const askAgain = async () => {
-    if (await ask({ title: `Invite ${email} again?`, body: 'Slopflare takes the open invitation back and sends a new one with the same rights. The link in the old email may stop working.', action: 'Invite again', safe: true })) again.mutate();
+    if (await ask({ title: `Invite ${email} again?`, body: 'Slopflare takes the open invitation back and sends a new one with the same rights and groups. The link in the old email may stop working.', action: 'Invite again', safe: true })) again.mutate();
   };
   // Another person who can manage people is in the list of members already, whatever is known about the groups.
   const only = around ? around.only : member && all.data?.some((m) => m.id !== member.id && m.status === 'accepted' && givesOwner(m.policies)) ? false : undefined;
@@ -476,8 +467,8 @@ function DomainGroupDialog({ group, taken, onClose }: { group?: DomainGroup; tak
       if (!saved || saved.all || !sameSet(saved.zones, chosen)) throw new Error('Slopflare could not confirm that Cloudflare saved exactly these domains. Look at the group in the list before you use it.');
     };
     if (!group) return send('POST', path);
-    const now = placeOf(await get<ResourceGroup>(`${path}/${enc(group.id)}`), account.id);
-    if (!now || now.all || !sameSet(now.zones, group.zones)) throw new Error('This group was changed elsewhere after you opened it. Close this window and open it again, so that the other change is not lost.');
+    const saved = await get<ResourceGroup>(`${path}/${enc(group.id)}`), now = placeOf(saved, account.id);
+    if (!now || now.all || !sameSet(now.zones, group.zones) || (saved.name || saved.id) !== group.name) throw new Error('This group was changed elsewhere after you opened it. Close this window and open it again, so that the other change is not lost.');
     return send('PUT', `${path}/${enc(group.id)}`);
   }, { success: group ? 'Changes saved' : 'Domain group added', refresh: useStale(), needs: NEEDS, inline: true, onDone: onClose });
   const known = new Map((zones.data ?? []).map((z) => [z.id, z.name]));
