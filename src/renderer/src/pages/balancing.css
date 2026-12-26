@@ -1,0 +1,43 @@
+/* Load balancing, health checks and waiting rooms. */
+.lb-picker { display: flex; flex-direction: column; gap: 2px; padding: 5px; border: 1px solid var(--field-line); border-radius: 11px; }
+.lb-picker > div { display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 2px 0 6px; border-radius: 8px; }
+.lb-picker > div:hover { background: var(--raised); }
+.lb-picker .icon-btn { margin: 0 -4px; }
+.lb-picker input:not([type='checkbox']) { width: 64px; min-height: 28px; padding: 2px 8px; text-align: right; }
+.lb-picker > select { width: 100%; min-height: 32px; border-color: transparent; color: var(--ink-2); }
+.lb-picker > .hint { padding: 6px; }
+.lb-place { display: inline-grid; place-items: center; flex: none; width: 22px; height: 22px; border-radius: 50%; background: var(--hover); color: var(--ink-2); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+
+/* The pools of a balancer, and who gets the visitors now. */
+.lb-pools { margin: 0; padding: 0 20px 12px; list-style: none; }
+.lb-pools li { display: grid; grid-template-columns: 22px minmax(0, 1fr) minmax(104px, auto) 116px; align-items: center; gap: 4px 14px; padding: 11px 0; border-bottom: 1px solid var(--line); }
+.lb-pools li:last-child { border-bottom: 0; }
+.lb-pools p { color: var(--ink-2); font-size: 13px; }
+.lb-pools .lb-now { color: var(--accent-ink); font-weight: 500; }
+.lb-share { display: flex; align-items: center; justify-content: flex-end; gap: 10px; font-variant-numeric: tabular-nums; }
+.lb-share > span:last-child { min-width: 40px; }
+.lb-share > span:first-child { width: 54px; height: 6px; border-radius: 99px; background: var(--series-rest); overflow: hidden; }
+.lb-share i { display: block; height: 100%; border-radius: 99px; background: var(--series-1); transition: width 320ms ease; }
+
+/* A log of what changed. */
+.lb-log td { vertical-align: top; }
+.lb-log td:first-child { width: 1px; white-space: nowrap; }
+.lb-log .badge { margin-top: 1px; }
+.lb-find { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.lb-find select { min-height: 34px; max-width: 240px; padding: 0 12px; border-radius: 99px; font-size: 13px; }
+.lb-find .end { margin-left: auto; }
+.lb-week { display: inline-flex; align-items: center; gap: 4px; }
+.lb-week span { min-width: 158px; text-align: center; font-variant-numeric: tabular-nums; }
+
+/* The steps of one test of a server, one after the other. */
+.lb-phases { display: grid; grid-template-columns: max-content minmax(120px, 1fr) max-content; align-items: center; gap: 7px 14px; font-size: 13px; }
+.lb-phases > span:nth-child(3n + 2) { position: relative; height: 10px; border-radius: 4px; background: var(--raised); }
+.lb-phases i { position: absolute; inset-block: 0; min-width: 2px; border-radius: 4px; background: var(--series-1); }
+
+/* Forms with more fields than fit at first. */
+.lb-more { display: flex; flex-direction: column; gap: 14px; }
+.lb-regions { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 0 10px; padding: 5px; border: 1px solid var(--field-line); border-radius: 11px; }
+.lb-try { display: flex; flex-direction: column; gap: 10px; }
+.lb-try .row { align-items: flex-end; }
+.lb-state { display: flex; align-items: center; gap: 8px; min-height: 22px; }
+.lb-html textarea { min-height: 260px; }
