@@ -1,6 +1,7 @@
 // Opens every page, product, tab and part of the app in two window sizes and fails on anything that
 // looks broken. Usage: npm run build && npm run test:pages [-- --build <main.js>] [text in the route ...]
 // Pictures: test/e2e/shots/page-<route>-<width>.jpg
+import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { SECTIONS } from '../../src/renderer/src/data/resources.ts';
 import { getPath } from '../../src/renderer/src/lib/resource.ts';
@@ -199,7 +200,9 @@ await Promise.all(Array.from({ length: Math.min(APPS, queue.length) }, async () 
       await Promise.race([closed, new Promise((resolve) => late.addEventListener('abort', resolve, { once: true }))]);
       if (!late.aborted) continue;
       report('end', [`the app did not close within 10 seconds, at ${where}`]);
-      each.app.process().kill();
+      // On Windows, the window itself is a child of this process and would stay open alone.
+      if (process.platform === 'win32') spawnSync('taskkill', ['/PID', String(each.app.process().pid), '/T', '/F']);
+      else each.app.process().kill();
     }
   }
 }));
