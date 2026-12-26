@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  chartQuery, condition, daysUntil, entryOf, eventsQuery, extras, filterFields, filterValue, flat, frameOf, frameProblem, groupLabel, groupQuery, groupsOf, isEmpty, limitNote, marksOf, millis, momentNames, NOTHING, openSteps, pointsOf, runQuery, runsOf, spanLabel, stackOnly, stacksOf, startLabel, startOf, stepOf, stepsOf, ticksOf, took,
+  chartQuery, condition, daysUntil, entryOf, eventsQuery, extras, filterFields, filterValue, flat, frameOf, frameProblem, groupLabel, groupQuery, groupsOf, isEmpty, limitNote, lineTime, marksOf, millis, momentNames, NOTHING, openSteps, pointsOf, runQuery, runsOf, spanLabel, stackOnly, stacksOf, startLabel, startOf, stepOf, stepsOf, ticksOf, took,
   tracesQuery, usageOf, utc, type Look, type TelemetryEvent, type UsageLimit,
 } from '../../src/renderer/src/lib/observability';
 
@@ -20,6 +20,12 @@ describe('time', () => {
     expect([spanLabel({ from: morning, to: morning + HOUR }).split(',').length, spanLabel({ from: morning, to: morning + 30 * HOUR }).split(',').length]).toEqual([2, 3]);
   });
 
+  it('writes the time of a line like the names below the chart', () => {
+    const at = Date.parse('2026-12-26T14:33:28Z'), day = [at, at + 86_400_000];
+    expect(lineTime(at)).toBe(momentNames([at, at + 1000])[0]);
+    // Below a chart of several days, the seconds are missing.
+    expect(lineTime(at, true).split(', ')[0]).toBe(momentNames(day)[0].split(', ')[0]);
+  });
   it('says what is wrong with a range', () => {
     expect(frameProblem(day, NOW)).toBeNull();
     expect(frameProblem({ from: NaN, to: NOW }, NOW)).toContain('both');

@@ -269,10 +269,10 @@ export function graphql(text, variables, db) {
   const list = (key, rows) => rows.map(([value, requests]) => ({ dimensions: { [key]: value }, sum: { requests: Math.round((requests * count) / 24) } }));
   return { viewer: { accounts: [!first ? { hours: [], total: [], codes: [], kinds: [], versions: [], hosts: [] } : {
     hours: Array.from({ length: count }, (_, i) => i).filter((i) => i % 11 !== 3).map((i) => ({ dimensions: { datetimeHour: iso(start + i * HOUR) }, quantiles: quantiles(i) })),
-    total: [{ quantiles: { wallTimeP50: 41_300, wallTimeP99: 712_000, memoryUsageBytesP50: 21_400_000, memoryUsageBytesP99: 58_700_000 } }],
+    total: [{ sum: { requests: Math.round((19_360 * count) / 24) }, quantiles: { wallTimeP50: 41_300, wallTimeP99: 712_000, memoryUsageBytesP50: 21_400_000, memoryUsageBytesP99: 58_700_000 } }],
     codes: list('httpResponseStatus', [[200, 15_120], [201, 2010], [404, 911], [0, 840], [302, 402], [500, 61], [503, 22]]),
     kinds: list('eventType', [['fetch', 18_400], ['queue', 720], ['scheduled', 1]]),
-    versions: [[VERSIONS[0].id, 0.71, 0.0021, 1810, 39_000], [VERSIONS[1].id, 0.29, 0.0094, 2140, 46_500]].map(([scriptVersion, part, errors, cpuTimeP50, wallTimeP50]) => { const requests = Math.round((19_360 * count * part) / 24); return { dimensions: { scriptVersion }, sum: { requests, errors: Math.round(requests * errors) }, quantiles: { cpuTimeP50, wallTimeP50 } }; }),
+    versions: (db.manyVersions ? Array.from({ length: db.manyVersions }, (_, i) => [hash(`version ${i}`), 1 / db.manyVersions, 0, 1810, 39_000]) : [[VERSIONS[0].id, 0.71, 0.0021, 1810, 39_000], [VERSIONS[1].id, 0.29, 0.0094, 2140, 46_500]]).slice(0, Number(/versions: \w+\(limit: (\d+)/.exec(text)?.[1] ?? 100)).map(([scriptVersion, part, errors, cpuTimeP50, wallTimeP50]) => { const requests = Math.round((19_360 * count * part) / 24); return { dimensions: { scriptVersion }, sum: { requests, errors: Math.round(requests * errors) }, quantiles: { cpuTimeP50, wallTimeP50 } }; }),
     hosts: [['pay.example.net', 2010, 171_000, 1_160_000], ['search.internal.example.com', 1320, 24_000, 96_000], ['hooks.example.org', 204, 88_000, 402_000]].map(([hostname, subrequests, timeToResponseUsP50, timeToResponseUsP99]) => ({ dimensions: { hostname }, sum: { subrequests: Math.round((subrequests * count) / 24) }, quantiles: { timeToResponseUsP50, timeToResponseUsP99 } })),
   }] } };
 }

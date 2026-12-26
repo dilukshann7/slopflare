@@ -27,6 +27,8 @@ export function pointsOf(frame: Frame, step = stepOf(frame)): number[] {
 }
 
 const clock = (t: number, seconds: boolean) => new Date(t).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', ...(seconds ? { second: '2-digit' } : {}) });
+/** The time of one line, written as below the charts. */
+export const lineTime = (t: number, withDay = false) => `${withDay ? `${new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}, ` : ''}${clock(t, true)}`;
 export function momentNames(points: number[]): string[] {
   const seconds = points.length > 1 && points[1] - points[0] < MINUTE, long = points.at(-1)! - points[0] >= DAY - HOUR;
   return points.map((t) => (long ? `${new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}, ${clock(t, false)}` : clock(t, seconds)));

@@ -6,7 +6,7 @@ import { bridge, call, copy, useApi, type CfError } from '../lib/api';
 import { withFilter, type Filter } from '../lib/filters';
 import { country, dash, num } from '../lib/format';
 import {
-  chartQuery, entryOf, EVENT_PAGE, eventsQuery, extras, GROUP_LIMIT, groupLabel, groupQuery, GROUPS, groupsOf, isEmpty, momentNames, pointsOf, runQuery, runsOf, spanLabel, stacksOf, stepLabel, stepOf, took, filterValue,
+  chartQuery, entryOf, EVENT_PAGE, eventsQuery, extras, GROUP_LIMIT, groupLabel, groupQuery, GROUPS, groupsOf, isEmpty, lineTime, momentNames, pointsOf, runQuery, runsOf, spanLabel, stacksOf, stepLabel, stepOf, took, filterValue,
   type Calculation, type Frame, type Look, type Run, type StackBy, type TelemetryEvent,
 } from '../lib/observability';
 import { total } from '../lib/ranges';
@@ -205,8 +205,6 @@ function Groups({ worker, id, frame, look, onPick }: { worker?: string; id: stri
 
 /* ---------- One request ---------- */
 
-const time = (t: number) => new Date(t).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-const dayTime = (t: number) => `${new Date(t).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}, ${time(t)}`;
 export const Result = ({ failed, outcome }: { failed: boolean; outcome?: string }) => (failed ? <Badge status="failed" label={outcome === 'ok' ? 'Error' : outcomeLabel(outcome) || 'Error'} /> : <span className="muted small">{outcomeLabel(outcome) || dash}</span>);
 
 function Runs({ runs, worker, frame, onFilter }: { runs: Run[]; worker?: string; frame: Frame; onFilter: (filter: Filter) => void }) {
@@ -225,7 +223,7 @@ const RunRow = memo(function RunRow({ run, worker, long, onFilter }: { run: Run;
     <div className="wk-log-item">
       <button type="button" className="wk-log-row" aria-expanded={open} onClick={() => setOpen(!open)}>
         <ChevronRight size={14} />
-        <time>{long ? dayTime(run.time) : time(run.time)}</time>
+        <time>{lineTime(run.time, long)}</time>
         {!worker && <span className="truncate" title={run.worker}>{run.worker ?? dash}</span>}
         <span className="tag plain">{run.kind}</span>
         <span className="what"><span className="mono">{run.what || dash}</span>{run.hint && <small className={run.hint.bad ? 'bad' : ''}>{run.hint.text}</small>}</span>

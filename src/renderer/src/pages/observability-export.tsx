@@ -4,8 +4,11 @@ import { useAccount } from '../lib/account';
 import { bridge, call, enc, getAll, useAction, useApi } from '../lib/api';
 import { datasetOf, headersOf, kindLabel, KINDS, movesAway, nameProblem, PROVIDERS, urlOf, urlProblem, type Header, type Kind } from '../lib/destinations';
 import { ago, dateTime } from '../lib/format';
+import { usePins } from '../lib/pins';
 import { go } from '../lib/route';
+import { useWantedRow } from '../lib/wanted';
 import { ask, Async, Badge, Button, Card, Dialog, Empty, Field, FormError, IconButton, Segmented, Switch } from '../ui/kit';
+import { RowPin } from '../ui/pin';
 import { READ, telemetry, WRITE } from './observability-parts';
 import './observability.css';
 
@@ -20,13 +23,14 @@ export interface Destination {
 }
 
 const keyOf = (account: string) => ['observability-destinations', account];
+async function load(account: string) {
+  const list = await getAll<Omit<Destination, 'configuration'> & { configuration: Omit<Destination['configuration'], 'headers'> & { headers?: Record<string, string | null> } }>(`${telemetry(account)}/destinations`, { perPage: 50 });
+  // The values are keys of other services. Nobody needs to see them, so they are dropped at once.
+  return list.map((d): Destination => ({ ...d, scripts: d.scripts ?? [], configuration: { ...d.configuration, headers: Object.keys(d.configuration.headers ?? {}) } }));
+}
 export function useDestinations() {
   const account = useAccount();
-  return useApi(keyOf(account.id), async () => {
-    const list = await getAll<Omit<Destination, 'configuration'> & { configuration: Omit<Destination['configuration'], 'headers'> & { headers?: Record<string, string | null> } }>(`${telemetry(account.id)}/destinations`, { perPage: 50 });
-    // The values are keys of other services. Nobody needs to see them, so they are dropped at once.
-    return list.map((d): Destination => ({ ...d, scripts: d.scripts ?? [], configuration: { ...d.configuration, headers: Object.keys(d.configuration.headers ?? {}) } }));
-  });
+  return useApi(keyOf(account.id), () => load(account.id));
 }
 
 /** An error counts only if nothing arrived after it. */
@@ -40,7 +44,8 @@ function delivery({ enabled, configuration: { jobStatus: job } }: Destination) {
 export function ExportView() {
   const account = useAccount();
   const query = useDestinations();
-  const [editing, setEditing] = useState<Destination | 'new'>();
+  const [editing, setEditing] = useState<Destination | 'new'>(), pins = usePins(account.id);
+  useWantedRow('export-destinations', { rows: query.data, loading: query.isFetching, idOf: (d) => d.slug, noun: 'destination' }, setEditing);
   const refresh = [keyOf(account.id)], path = `${telemetry(account.id)}/destinations`;
   const turn = useAction(({ slug, enabled }: { slug: string; name: string; enabled: boolean }) => call({ method: 'PATCH', path: `${path}/${enc(slug)}`, body: { enabled } }), { success: ({ name, enabled }) => (enabled ? `${name} is on` : `${name} is paused`), refresh, needs: WRITE });
   const remove = useAction((slug: string) => call({ method: 'DELETE', path: `${path}/${enc(slug)}` }), { success: 'Destination deleted', refresh, needs: WRITE });
@@ -66,7 +71,7 @@ export function ExportView() {
                         <td className="muted"><div className="cell" title={d.scripts.join(', ')}>{d.scripts.length ? d.scripts.join(', ') : <span className="faint">None</span>}</div></td>
                         <td>{delivery(d)}</td>
                         <td><Switch label={`Send to ${d.name}`} checked={d.enabled} disabled={turn.isPending} onChange={(enabled) => turn.mutate({ slug: d.slug, name: d.name, enabled })} /></td>
-                        <td className="end"><IconButton label={`Edit ${d.name}`} onClick={() => setEditing(d)}><Pencil size={14} /></IconButton><IconButton danger label={`Delete ${d.name}`} disabled={remove.isPending} onClick={() => removing(d)}><Trash2 size={14} /></IconButton></td>
+                        <td className="end"><RowPin pin={{ name: d.name, to: ['observability', 'export'], note: 'Export destination', row: { list: 'export-destinations', id: d.slug } }} pins={pins} /><IconButton label={`Edit ${d.name}`} onClick={() => setEditing(d)}><Pencil size={14} /></IconButton><IconButton danger label={`Delete ${d.name}`} disabled={remove.isPending} onClick={() => removing(d)}><Trash2 size={14} /></IconButton></td>
                       </tr>
                     ))}
                   </tbody>
@@ -97,9 +102,14 @@ function DestinationDialog({ old, taken, onClose }: { old?: Destination; taken: 
   const given = headersOf(rows), address = url.trim(), moved = !!old && !urlProblem(address) && movesAway(old.configuration.url, address) && old.configuration.headers.length > 0;
   const wrong = (!old && nameProblem(name.trim(), taken)) || urlProblem(address) || (fresh && given.problem) || (moved && !fresh ? 'This address belongs to another server. Enter its headers too, so that it does not get the keys of the old one.' : null);
   const path = `${telemetry(account.id)}/destinations`;
-  const save = useAction(() => (old
-    ? call({ method: 'PATCH', path: `${path}/${enc(old.slug)}`, body: { enabled: old.enabled, configuration: { type: 'logpush', url: address, headers: fresh ? given.headers : {}, ...(fresh ? { replaceHeaders: true } : {}) } } })
-    : call({ method: 'POST', path, body: { name: name.trim(), enabled: true, configuration: { type: 'logpush', logpushDataset: datasetOf(kind), url: address, headers: given.headers } } })), { success: old ? `${old.name} saved` : `${name.trim()} added`, refresh: [keyOf(account.id)], needs: WRITE, inline: true, onDone: onClose });
+  const save = useAction(async () => {
+    if (!old) return call({ method: 'POST', path, body: { name: name.trim(), enabled: true, configuration: { type: 'logpush', logpushDataset: datasetOf(kind), url: address, headers: given.headers } } });
+    const now = (await load(account.id)).find((d) => d.slug === old.slug), target = (d: Destination) => JSON.stringify([d.configuration.url, [...d.configuration.headers].sort()]);
+    if (!now) throw new Error('This destination was deleted elsewhere, so nothing was saved.');
+    if (target(now) !== target(old)) throw new Error('This destination was changed elsewhere after you opened it, so nothing was saved. Close this window and open it again, so that the other change is not lost.');
+    // Cloudflare always wants to know whether it is on. Somebody could have paused it since.
+    return call({ method: 'PATCH', path: `${path}/${enc(old.slug)}`, body: { enabled: now.enabled, configuration: { type: 'logpush', url: address, headers: fresh ? given.headers : {}, ...(fresh ? { replaceHeaders: true } : {}) } } });
+  }, { success: old ? `${old.name} saved` : `${name.trim()} added`, refresh: [keyOf(account.id)], needs: WRITE, inline: true, onDone: onClose });
   const edit = (i: number, next: Partial<Header>) => setRows(rows.map((r, n) => (n === i ? { ...r, ...next } : r)));
   return (
     <Dialog title={old ? `Edit ${old.name}` : 'Add destination'} onClose={() => { if (!save.isPending) onClose(); }} onSubmit={() => (wrong ? setTried(tried + 1) : save.mutate())} footer={<><Button disabled={save.isPending} onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={save.isPending}>{old ? 'Save' : 'Add destination'}</Button></>}>

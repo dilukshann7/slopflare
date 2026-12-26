@@ -19,6 +19,9 @@ const NEEDS = 'Workers Scripts';
 const PRICES = 'https://developers.cloudflare.com/observability/pricing/';
 const settingsPath = (account: string, name: string) => `/accounts/${account}/workers/scripts/${enc(name)}/script-settings`;
 
+/** 10 GB for a whole month are free. Data stays for 7 days, so these are about 43 GB that come in. */
+const STORING = 'Storing has its own allowance, which is used up at about 43 GB a month. After that, each GB that is kept for a month costs $0.10.';
+
 /* ---------- How much, and of which Worker ---------- */
 
 export type Days = '7' | '30' | '90';
@@ -49,7 +52,7 @@ export function RecordingView({ count }: { count: Days }) {
               <section className="card ob-today">
                 <Tile label="Today" value={plan?.limit.unit === 'events' ? num(todayEvents) : bytes(today)} note={plan ? `of ${plan.limit.unit === 'bytes' ? bytes(plan.limit.daily) : `${num(plan.limit.daily)} events`} a day` : 'Counted in UTC'} />
                 {part !== null && <div className="track" role="img" aria-label={`${Math.round(part)}% of the daily limit`}><i className={part >= 90 ? 'full' : ''} style={{ width: `${part && Math.min(100, Math.max(part, 0.5))}%` }} /></div>}
-                <p className="small muted">{plan?.plan === 'free' ? 'Above the limit, Cloudflare records nothing until midnight UTC. On this plan it never costs money.' : '50 GB a month are included in Workers Paid. Then each GB costs $0.25, and storing it $0.10 a month.'} <button type="button" className="link go" onClick={() => bridge.openExternal(PRICES)}>See prices</button></p>
+                <p className="small muted">{plan?.plan === 'free' ? 'Above the limit, Cloudflare records nothing until midnight UTC. On this plan it never costs money.' : `Workers Paid includes 50 GB a month. Then each GB costs $0.25. ${STORING}`} <button type="button" className="link go" onClick={() => bridge.openExternal(PRICES)}>See prices</button></p>
               </section>
             </Trends>
           );
@@ -109,8 +112,10 @@ export function RecordingSetting({ name, fromWrangler }: { name: string; fromWra
 export function RecordingDialog(props: { name: string; fromWrangler: boolean; onClose: () => void }) {
   const account = useAccount();
   const query = useApi(['worker-script-settings', account.id, props.name], () => get<{ observability?: Observability | null }>(settingsPath(account.id, props.name)));
-  // What is on screen has to be what Cloudflare has now, and not what a list knew earlier.
-  if (query.data && !query.isFetching) return <RecordingForm {...props} old={query.data.observability} />;
+  // What is on screen has to be what Cloudflare has now, and not what a list knew earlier. From then on the form stays, because the settings are loaded again after an error and when the window gets the focus.
+  const [first, setFirst] = useState<typeof query.data>(), shown = first ?? (query.isFetching ? undefined : query.data);
+  if (shown && !first) setFirst(shown);
+  if (shown) return <RecordingForm {...props} old={shown.observability} />;
   return <Dialog title={`What ${props.name} records`} onClose={props.onClose} footer={<Button onClick={props.onClose}>Close</Button>}><Async query={{ ...query, data: undefined }} bare rows={5} needs={NEEDS}>{() => null}</Async></Dialog>;
 }
 
@@ -127,7 +132,7 @@ function RecordingForm({ name, fromWrangler, old, onClose }: { name: string; fro
   const save = useAction(async () => {
     // The whole setting is replaced, so the change is made to the one that Cloudflare has now.
     const now = (await get<{ observability?: Observability | null }>(path)).observability;
-    if (JSON.stringify(recordingOf(now)) !== JSON.stringify(first)) throw new Error('This was changed elsewhere in the meantime, so nothing was saved. Open it again to see how it is now.');
+    if (JSON.stringify(recordingOf(now)) !== JSON.stringify(first)) throw new Error('This was changed elsewhere after you opened it, so nothing was saved. Close this window and open it again, so that the other change is not lost.');
     await call({ method: 'PATCH', path, body: { observability: withRecording(now, next) } });
   }, { success: `Saved for ${name}`, refresh: [['worker-script-settings', account.id, name], ['workers', account.id]], needs: NEEDS, inline: true, onDone: onClose });
   const places = (kind: 'logs' | 'traces') => (destinations.data ?? []).filter((d) => d.configuration.logpushDataset === `opentelemetry-${kind}`);
@@ -157,7 +162,7 @@ function RecordingForm({ name, fromWrangler, old, onClose }: { name: string; fro
       )}
       {row('Issues', 'Puts the same errors together, with the line of code. It needs no logs', form.issues, (issues) => set({ issues }))}
       {row('Hide query strings', 'Leaves out what stands behind the ? in addresses, for example names or tokens', form.hideQuery, (hideQuery) => set({ hideQuery }))}
-      {recordsMore(first, next) && <p className="note-box ob-cost">This records more than before. All Workers together may record 0.5 GB a day on the free plan and 50 GB a month on Workers Paid. Above that, a paid account pays $0.25 for each GB, and $0.10 a month to store it.</p>}
+      {recordsMore(first, next) && <p className="note-box ob-cost">This records more than before. All Workers together may record 0.5 GB a day on the free plan and 50 GB a month on Workers Paid. Above that, a paid account pays $0.25 for each GB. {STORING}</p>}
       <p className="small muted">It counts for new requests at once, without a new version.{fromWrangler ? ' This Worker comes from Wrangler. The next deploy from its project puts back what its settings say.' : ''}</p>
       <FormError error={(tried > 0 && wrong) || save.error} attempt={tried + save.failureCount} />
     </Dialog>

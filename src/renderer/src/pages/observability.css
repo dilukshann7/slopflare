@@ -11,10 +11,10 @@ td.ob-fill.ob-fill > .cell { max-width: none; }
 .ob-fill ~ td { white-space: nowrap; }
 
 /* ---------- One line per request ---------- */
-.ob-runs > .wk-log-head, .ob-runs .wk-log-row { grid-template-columns: 18px 62px minmax(90px, 0.32fr) 82px minmax(0, 1fr) 48px 128px 62px; }
-.ob-runs.long > .wk-log-head, .ob-runs.long .wk-log-row { grid-template-columns: 18px 112px minmax(90px, 0.32fr) 82px minmax(0, 1fr) 48px 128px 62px; }
-.ob-runs.one > .wk-log-head, .ob-runs.one .wk-log-row { grid-template-columns: 18px 62px 82px minmax(0, 1fr) 48px 132px 62px; }
-.ob-runs.one.long > .wk-log-head, .ob-runs.one.long .wk-log-row { grid-template-columns: 18px 112px 82px minmax(0, 1fr) 48px 132px 62px; }
+.ob-runs > .wk-log-head, .ob-runs .wk-log-row { grid-template-columns: 18px 82px minmax(90px, 0.32fr) 82px minmax(0, 1fr) 48px 128px 62px; }
+.ob-runs.long > .wk-log-head, .ob-runs.long .wk-log-row { grid-template-columns: 18px 134px minmax(90px, 0.32fr) 82px minmax(0, 1fr) 48px 128px 62px; }
+.ob-runs.one > .wk-log-head, .ob-runs.one .wk-log-row { grid-template-columns: 18px 82px 82px minmax(0, 1fr) 48px 132px 62px; }
+.ob-runs.one.long > .wk-log-head, .ob-runs.one.long .wk-log-row { grid-template-columns: 18px 134px 82px minmax(0, 1fr) 48px 132px 62px; }
 .ob-took { text-align: right; font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--ink-2); }
 
 .ob-lines { display: flex; flex-direction: column; gap: 2px; font: 12.5px/1.6 var(--mono); }
@@ -109,10 +109,10 @@ button.ob-fold:hover { background: var(--hover); color: var(--ink); }
 .ob-errors b { font-weight: 500; font-variant-numeric: tabular-nums; }
 
 @media (max-width: 1080px) {
-  .ob-runs > .wk-log-head, .ob-runs .wk-log-row { grid-template-columns: 18px 58px minmax(80px, 0.36fr) 76px minmax(0, 1fr) 40px 122px 52px; }
-  .ob-runs.long > .wk-log-head, .ob-runs.long .wk-log-row { grid-template-columns: 18px 104px minmax(80px, 0.36fr) 76px minmax(0, 1fr) 40px 122px 52px; }
-  .ob-runs.one > .wk-log-head, .ob-runs.one .wk-log-row { grid-template-columns: 18px 58px 76px minmax(0, 1fr) 40px 122px 52px; }
-  .ob-runs.one.long > .wk-log-head, .ob-runs.one.long .wk-log-row { grid-template-columns: 18px 104px 76px minmax(0, 1fr) 40px 122px 52px; }
+  .ob-runs > .wk-log-head, .ob-runs .wk-log-row { grid-template-columns: 18px 80px minmax(80px, 0.36fr) 76px minmax(0, 1fr) 40px 122px 52px; }
+  .ob-runs.long > .wk-log-head, .ob-runs.long .wk-log-row { grid-template-columns: 18px 130px minmax(80px, 0.36fr) 76px minmax(0, 1fr) 40px 122px 52px; }
+  .ob-runs.one > .wk-log-head, .ob-runs.one .wk-log-row { grid-template-columns: 18px 80px 76px minmax(0, 1fr) 40px 122px 52px; }
+  .ob-runs.one.long > .wk-log-head, .ob-runs.one.long .wk-log-row { grid-template-columns: 18px 130px 76px minmax(0, 1fr) 40px 122px 52px; }
 }
 @media (forced-colors: active) {
   .ob-key i, .ob-lane i, .ob-time .track, .ob-today .track { forced-color-adjust: none; }
