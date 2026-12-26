@@ -40,7 +40,7 @@ export async function gateway(open) {
   await ui.input('Name').fill('No gambling');
   await ui.shot('57-gateway-policy');
   await press(ui, 'Add policy');
-  await ui.toast('Policy added. It counts now');
+  await ui.toast('Policy added');
   assert.deepEqual(ui.last('POST', '/gateway/rules').body, { name: 'No gambling', description: '', action: 'block', enabled: true, filters: ['dns'], traffic: 'any(content_categories[*] == 99)', identity: 'identity.email in {"sam@example.net" "kit@example.net"}', device_posture: '', precedence: 8000, rule_settings: { block_page_enabled: false, block_reason: '' } });
 
   // The order is saved at once, and only the numbers that change are sent.

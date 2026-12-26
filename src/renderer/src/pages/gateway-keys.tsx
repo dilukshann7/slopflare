@@ -1,10 +1,10 @@
 import { KeyRound, Plus, RefreshCw, Stethoscope, Trash2, TriangleAlert } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import { bridge, call, CfError, enc, useAction } from '../lib/api';
+import { bridge, call, CfError, enc, settled, useAction } from '../lib/api';
 import { ago, dash, dateTime, num } from '../lib/format';
 import { lasting, PROVIDERS, type Gateway } from '../lib/gateway';
-import { aliasProblem, deleteKeyText, keySlug, nameOfProvider, NO_SECRET, readKey, roleProblem, secretKind, secretText, STANDARD, testText, trustPolicy, type CustomProvider, type KeyTest, type ProviderKey, type SecretForm } from '../lib/gateway-rules';
+import { aliasProblem, deleteKeyText, keySlug, lastUsed, nameOfProvider, NO_SECRET, readKey, roleProblem, secretKind, secretText, STANDARD, testText, trustPolicy, type CustomProvider, type KeyTest, type ProviderKey, type SecretForm } from '../lib/gateway-rules';
 import { go } from '../lib/route';
 import { useWantedRow } from '../lib/wanted';
 import { ask, Async, Badge, Button, Card, CopyButton, Dialog, Empty, Field, IconButton, Segmented } from '../ui/kit';
@@ -59,12 +59,12 @@ export function GatewayKeys({ gateway: g }: GatewayTabProps) {
                         <td><div className="cell main"><button type="button" className="link" onClick={() => setOpen({ kind: 'details', row: k })}>{name(k)}</button></div></td>
                         <td>{k.alias === STANDARD ? 'Standard' : <span className="mono">{k.alias}</span>}</td>
                         <td><span className="row gw-tools">{k.aws_role ? 'Role in AWS' : <span className="mono">{k.secret_preview}</span>}{tested[k.id] && <Badge status={{ valid: 'on', invalid: 'error', error: 'pending' }[tested[k.id].status]} label={{ valid: 'Works', invalid: 'Refused', error: 'Not clear' }[tested[k.id].status]} />}</span></td>
-                        <td title={k.last_used_at ? dateTime(k.last_used_at) : undefined}>{k.last_used_at ? ago(k.last_used_at) : 'Not yet'}</td>
+                        <td>{lastUsed(k.last_used_at)}</td>
                         <td title={dateTime(k.modified_at)}>{ago(k.modified_at)}</td>
                         <td className="end">
                           <RowPin {...pinOf(`${name(k)}: ${labelOf(k)}`, k.id)} />
                           <IconButton label={`Test the key ${labelOf(k)} of ${name(k)}`} disabled={test.isPending} onClick={() => test.mutate(k)}><Stethoscope size={15} className={test.isPending && test.variables?.id === k.id ? 'spin' : ''} /></IconButton>
-                          {!k.aws_role && <IconButton label={`Replace the key ${labelOf(k)} of ${name(k)}`} onClick={() => setOpen({ kind: 'replace', row: k })}><RefreshCw size={15} /></IconButton>}
+                          {!k.aws_role && <IconButton label={`Replace the key ${labelOf(k)} of ${name(k)}`} disabled={test.isPending} onClick={() => setOpen({ kind: 'replace', row: k })}><RefreshCw size={15} /></IconButton>}
                           <IconButton danger label={`Delete the key ${labelOf(k)} of ${name(k)}`} disabled={remove.isPending} onClick={() => askRemove(k)}><Trash2 size={15} /></IconButton>
                         </td>
                       </tr>
@@ -77,7 +77,7 @@ export function GatewayKeys({ gateway: g }: GatewayTabProps) {
         </Async>
       </Card>
       {open?.kind === 'add' && <AddDialog gateway={g} path={path} listKey={key} rows={query.data ?? []} custom={custom} onAdded={(row) => setOpen(row?.aws_role ? { kind: 'details', row } : null)} onClose={() => setOpen(null)} />}
-      {open?.kind === 'replace' && <ReplaceDialog path={path} listKey={key} row={open.row} name={name(open.row)} onClose={() => setOpen(null)} />}
+      {open?.kind === 'replace' && <ReplaceDialog path={path} listKey={key} row={open.row} name={name(open.row)} onReplaced={() => setTested(({ [open.row.id]: _old, ...rest }) => rest)} onClose={() => setOpen(null)} />}
       {open?.kind === 'details' && <Details row={open.row} name={name(open.row)} onClose={() => setOpen(null)} />}
     </div>
   );
@@ -127,7 +127,7 @@ function AddDialog({ gateway: g, path, listKey, rows, custom, onAdded, onClose }
     const { result } = await call<ProviderKey>({ method: 'POST', path, body }).catch((e) => { throw reason(e); });
     setSecret(NO_SECRET);
     toast.ok(`Key of ${name} stored`);
-    void client.invalidateQueries({ queryKey: listKey });
+    await settled(client.invalidateQueries({ queryKey: listKey }));
     onAdded(result && readKey(result));
     return false;
   };
@@ -160,14 +160,15 @@ function AddDialog({ gateway: g, path, listKey, rows, custom, onAdded, onClose }
   );
 }
 
-function ReplaceDialog({ path, listKey, row, name, onClose }: { path: string; listKey: string[]; row: ProviderKey; name: string; onClose: () => void }) {
+function ReplaceDialog({ path, listKey, row, name, onReplaced, onClose }: { path: string; listKey: string[]; row: ProviderKey; name: string; /** What was found out about the old key does not count for the new one. */ onReplaced: () => void; onClose: () => void }) {
   const client = useQueryClient();
   const [secret, setSecret] = useState(NO_SECRET);
   const submit = async () => {
     await call({ method: 'PUT', path: `${path}/${enc(row.id)}`, body: { secret: secretText(row.provider_slug, secret) } }).catch((e) => { throw reason(e); });
     setSecret(NO_SECRET);
+    onReplaced();
     toast.ok(`Key of ${name} replaced`);
-    void client.invalidateQueries({ queryKey: listKey });
+    await settled(client.invalidateQueries({ queryKey: listKey }));
   };
   return (
     <SaveDialog title={`Replace the key of ${name}`} action="Replace key" onSave={submit} onClose={onClose}>
@@ -184,7 +185,7 @@ function Details({ row: k, name, onClose }: { row: ProviderKey; name: string; on
       <dl className="kv-list">
         <dt>{role ? 'Role' : 'Key'}</dt><dd>{role ? <span className="mono break">{role.role_arn}</span> : <span className="mono">{k.secret_preview}</span>}</dd>
         {role && <><dt>Region</dt><dd>{role.sts_region}</dd></>}
-        <dt>Last used</dt><dd>{k.last_used_at ? dateTime(k.last_used_at) : 'Not yet'}</dd>
+        <dt>Last used</dt><dd>{lastUsed(k.last_used_at)}</dd>
         <dt>Changed</dt><dd>{k.modified_at ? dateTime(k.modified_at) : dash}</dd>
         <dt>Request limit</dt><dd>{k.rate_limit ? `${num(k.rate_limit)} per ${lasting(k.rate_limit_period ?? 60)}` : 'None'}</dd>
       </dl>

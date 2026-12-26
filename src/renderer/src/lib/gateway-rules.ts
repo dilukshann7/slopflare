@@ -1,4 +1,5 @@
 /** What the tabs Firewall, Provider keys, Domains and Policies of a gateway work out, and its credits and custom providers. */
+import { dayText } from './billing';
 import { num } from './format';
 import { lasting, providerName, usd, type Gateway } from './gateway';
 import type { Row } from './resource';
@@ -105,6 +106,8 @@ export function readKey(k: ProviderKey): ProviderKey {
   const { id, alias, provider_slug, default_config, last_used_at, modified_at, rate_limit, rate_limit_period, aws_role } = k;
   return { id, alias, provider_slug, default_config, last_used_at: last_used_at ?? null, modified_at, rate_limit, rate_limit_period, aws_role, secret_preview: preview(k.secret_preview) };
 }
+/** Cloudflare notes only the day on which a key was used, in UTC, and none for keys that were last used before it began to. */
+export const lastUsed = (day: string | null, now = Date.now()) => (!day ? 'Not noted' : day.slice(0, 10) === new Date(now).toISOString().slice(0, 10) ? 'Today' : dayText(day));
 export function preview(text: string | null | undefined): string {
   const end = /[^*\u2022.\u2026xX\s]{1,4}$/.exec(text ?? '')?.[0] ?? '';
   return `\u2022\u2022\u2022\u2022${end && (text ?? '').length > 6 ? ` ${end}` : ''}`;
@@ -346,8 +349,12 @@ export const sharesBudget = (p: Policy) => !p.actor.includes('{') || policyForm(
 
 const allows = (p: Policy) => p.action.type !== 'block';
 const fitsAll = (p: Policy) => allows(p) && !p.resource.models?.length && !p.resource.providers?.length && p.condition === 'true' && !p.actor.includes('{');
+/** Patterns without a slash. A * does not reach across one, and models are called provider/model, so these fit none of them. */
+const flat = ({ models, providers }: Policy['resource']) => (providers?.length ? [] : (models ?? []).filter((m) => !m.includes('/')));
 /** A block without a condition stops everything, whoever it names: a request that does not say who sent it is blocked as well. */
-const walls = ({ action, condition, resource: { models, providers } }: Policy) => action.type === 'block' && !action.except && condition === 'true' && !providers?.length && (!models?.length || models.includes('*'));
+const walls = ({ action, condition, resource: { models, providers } }: Policy) => action.type === 'block' && condition === 'true' && !providers?.length
+  // The models of Workers AI have two slashes.
+  && (action.except ? !!models?.length && flat({ models }).length === models.length : !models?.length || ['*/*', '*/*/*'].every((m) => models.includes(m)));
 /** Why no request at all gets through, if that is so. */
 function closed(on: Policy[]): { why: string; then: string } | null {
   const wall = on.find(walls);
@@ -379,6 +386,7 @@ export function policyEffects(before: Policy[], after: Policy[]): { lines: strin
       lines.push(`Refused with 403: ${who}, ${action.except ? `everything except ${what}` : what.replace(/^All/, 'all')}. No other policy can allow it.`);
       if (p.condition !== 'true' || p.actor.includes('{')) lines.push('If a request does not say who sent it, such a block applies to it as well.');
     }
+    if (flat(p.resource).length) lines.push(`${join(flat(p.resource).map((m) => `“${m}”`))} ${flat(p.resource).length === 1 ? 'does' : 'do'} not fit names with a slash, such as openai/gpt-5. A * only stands for text up to the next slash.`);
     if (action.type === 'limit') lines.push(`${sharesBudget(p) ? `As soon as ${usd(action.amount)} are used up` : `As soon as somebody has used up ${usd(action.amount)}`} ${action.technique === 'sliding' ? `in the last ${unit(action)}` : action.technique === 'fixed' ? `within ${unit(action)}` : `in one ${unit(action)}`}, more requests are refused with 429 until there is room again.${action.technique === 'named-interval' && action.period !== 'hourly' ? ' The time counts in UTC.' : ''} Models without a known price do not count.`);
   }
   lines.push('It can take up to 15 minutes until this applies everywhere.');
@@ -469,7 +477,9 @@ export const INVOICE_STATUS: Record<string, [label: string, badge: string]> = { 
 
 /* ---------- Prices of custom providers ---------- */
 
-export interface Price { id: string; account_provider_id: string; model: string; model_rule: 'equals' | 'starts-with' | 'contains'; cost_in?: number; cost_out?: number; enable?: boolean; token_pricing?: string; modified_at?: string }
+export interface Price { id: string; account_provider_id: string; model: string; model_rule: 'equals' | 'starts-with' | 'contains'; cost_in?: number; cost_out?: number; cost_type?: string; enable?: boolean; token_pricing?: string; modified_at?: string }
+/** Cloudflare puts the rule and the kind of cost back to its own first choice if a change leaves them out. */
+export const priceChange = ({ model_rule, cost_type }: Price, change: Partial<Price>): Partial<Price> => ({ model_rule, ...(cost_type && { cost_type }), ...change });
 export const RULES: [Price['model_rule'], string][] = [['equals', 'Exactly this model'], ['starts-with', 'Models that start with'], ['contains', 'Models that contain']];
 /** Cloudflare counts per token, people per million. Rounded where the computer cannot count exactly. */
 export const perMillion = (n: number | null | undefined) => (n === null || n === undefined ? '' : String(Number((n * 1e6).toPrecision(10))));

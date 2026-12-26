@@ -709,15 +709,30 @@ export const FORMS: Record<'cache' | 'limit' | 'retries' | 'storage', SettingFor
   storage: {
     title: 'Room for logs', note: 'Workers Free stores 100,000 logs for all gateways together. Workers Paid stores up to 10 million for each gateway.',
     fields: [
-      { path: 'most', label: 'Store at most, in logs', type: 'number', hint: 'From 10,000 to 10,000,000' },
+      { path: 'most', label: 'Store at most, in logs', type: 'number', optional: true, hint: 'From 10,000 to 10,000,000. Empty: no limit of your own' },
       { path: 'full', label: 'When it is full', type: 'select', options: [['DELETE_OLDEST', 'Delete the oldest logs'], ['STOP_INSERTING', 'Store no more logs']] },
     ],
-    start: (g) => ({ most: g.log_management ?? 100_000, full: g.log_management_strategy ?? 'STOP_INSERTING' }),
-    change: (form) => ({ log_management: within(form.most, 'The number of logs', 10_000, 10_000_000), log_management_strategy: form.full }),
+    // What is not set stays empty: a number that nobody chose would be sent together with the other change.
+    start: (g) => ({ most: g.log_management ?? '', full: g.log_management_strategy ?? '' }),
+    change: (form) => {
+      const most = String(form.most).trim() ? within(form.most, 'The number of logs', 10_000, 10_000_000) : null;
+      if (most && !form.full) throw new Error('Choose what happens when it is full.');
+      return { log_management: most, log_management_strategy: form.full || null };
+    },
   },
 };
 /** Only what differs from the gateway, so that a form never writes what nobody touched. */
 export const changesOf = (g: Gateway, change: Row): Row => Object.fromEntries(Object.entries(change).filter(([name, value]) => (g[name] ?? null) !== (value ?? null)));
+
+/** What to ask if this change lets Cloudflare delete logs that are stored now. `rows` is empty if their number is not known. */
+export function roomQuestion(g: Gateway, change: Row, rows?: number | null): string | undefined {
+  const { log_management: most, log_management_strategy: full } = { ...g, ...change } as Gateway;
+  if (!('log_management' in change || 'log_management_strategy' in change) || !most || full !== 'DELETE_OLDEST' || (typeof rows === 'number' && rows < most)) return undefined;
+  // These were deleted before too.
+  if (g.log_management_strategy === 'DELETE_OLDEST' && g.log_management && g.log_management <= most) return undefined;
+  const room = most.toLocaleString('en-US');
+  return `${typeof rows === 'number' ? `About ${rows.toLocaleString('en-US')} logs are stored, and there is room for ${room}.` : `It is not known how many logs are stored. If there are more than ${room}:`} Cloudflare deletes the oldest ones, with their prompts and answers. This cannot be undone.`;
+}
 
 /** An interval as people say it: "per minute", "per 90 seconds". */
 export const per = (seconds: number) => ({ 1: 'per second', 60: 'per minute', 3600: 'per hour', 86_400: 'per day' })[seconds] ?? `every ${lasting(seconds)}`;

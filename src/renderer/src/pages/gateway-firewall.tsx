@@ -1,4 +1,4 @@
-import { Pencil, Plus, Trash2 } from 'lucide-react';
+import { Info, Pencil, Plus, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { dlpProfiles } from '../data/zerotrust';
 import { explain } from '../lib/api';
@@ -22,24 +22,27 @@ const CHOICES: [Verdict | '', string][] = [['', 'Allow'], ['FLAG', 'Mark'], ['BL
 
 function Unsafe({ gateway: g }: Pick<GatewayTabProps, 'gateway'>) {
   const save = useSettings(g.id), now = guardrailsOf(g);
-  const [draft, setDraft] = useState<Guardrails | null>(null);
-  const shown = draft ?? now, changed = !!draft && !sameGuardrails(draft, now);
+  /** What was chosen, together with what it was chosen for. */
+  const [draft, setDraft] = useState<{ next: Guardrails; was: typeof g } | null>(null);
+  const shown = draft?.next ?? now, changed = !!draft && !sameGuardrails(draft.next, now), moved = changed && !sameGuardrails(guardrailsOf(draft.was), now);
   useLeaveGuard(() => changed, { title: 'Leave without saving?', body: 'What you chose for unsafe content is not saved.', action: 'Discard changes' });
   const set = (side: Side, ids: string[], verdict: string) => {
     const next = { ...shown[side] };
     for (const id of ids) if (verdict) next[id] = verdict as Verdict; else delete next[id];
-    setDraft({ ...shown, [side]: next });
+    setDraft({ next: { ...shown, [side]: next }, was: changed ? draft.was : g });
   };
   const submit = async () => {
+    if (!draft) return;
     const { lines, blocks } = guardrailEffects(now, shown);
     if (!(await ask({ title: guardrailsBody(shown) ? 'Save what is checked?' : 'Turn off the check for unsafe content?', body: <Effects lines={lines} />, action: 'Save', safe: !blocks && !!guardrailsBody(shown) }))) return;
-    try { await save.mutateAsync({ change: { guardrails: guardrailsBody(shown) }, seen: g, done: 'Unsafe content: saved' }); setDraft(null); } catch { /* A message says why, and the choices stay. */ }
+    try { await save.mutateAsync({ change: { guardrails: guardrailsBody(shown) }, seen: draft.was, done: 'Unsafe content: saved' }); setDraft(null); } catch { /* A message says why, and the choices stay. */ }
   };
   const idsOf = (side: Side) => CATEGORIES.map(([id]) => id).filter((id) => side === 'prompt' || id !== 'P1' || now.response.P1);
   const all = (side: Side) => { const values = new Set(idsOf(side).map((id) => shown[side][id] ?? '')); return values.size === 1 ? [...values][0] : 'mixed'; };
   const kinds = [...Object.values(now.prompt), ...Object.values(now.response)];
   return (
-    <Card title={<><h2>Unsafe content</h2>{kinds.length ? <Badge status="on" label={kinds.includes('BLOCK') ? 'Blocks' : 'Marks'} /> : <Badge status="off" label="Off" />}</>} actions={changed && <><Button disabled={save.isPending} onClick={() => setDraft(null)}>Discard</Button><Button kind="primary" busy={save.isPending} onClick={submit}>Save</Button></>}>
+    <Card title={<><h2>Unsafe content</h2>{kinds.length ? <Badge status="on" label={kinds.includes('BLOCK') ? 'Blocks' : 'Marks'} /> : <Badge status="off" label="Off" />}</>} actions={changed && <><Button disabled={save.isPending} onClick={() => setDraft(null)}>Discard</Button><Button kind="primary" busy={save.isPending} disabled={moved} onClick={submit}>Save</Button></>}>
+      {moved && <div className="note-box gw-note" role="status"><Info size={16} /><div className="grow">This was changed elsewhere while you were choosing. Discard your choices to see what is saved now.</div></div>}
       <p className="muted small gw-lead">A small model of Workers AI reads each text. Marked ones show up in the logs, blocked ones do not get through.</p>
       <div className="table-wrap">
         <table className="gw-verdicts">
@@ -74,7 +77,8 @@ function Sensitive({ gateway: g }: Pick<GatewayTabProps, 'gateway'>) {
   const dlp = g.dlp as Dlp | null | undefined, rules = rulesOf(dlp), old = isOldDlp(dlp) ? dlp : null;
   const save = useSettings(g.id), form = useSettings(g.id, true);
   const profiles = useResource(dlpProfiles).query;
-  const [open, setOpen] = useState<DlpRule | 'new' | null>(null);
+  /** The rule that is open, and the gateway as it was then, because all rules are sent together. */
+  const [open, setOpen] = useState<{ rule?: DlpRule; was: typeof g } | null>(null);
   const names = Object.fromEntries((profiles.data?.rows ?? []).map((p) => [p.id, p.name as string]));
   const set = (next: Dlp, done: string) => save.mutate({ change: { dlp: next }, seen: g, done });
   /** Blocking says first what it does to apps. */
@@ -91,13 +95,14 @@ function Sensitive({ gateway: g }: Pick<GatewayTabProps, 'gateway'>) {
   const convert = async () => {
     if (await ask({ title: 'Change to several rules?', body: 'This gateway has the older form with one setting for everything. It becomes the first rule, which does the same. Then you can add more, with other profiles and actions. The older form does not come back.', action: 'Change', safe: true })) set(toRules(old!), 'You can add more rules now');
   };
-  const store = async (rule: DlpRule, before?: DlpRule) => {
+  const store = async (rule: DlpRule, { rule: before, was }: NonNullable<typeof open>) => {
+    const dlp = was.dlp as Dlp | null | undefined, rules = rulesOf(dlp), old = isOldDlp(dlp) ? dlp : null;
     const blocksMore = rule.enabled && rule.action === 'BLOCK' && (!before?.enabled || before.action !== 'BLOCK' || JSON.stringify([before.check, before.profiles]) !== JSON.stringify([rule.check, rule.profiles]));
     if ((dlp?.enabled ?? true) && blocksMore && !(await sure(rule, 'Block from now on?', 'Block'))) return false;
     const next: Dlp = old ? { ...old, action: rule.action, profiles: rule.profiles } : { enabled: dlp?.enabled ?? true, policies: before ? rules.map((r) => (r.id === before.id ? { ...r, ...rule } : r)) : [...rules, rule] };
-    if (JSON.stringify(next) !== JSON.stringify(dlp)) await form.mutateAsync({ change: { dlp: next }, seen: g, done: 'Rule saved' });
+    if (JSON.stringify(next) !== JSON.stringify(dlp)) await form.mutateAsync({ change: { dlp: next }, seen: was, done: 'Rule saved' });
   };
-  const add = <Button onClick={() => setOpen('new')}><Plus size={14} /> Add rule</Button>;
+  const add = <Button onClick={() => setOpen({ was: g })}><Plus size={14} /> Add rule</Button>;
   const listed = (ids: string[]) => ids.map((id) => names[id] ?? id).join(', ') || 'No profile';
   const single: DlpRule | null = old && { id: 'Everything', enabled: old.enabled, action: old.action, check: ['REQUEST', 'RESPONSE'], profiles: old.profiles };
   return (
@@ -105,10 +110,10 @@ function Sensitive({ gateway: g }: Pick<GatewayTabProps, 'gateway'>) {
       {!old && !rules.length ? <Empty title="Nothing is looked for" action={add}>Cloudflare can find card numbers, keys, health data and your own words in prompts and answers, and mark or block them.</Empty> : (
         <>
           <p className="muted small gw-lead">Cloudflare looks for the profiles of Data loss prevention in each text.{!dlp?.enabled && ' It is off, so the rules do nothing.'}</p>
-          {single && <Line title={old!.action === 'BLOCK' ? 'Block' : 'Mark in the logs'} control={<span className="row gw-tools"><Button onClick={() => setOpen(single)}><Pencil size={13} /> Change</Button><Button disabled={save.isPending} onClick={convert}>Use several rules</Button></span>}>{listed(old!.profiles)}</Line>}
+          {single && <Line title={old!.action === 'BLOCK' ? 'Block' : 'Mark in the logs'} control={<span className="row gw-tools"><Button onClick={() => setOpen({ rule: single, was: g })}><Pencil size={13} /> Change</Button><Button disabled={save.isPending} onClick={convert}>Use several rules</Button></span>}>{listed(old!.profiles)}</Line>}
           {rules.map((r) => (
             <Line key={r.id} title={<>{r.id} <span className={`badge ${r.action === 'BLOCK' ? 'bad' : 'warn'}`}>{r.action === 'BLOCK' ? 'Block' : 'Mark'}</span></>} control={<span className="row gw-tools">
-              <IconButton label={`Change ${r.id}`} onClick={() => setOpen(r)}><Pencil size={15} /></IconButton>
+              <IconButton label={`Change ${r.id}`} onClick={() => setOpen({ rule: r, was: g })}><Pencil size={15} /></IconButton>
               <IconButton danger label={`Delete ${r.id}`} disabled={save.isPending} onClick={() => remove(r)}><Trash2 size={15} /></IconButton>
               <Switch label={`Rule ${r.id}`} checked={r.enabled} disabled={save.isPending} onChange={async (on) => { if (!on || !dlp?.enabled || (await sure(r, `Turn on “${r.id}”?`, 'Turn on'))) set({ enabled: !!dlp?.enabled, policies: rules.map((x) => (x.id === r.id ? { ...x, enabled: on } : x)) }, on ? 'Rule turned on' : 'Rule turned off'); }} />
             </span>}>
@@ -118,7 +123,7 @@ function Sensitive({ gateway: g }: Pick<GatewayTabProps, 'gateway'>) {
           {profiles.error && <p className="small muted gw-lead">The names of the profiles could not be loaded. {explain(profiles.error, dlpProfiles.needs)}</p>}
         </>
       )}
-      {open && <RuleDialog rule={open === 'new' ? undefined : open} fixed={!!old} others={rules.filter((r) => open === 'new' || r.id !== open.id)} profiles={profiles} names={names} onSave={(rule) => store(rule, open === 'new' ? undefined : open)} onClose={() => setOpen(null)} />}
+      {open && <RuleDialog rule={open.rule} fixed={isOldDlp(open.was.dlp as Dlp)} others={rulesOf(open.was.dlp as Dlp).filter((r) => r.id !== open.rule?.id)} profiles={profiles} names={names} onSave={(rule) => store(rule, open)} onClose={() => setOpen(null)} />}
     </Card>
   );
 }

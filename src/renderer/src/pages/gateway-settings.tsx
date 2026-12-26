@@ -3,8 +3,9 @@ import { Pencil, Plus, Trash2 } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { useAccount } from '../lib/account';
 import { bridge, call, enc, explain, graphql, useAction, useApi } from '../lib/api';
+import { useOpened } from '../lib/careful';
 import { dateTime, num, percent } from '../lib/format';
-import { changesOf, countOf, deleteOld, FORMS, lasting, limitText, readHeaders, storage, type Gateway, type LegacyLog, type Otel } from '../lib/gateway';
+import { changesOf, countOf, deleteOld, FORMS, lasting, limitText, readHeaders, roomQuestion, storage, type Gateway, type LegacyLog, type Otel } from '../lib/gateway';
 import { leave } from '../lib/leave';
 import type { Row } from '../lib/resource';
 import { ask, Badge, Button, Card, Dialog, Empty, Field, FormError, IconButton, Switch } from '../ui/kit';
@@ -21,7 +22,7 @@ const Line = ({ title, children, control }: { title: string; children: ReactNode
 type Open = keyof typeof FORMS | 'delete' | null;
 
 export function GatewaySettings({ gateway: g }: GatewayTabProps) {
-  const save = useSettings(g.id), form = useSettings(g.id, true);
+  const save = useSettings(g.id);
   const logs = useTurnOnLogs(g.id), { query: place } = useLogging();
   const [open, setOpen] = useState<Open>(null);
   const busy = save.isPending || logs.busy;
@@ -70,15 +71,21 @@ export function GatewaySettings({ gateway: g }: GatewayTabProps) {
       <Remove gateway={g} />
 
       {open === 'delete' && <DeleteLogs gateway={g} onClose={() => setOpen(null)} />}
-      {open && open !== 'delete' && (
-        <FormDialog
-          title={FORMS[open].title} note={FORMS[open].note} action="Save" mode="edit" json={false} fields={FORMS[open].fields} row={FORMS[open].start(g)}
-          body={(values) => changesOf(g, FORMS[open].change(values))}
-          send={async (change) => { if (Object.keys(change as Row).length) await form.mutateAsync({ change: change as Row, seen: g }); setOpen(null); }}
-          onClose={() => setOpen(null)}
-        />
-      )}
+      {open && open !== 'delete' && <SettingDialog name={open} gateway={g} onClose={() => setOpen(null)} />}
     </div>
+  );
+}
+
+function SettingDialog({ name, gateway, onClose }: { name: keyof typeof FORMS; gateway: Gateway; onClose: () => void }) {
+  const g = useOpened(gateway), save = useSettings(g.id, true), account = useAccount(), client = useQueryClient(), { title, note, fields, start, change } = FORMS[name];
+  return (
+    <FormDialog
+      title={title} note={note} action="Save" mode="edit" json={false} fields={fields} row={start(g)}
+      body={(values) => changesOf(g, change(values))}
+      confirm={(next) => roomQuestion(g, next, client.getQueryData<number | null>(storedKey(account.id, g.id)))}
+      send={async (next) => { if (Object.keys(next as Row).length) await save.mutateAsync({ change: next as Row, seen: g }); onClose(); }}
+      onClose={onClose}
+    />
   );
 }
 
@@ -167,20 +174,21 @@ const MOST_EXPORTS = 5;
 function Exports({ gateway: g }: { gateway: Gateway }) {
   const list = g.otel ?? [];
   const save = useSettings(g.id), form = useSettings(g.id, true);
-  const [open, setOpen] = useState<number | null>(null);
-  const old = open === null ? undefined : list[open];
-  const add = <Button disabled={list.length >= MOST_EXPORTS} title={list.length >= MOST_EXPORTS ? 'A gateway can have 5 of them' : undefined} onClick={() => setOpen(list.length)}><Plus size={14} /> Add address</Button>;
+  /** The list as it was when the window opened, because it is sent as a whole. */
+  const [open, setOpen] = useState<{ was: Gateway; at?: number } | null>(null), before = open?.was.otel ?? [];
+  const old = open?.at === undefined ? undefined : before[open.at];
+  const add = <Button disabled={list.length >= MOST_EXPORTS} title={list.length >= MOST_EXPORTS ? 'A gateway can have 5 of them' : undefined} onClick={() => setOpen({ was: g })}><Plus size={14} /> Add address</Button>;
   return (
     <Card title={<><h2>Send traces to another service</h2>{list.length > 0 && <span className="count">{list.length}</span>}</>} actions={list.length > 0 && add}>
       {!list.length ? <Empty title="Nothing is sent" action={add}>The gateway can report every request to a service that understands OpenTelemetry, with model, tokens, cost, prompt and answer.</Empty> : list.map((o, i) => (
         <Line key={`${o.url} ${i}`} title={hostOf(o.url)} control={<span className="row gw-tools">
-          <IconButton label={`Change ${hostOf(o.url)}`} onClick={() => setOpen(i)}><Pencil size={15} /></IconButton>
+          <IconButton label={`Change ${hostOf(o.url)}`} onClick={() => setOpen({ was: g, at: i })}><Pencil size={15} /></IconButton>
           <IconButton danger label={`Remove ${hostOf(o.url)}`} disabled={save.isPending} onClick={async () => { if (await ask({ title: `Stop sending to ${hostOf(o.url)}?`, body: 'New requests are not reported there any more. What the service has already stays there.', action: 'Remove' })) save.mutate({ change: { otel: list.filter((_, n) => n !== i) }, seen: g, done: 'Address removed' }); }}><Trash2 size={15} /></IconButton>
         </span>}>
           <span className="break">{o.url}</span><br />{o.content_type === 'protobuf' ? 'Protobuf' : 'JSON'}{Object.keys(o.headers ?? {}).length > 0 && `, with the header${Object.keys(o.headers).length === 1 ? '' : 's'} ${Object.keys(o.headers).join(', ')}`}{o.authorization && ', signs in with a secret from Secrets Store'}
         </Line>
       ))}
-      {open !== null && <ExportDialog old={old} onClose={() => setOpen(null)} onSave={async (next) => { await form.mutateAsync({ change: { otel: old ? list.map((o, i) => (i === open ? next : o)) : [...list, next] }, seen: g, done: old ? 'Address saved' : 'New requests are sent there' }); setOpen(null); }} />}
+      {open && <ExportDialog old={old} onClose={() => setOpen(null)} onSave={async (next) => { await form.mutateAsync({ change: { otel: old ? before.map((o, i) => (i === open.at ? next : o)) : [...before, next] }, seen: open.was, done: old ? 'Address saved' : 'New requests are sent there' }); setOpen(null); }} />}
     </Card>
   );
 }

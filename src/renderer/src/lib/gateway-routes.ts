@@ -249,12 +249,18 @@ export function differences(old: Step[], next: Step[], nameOf: (provider: string
   for (const m of was) if (!has(is, m)) out.push(`Does not use the model ${m.model} from ${nameOf(m.provider)} any more.`);
   for (const s of next) if (s.type !== 'model' && s.type !== 'end' && s.type !== 'start' && !a.has(s.id)) out.push(`Adds: ${say(s)}.`);
   for (const s of old) if (s.type !== 'model' && s.type !== 'end' && s.type !== 'start' && !b.has(s.id)) out.push(`Removes: ${say(s)}.`);
+  const first = (list: Step[]) => { const id = list.find((s) => s.type === 'start')?.outputs.next?.elementId, step = list.find((s) => s.id === id); return { id, text: step ? say(step) : 'nothing' }; };
+  const from = first(old), to = first(next);
+  if (from.id !== to.id && from.text !== to.text) out.push(`Begins with ${to.text}, before with ${from.text}.`);
   for (const s of next) {
     const before = a.get(s.id);
     if (!before || before.type !== s.type) continue;
-    if (JSON.stringify(before.properties ?? {}) !== JSON.stringify(s.properties ?? {}) && !(s.type === 'model' && before.properties?.model !== s.properties?.model)) out.push(`Changes: ${say(before)} to ${say(s)}${s.type === 'model' ? `, ${describe(s, nameOf).detail}` : ''}.`);
+    if (JSON.stringify(before.properties ?? {}) !== JSON.stringify(s.properties ?? {}) && !(s.type === 'model' && !has(was, modelsOf([s])[0]) && !has(is, modelsOf([before])[0]))) out.push(`Changes: ${say(before)} to ${say(s)}${s.type === 'model' ? `, ${describe(s, nameOf).detail}` : ''}.`);
     if (JSON.stringify(outputsOf(before)) !== JSON.stringify(outputsOf(s)) && s.type !== 'start') out.push(s.type === 'percentage' ? `Splits as ${outputsOf(s).map(([n]) => n).join(' / ')}, before as ${outputsOf(before).map(([n]) => n).join(' / ')}.` : `Goes on in another way after ${say(s)}.`);
   }
+  // Two steps can look the same and still lead elsewhere.
+  const plain = (list: Step[]) => JSON.stringify(list.map((s) => [s.id, s.type, s.properties ?? {}, outputsOf(s)]).sort());
+  if (!out.length && plain(old) !== plain(next)) out.push('Its steps are linked in another way.');
   return [...new Set(out)];
 }
 

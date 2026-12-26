@@ -2,7 +2,7 @@ import { FlaskConical, Pencil, Plus, Trash2, TriangleAlert } from 'lucide-react'
 import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useAccount } from '../lib/account';
-import { bridge, call, enc, explain, get, getAll, useAction, useApi } from '../lib/api';
+import { bridge, call, enc, explain, get, getAll, settled, useAction, useApi } from '../lib/api';
 import { dateTime, num, percent } from '../lib/format';
 import { PROVIDERS, usd, type Gateway } from '../lib/gateway';
 import {
@@ -168,7 +168,7 @@ function PolicyDialog({ path, listKey, usageKey, old, list, onClose }: { path: s
     if (Object.keys(change ?? next).some((k) => k !== 'name') && !(await ask({ title: old ? `Save “${next.name}”?` : `Add “${next.name}”?`, body: <Effects lines={lines} />, action: old ? 'Save policy' : 'Add policy', safe: !stops, ...(all ? { typeToConfirm: next.name } : {}) }))) return false;
     await call(old ? { method: 'PATCH', path: `${path}/${enc(old.id)}`, body: change } : { method: 'POST', path, body: next });
     toast.ok(old ? 'Policy saved' : 'Policy added');
-    void client.invalidateQueries({ queryKey: listKey });
+    await settled(client.invalidateQueries({ queryKey: listKey }));
     void client.invalidateQueries({ queryKey: usageKey });
   };
   const slides = f.every === 'sliding' || f.every === 'fixed';
@@ -199,7 +199,7 @@ function PolicyDialog({ path, listKey, usageKey, old, list, onClose }: { path: s
           {f.what === 'providers' && <div className="field" role="group" aria-label="Providers"><span>Providers</span><div className="checks">{providers.map(([id, name]) => <label key={id}><input type="checkbox" checked={f.providers.includes(id)} onChange={() => set({ providers: f.providers.includes(id) ? f.providers.filter((x) => x !== id) : [...f.providers, id] })} /> {name}</label>)}</div></div>}
           {f.what === 'models' && (
             <>
-              <Field label="Models by name" hint="One per line. A * stands for any text, as in openai/gpt-*."><textarea rows={3} value={f.models} spellCheck={false} placeholder="openai/gpt-*" onChange={(e) => set({ models: e.target.value })} /></Field>
+              <Field label="Models by name" hint="One per line. A * stands for any text up to the next slash, as in openai/gpt-*."><textarea rows={3} value={f.models} spellCheck={false} placeholder="openai/gpt-*" onChange={(e) => set({ models: e.target.value })} /></Field>
               <Field label="Only from the provider (optional)"><select value={f.providers[0] ?? ''} onChange={(e) => set({ providers: e.target.value ? [e.target.value] : [] })}><option value="">Any provider</option>{providers.map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select></Field>
             </>
           )}

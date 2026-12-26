@@ -2,9 +2,10 @@ import { Pencil, Plus, Trash2 } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useAccount } from '../lib/account';
-import { call, enc, getAll, useAction, useApi } from '../lib/api';
+import { call, enc, get, getAll, settled, useAction, useApi } from '../lib/api';
+import { fresh } from '../lib/careful';
 import { num } from '../lib/format';
-import { perMillion, perToken, priceProblem, RULES, type CustomProvider, type Price } from '../lib/gateway-rules';
+import { perMillion, perToken, priceChange, priceProblem, RULES, type CustomProvider, type Price } from '../lib/gateway-rules';
 import { leave } from '../lib/leave';
 import { go } from '../lib/route';
 import { useWantedRow } from '../lib/wanted';
@@ -59,7 +60,7 @@ function Prices({ provider }: { provider: CustomProvider }) {
   const query = useApi(key, async () => { const lists = await Promise.all(RULES.map(([model_rule]) => getAll<Price>(path, { account_provider_id: provider.id, model_rule }, 100))); return [...new Map(lists.flat().map((p) => [p.id, p])).values()].sort((a, b) => a.model.localeCompare(b.model)); });
   const [open, setOpen] = useState<Price | 'new' | null>(null);
   useWantedRow(ROW, { rows: query.data, loading: query.isFetching, idOf: (p) => p.id, noun: 'price' }, setOpen);
-  const turn = useAction(({ row, on }: { row: Price; on: boolean }) => call({ method: 'PATCH', path: `${path}/${enc(row.id)}`, body: { enable: on } }), { success: ({ on }) => (on ? 'Price used for new requests' : 'Price not used any more'), refresh: [key], needs: NEEDS });
+  const turn = useAction(async ({ row, on }: { row: Price; on: boolean }) => { const one = `${path}/${enc(row.id)}`; return call({ method: 'PATCH', path: one, body: priceChange(await get<Price>(one), { enable: on }) }); }, { success: ({ on }) => (on ? 'Price used for new requests' : 'Price not used any more'), refresh: [key], needs: NEEDS });
   const remove = useAction((row: Price) => call({ method: 'DELETE', path: `${path}/${enc(row.id)}` }), { success: 'Price deleted', refresh: [key], needs: NEEDS });
   const add = <Button onClick={() => setOpen('new')}><Plus size={14} /> Add price</Button>;
   return (
@@ -112,11 +113,11 @@ function PriceDialog({ path, listKey, provider, rows, old, onClose }: { path: st
       if (model === old.model) delete next.model;
       if (form.rule === old.model_rule) delete next.model_rule;
       if (!Object.keys(next).length) return toast.ok('Nothing was changed');
-      // A request without the rule makes it "exactly" again, because that is what Cloudflare starts with.
-      await call({ method: 'PATCH', path: `${path}/${enc(old.id)}`, body: { model_rule: form.rule, ...next } });
+      const one = `${path}/${enc(old.id)}`;
+      await call({ method: 'PATCH', path: one, body: priceChange(await fresh(one, old, next, 'price'), next) });
     } else await call({ method: 'POST', path, body: { account_provider_id: provider.id, cost_type: 'tokens', enable: true, ...next } });
     toast.ok('Price saved');
-    void client.invalidateQueries({ queryKey: listKey });
+    await settled(client.invalidateQueries({ queryKey: listKey }));
   };
   return (
     <SaveDialog title={old ? `Price of ${old.model}` : 'Add price'} action={old ? 'Save' : 'Add price'} onSave={submit} onClose={onClose}>

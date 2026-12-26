@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   actionText, aliasBody, aliasError, aliasProblem, cents, CATEGORIES, deleteKeyText, dlpEffects, dlpProblem, guardrailEffects, guardrailsBody, isOldDlp, join, keySlug, lastsFor, nameOfProvider, nextReset, NEW_POLICY, NO_SECRET, perMillion, perToken, policyBody, policyChanges, policyEffects, policyForm, policyFromJson, policyState,
-  preview, priceProblem, readKey, readLabels, recordConflict, roleProblem, sameGuardrails, secretText, sharesBudget, simulatedText, testText, topUp, toRules, trustPolicy, whatText, whoText, type Policy, type PolicyForm, type ProviderKey,
+  lastUsed, preview, priceChange, priceProblem, readKey, readLabels, recordConflict, roleProblem, sameGuardrails, secretText, sharesBudget, simulatedText, testText, topUp, toRules, trustPolicy, whatText, whoText, type Policy, type PolicyForm, type ProviderKey,
 } from '../../src/renderer/src/lib/gateway-rules';
 
 describe('unsafe content', () => {
@@ -143,13 +143,24 @@ describe('policies', () => {
     expect(effects([], [wall])).toMatchObject({ stops: true, all: true, text: expect.stringContaining('All requests to this gateway are refused with 403') });
     expect(effects([open, wall], [{ ...open, enabled: false }, wall])).toMatchObject({ all: true });
     // A block of everything counts more than what other policies allow, also if it names somebody.
-    for (const nobody of [policy('nobody', { action: 'block' }), policy('nobody', { action: 'block', who: 'each' }), policy('nobody', { action: 'block', what: 'models', models: '*' })]) {
+    for (const nobody of [policy('nobody', { action: 'block' }), policy('nobody', { action: 'block', who: 'each' }), policy('nobody', { action: 'block', what: 'models', models: '*/*, */*/*' })]) {
       expect(effects([open], [open, nobody])).toMatchObject({ stops: true, all: true, text: 'All requests to this gateway are refused with 403, because “nobody” blocks all models for everyone. No other policy can allow them. It can take up to 15 minutes until this applies everywhere.' });
       expect(policyState([open, nobody])).toEqual({ bad: true, text: 'All requests are refused, because “nobody” blocks all models for everyone.' });
       expect(effects([open, nobody], [open, sales, nobody])).toMatchObject({ stops: false, all: false, text: expect.stringContaining('stay refused with 403') });
       expect(effects([open, nobody], [open])).toMatchObject({ stops: false, text: expect.stringMatching(/^Requests get through again\. It can/) });
     }
     expect(effects([open], [open, policy('some', { action: 'block', condition: 'cf.country == "US"' })])).toMatchObject({ stops: true, all: false, text: expect.stringContaining('Refused with 403: Everyone, if cf.country == "US", all models.') });
+  });
+  it('know that a * ends at the slash in the name of a model', () => {
+    const star = policy('star', { action: 'block', what: 'models', models: '*' });
+    expect(effects([open], [open, star])).toMatchObject({ all: false, text: expect.stringContaining('“*” does not fit names with a slash') });
+    expect(policyState([open, star]).bad).toBe(false);
+    // Names of Workers AI have one slash more.
+    expect(effects([open], [open, policy('most', { action: 'block', what: 'models', models: '*/*' })])).toMatchObject({ stops: true, all: false });
+    // Nothing stays allowed if what is spared fits no model.
+    const except = (models: string) => effects([open], [open, policy('except', { action: 'except', what: 'models', models })]);
+    expect(except('*')).toMatchObject({ stops: true, all: true, text: expect.stringContaining('All requests to this gateway are refused') });
+    expect(except('*, openai/*')).toMatchObject({ stops: true, all: false });
   });
   it('say what a block, a budget and the end of a policy do', () => {
     expect(effects([open], [open, wall])).toMatchObject({ stops: true, all: false, text: expect.stringMatching(/^Refused with 403: Everyone, openai\/gpt-\*\. No other policy can allow it\. It can take/) });
@@ -192,6 +203,16 @@ describe('aliases', () => {
 });
 
 describe('credits and prices', () => {
+  it('keeps the rule and the kind of a price when something else is changed', () => {
+    const price = { id: 'p', account_provider_id: 'x', model: 'ours', model_rule: 'starts-with' as const, cost_type: 'requests' };
+    expect(priceChange(price, { enable: false })).toEqual({ model_rule: 'starts-with', cost_type: 'requests', enable: false });
+    expect(priceChange({ ...price, cost_type: undefined }, { model_rule: 'contains' })).toEqual({ model_rule: 'contains' });
+  });
+  it('shows the day on which a key was used, and no hour that nobody knows', () => {
+    const now = Date.parse('2026-12-26T01:00:00Z');
+    expect([lastUsed('2026-12-26', now), lastUsed(null, now)]).toEqual(['Today', 'Not noted']);
+    expect(lastUsed('2026-12-25', now)).toMatch(/25/);
+  });
   it('reads cents', () => expect([cents(123456), cents(-250), cents(0.4), cents(null), cents(500, 'eur'), cents(500, 'odd name')]).toEqual(['$1,234.56', '-$2.50', '$0.00', '\u2013', '\u20ac5.00', '$5.00']));
   it('says whether credits are bought by themselves', () => {
     expect(topUp({ balance: 1, topup_config: { amount: 5000, threshold: 1000 } })).toEqual({ on: true, text: 'Below $10.00, Cloudflare buys $50.00 more', problem: undefined });

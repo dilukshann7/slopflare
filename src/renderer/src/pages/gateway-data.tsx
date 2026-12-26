@@ -21,7 +21,7 @@ export interface GatewayTabProps {
 
 export const LIST = SECTIONS['ai-gateway'][0];
 export const NEEDS = 'AI Gateway';
-export const FIGURES_NEED = 'Account Analytics';
+export const FIGURES_NEED = 'Account Analytics Read';
 export const SUMS = 'count sum { cost tokensIn tokensOut cachedRequests erroredRequests }';
 export const SAMPLED = 'Cloudflare works these figures out from a sample of the requests, and costs from public prices, so they are estimates.';
 
@@ -42,7 +42,7 @@ export function useSettings(id: string, inline = false) {
   const account = useAccount(), path = pathOf(account.id, id);
   return useAction(async ({ change, seen }: Change) => {
     const now = await get<Gateway>(path);
-    if (seen && Object.keys(change).some((name) => JSON.stringify(seen[name] ?? null) !== JSON.stringify(now[name] ?? null))) throw new Error('This was changed elsewhere after you opened it, so nothing was saved. Close the window if there is one, and look at it again.');
+    if (seen && Object.keys(change).some((name) => JSON.stringify(seen[name] ?? null) !== JSON.stringify(now[name] ?? null))) throw new Error(`This was changed elsewhere ${inline ? 'after you opened it, so nothing was saved. Close this window and open it again, so that the other change is not lost.' : 'in the meantime, so nothing was saved. It is loaded again, so look at it first.'}`);
     return call({ method: 'PUT', path, body: withSettings(now, change, LIST.edit!) });
   }, { success: (v) => v.done ?? 'Changes saved', refresh: [['ai-gateway', account.id, id], ['resource', `/accounts/${account.id}/ai-gateway/gateways`]], needs: NEEDS, inline });
 }

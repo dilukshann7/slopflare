@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { SECTIONS } from '../../src/renderer/src/data/resources';
 import {
-  changesOf, csvOf, deleteOld, eventQuery, fieldMap, figureFilter, FORMS, fromEvent, fromLegacy, insights, isOf, labelsOf, lasting, legacyQuery, limitText, logFields, median, merge, readError, readHeaders, readPrompt, readReply, sample,
+  changesOf, csvOf, deleteOld, eventQuery, fieldMap, figureFilter, FORMS, fromEvent, fromLegacy, insights, isOf, labelsOf, lasting, legacyQuery, limitText, logFields, median, merge, readError, readHeaders, readPrompt, readReply, roomQuestion, sample,
   spanOf, storage, summary, textsOf, took, usd, usersOf, WAYS, whyEmpty, withSettings, type Gateway, type LegacyLog, type TelemetryEvent, type UserDay,
 } from '../../src/renderer/src/lib/gateway';
 import { formProblem, toForm } from '../../src/renderer/src/lib/resource';
@@ -163,6 +163,23 @@ describe('settings of a gateway', () => {
     expect(send('limit', {}, { limited: true, requests: '20', window: 'own', window_own: '90' })).toEqual({ rate_limiting_limit: 20, rate_limiting_interval: 90, rate_limiting_technique: 'fixed' });
     expect(send('limit', { rate_limiting_limit: 20, rate_limiting_interval: 60 }, { limited: false })).toEqual({ rate_limiting_limit: 0, rate_limiting_interval: 0 });
     expect(send('retries', {}, { attempts: '2', delay: '250', backoff: 'linear' })).toEqual({ retry_max_attempts: 2, retry_delay: 250, retry_backoff: 'linear' });
+  });
+  it('sends no limit for logs that nobody chose', () => {
+    // A gateway without a limit of its own shows an empty form, and what stays empty is not sent.
+    expect(FORMS.storage.start(gateway)).toEqual({ most: '', full: '' });
+    expect(send('storage', {}, {})).toEqual({});
+    expect(send('storage', {}, { full: 'DELETE_OLDEST' })).toEqual({ log_management_strategy: 'DELETE_OLDEST' });
+    expect(send('storage', {}, { most: '20000', full: 'STOP_INSERTING' })).toEqual({ log_management: 20_000, log_management_strategy: 'STOP_INSERTING' });
+    expect(send('storage', { log_management: 20_000, log_management_strategy: 'DELETE_OLDEST' }, { most: '' })).toEqual({ log_management: null });
+    expect(() => FORMS.storage.change({ most: '20000', full: '' })).toThrow('when it is full');
+  });
+  it('asks before a new limit deletes logs', () => {
+    const ask = (now: Partial<Gateway>, change: Partial<Gateway>, rows?: number | null) => roomQuestion({ ...gateway, ...now }, change, rows);
+    const stops = { log_management: 1_000_000, log_management_strategy: 'STOP_INSERTING' as const }, deletes = { ...stops, log_management_strategy: 'DELETE_OLDEST' as const };
+    expect(ask(stops, { log_management_strategy: 'DELETE_OLDEST', log_management: 100_000 }, 400_000)).toMatch(/^About 400,000 logs are stored, and there is room for 100,000\. Cloudflare deletes the oldest ones/);
+    expect(ask(deletes, { log_management: 100_000 }, null)).toMatch(/^It is not known how many logs are stored\. If there are more than 100,000: Cloudflare deletes/);
+    // Nothing is lost if they fit, if new ones are refused, or if the same was deleted before.
+    expect([ask(stops, { log_management_strategy: 'DELETE_OLDEST' }, 400_000), ask(stops, { log_management: 100_000 }, 400_000), ask(deletes, { log_management: 2_000_000 }, null), ask({}, { log_management_strategy: 'DELETE_OLDEST' }), ask(deletes, { cache_ttl: 60 }, null)]).toEqual([undefined, undefined, undefined, undefined, undefined]);
   });
   it('refuses numbers that Cloudflare refuses', () => {
     expect(() => FORMS.retries.change({ attempts: '2', delay: '60001', backoff: 'linear' })).toThrow('60,000');

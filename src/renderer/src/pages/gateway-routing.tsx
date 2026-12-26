@@ -2,7 +2,7 @@ import { ArrowDown, ArrowUp, Pencil, Plus, Trash2, X } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useAccount } from '../lib/account';
-import { call, enc, getAll, useAction } from '../lib/api';
+import { call, enc, getAll, settled, useAction } from '../lib/api';
 import { ago, dash, dateTime, num } from '../lib/format';
 import type { Gateway } from '../lib/gateway';
 import { aliasBody, aliasError, MOST_ALIASES, routingText, type Alias, type AliasModel } from '../lib/gateway-rules';
@@ -73,7 +73,7 @@ function NewRoute({ gateway, path, listKey, names, onClose }: { gateway: Gateway
     if (form.first.trim() === form.second.trim()) throw new Error('Choose two different models.');
     const { result } = await call<Route>({ method: 'POST', path, body: { name, elements: newRoute(form.template, form.first, form.second) } });
     toast.ok(`${name} created`);
-    await client.invalidateQueries({ queryKey: listKey });
+    await settled(client.invalidateQueries({ queryKey: listKey }));
     if (result?.id) go('ai-gateway', 'ai-gateway', gateway.id, 'routing', result.id);
   };
   return (
@@ -162,7 +162,7 @@ function AliasDialog({ path, listKey, gateway, old, names, onClose }: { path: st
       await call({ method: 'PUT', path: `${path}/${enc(old.id)}`, body });
     }
     toast.ok(old ? 'Alias saved' : `${id} created`);
-    void client.invalidateQueries({ queryKey: listKey });
+    await settled(client.invalidateQueries({ queryKey: listKey }));
   };
   return (
     <SaveDialog title={old ? `Alias ${old.name}` : 'Create alias'} action={old ? 'Save' : 'Create alias'} onSave={submit} onClose={onClose}>

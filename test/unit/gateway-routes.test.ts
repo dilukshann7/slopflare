@@ -118,6 +118,21 @@ describe('changing a route', () => {
     const a = newRoute('split', 'openai/a', 'openai/b'), b = setShares(a, 'split_1', [['50.1', 'model_1'], ['49.9', 'model_2']]);
     expect(differences(a, b)).toEqual(['Splits as 50.1% / 49.9%, before as 90% / 10%.']);
   });
+  it('notices another first step, and models that change places', () => {
+    expect(differences(steps, connect(steps, 'start', 'next', 'small'))).toEqual(['Begins with the model chat-small, before with condition (If plan is “paid”).']);
+    const [large, small] = ['large', 'small'].map((id) => steps.find((s) => s.id === id)!.properties!), swapped = setProperties(setProperties(steps, 'large', { model: small.model }), 'small', { model: large.model });
+    expect(differences(steps, swapped)).toEqual([expect.stringMatching(/^Changes: the model chat-large to the model chat-small, OpenAI/), expect.stringMatching(/^Changes: the model chat-small to the model chat-large, OpenAI/)]);
+    // The old model is still used by another step, so only the name of the new one would say too little.
+    const twice = setProperties(steps, 'small', { model: large.model });
+    expect(differences(twice, setProperties(twice, 'small', { model: 'chat-new' }))).toEqual(['Uses the model chat-new from OpenAI, which it did not use before.', expect.stringMatching(/^Changes: the model chat-large to the model chat-new/)]);
+  });
+  it('is never silent about a difference', () => {
+    const twins = newRoute('split', 'openai/a', 'openai/a'), swapped = connect(twins, 'start', 'next', twins.find((s) => s.type === 'model')!.id);
+    expect(differences(twins, swapped)).not.toEqual([]);
+    const again = steps.map((s) => (s.id === 'start' ? { ...s, outputs: { next: { elementId: 'copy' } } } : s)).concat({ ...steps.find((s) => s.id === 'plan')!, id: 'copy' });
+    expect(differences(again, connect(again, 'start', 'next', 'plan'))).toEqual(['Its steps are linked in another way.']);
+    expect(differences(steps, [...steps].reverse())).toEqual([]);
+  });
 });
 
 describe('versions', () => {

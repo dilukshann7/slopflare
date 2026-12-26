@@ -31,7 +31,7 @@ const version = (route, n, days, elements, extra = {}) => ({ version_id: uuid(`v
 const route = (name, days, versions, live) => ({ id: uuid(`route ${name}`).slice(0, 13), name, created_at: ago(days), modified_at: ago(versions[0] ? 1 : days), versions, live: versions[live].version_id, since: versions[live].created_at });
 /** Its page is looked at in test/e2e/pages.mjs. */
 export const ROUTE = uuid('route support').slice(0, 13);
-const key = (provider_slug, alias, end, used, changed, extra = {}) => ({ id: uuid(`key ${provider_slug} ${alias}`), alias, provider_slug, default_config: alias === 'default', secret_preview: `****${end}`, secret_id: uuid(`secret ${provider_slug} ${alias}`).replaceAll('-', ''), last_used_at: used === null ? null : ago(used), modified_at: ago(changed), rate_limit_period: 60, ...extra });
+const key = (provider_slug, alias, end, used, changed, extra = {}) => ({ id: uuid(`key ${provider_slug} ${alias}`), alias, provider_slug, default_config: alias === 'default', secret_preview: `****${end}`, secret_id: uuid(`secret ${provider_slug} ${alias}`).replaceAll('-', ''), last_used_at: used === null ? null : ago(used).slice(0, 10), modified_at: ago(changed), rate_limit_period: 60, ...extra });
 const policy = (name, actor, resource, condition, action, enabled = true) => ({ id: uuid(`policy ${name}`), name, enabled, actor, resource, condition, action, created_at: ago(80), modified_at: ago(9) });
 
 function setup(db) {
@@ -214,12 +214,13 @@ export default async function ({ is, A, path, q, body, db, ok, fail, paged, send
     s.prices.push(made);
     return answer(made);
   }
-  if ((m = is(`(PATCH|DELETE) ${A}/ai-gateway/custom-providers/costs/([\\w-]+)`))) {
+  if ((m = is(`(GET|PATCH|DELETE) ${A}/ai-gateway/custom-providers/costs/([\\w-]+)`))) {
     const p = s.prices.find((x) => x.id === m[3]);
     if (!p) return no(404, 7002, 'Price not found');
+    if (m[1] === 'GET') return answer(p);
     if (m[1] === 'DELETE') { s.prices = s.prices.filter((x) => x !== p); return answer(p); }
-    // As Cloudflare describes it: a rule that is left out becomes "equals".
-    return answer(Object.assign(p, { model_rule: 'equals' }, body, { modified_at: ago(0) }));
+    // As Cloudflare describes it: a rule or a kind of cost that is left out becomes the default.
+    return answer(Object.assign(p, { model_rule: 'equals', cost_type: 'tokens' }, body, { modified_at: ago(0) }));
   }
   return false;
 }

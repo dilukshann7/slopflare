@@ -3,6 +3,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useAccount } from '../lib/account';
 import { call, CfError, enc, explain, get, useAction, useApi } from '../lib/api';
+import { patch, useOpened } from '../lib/careful';
 import { ago, dateTime, num } from '../lib/format';
 import { lasting, PROVIDERS, type Gateway } from '../lib/gateway';
 import { join, nameOfProvider, STANDARD } from '../lib/gateway-rules';
@@ -47,7 +48,7 @@ export function GatewayRoute({ gateway: g, id }: { gateway: Gateway; id: string 
           if (await ask({ title: `Put the version from ${dateTime(v.created_at)} live?`, body: <Effects lines={changes.length ? changes : ['It does the same as the one that is live.']}><p>Apps that ask for <span className="mono">{name}</span> use it from their next request on. The version that is live now stays in the list, so you can go back.</p>{problems.length > 0 && <p className="gw-warn">It may not work: {problems.map((p) => p.text).join(' ')}</p>}</Effects>, action: 'Put live', safe: !problems.length })) deploy.mutate({ version: v });
         };
         const askRemove = async () => { if (await ask({ title: `Delete the route ${route.name}?`, body: <>Apps that ask for <span className="mono">{name}</span> fail at once. All of its versions are deleted, and that cannot be undone.</>, action: 'Delete route', typeToConfirm: route.name })) remove.mutate(); };
-        if (editing) return <Editor gateway={g} route={route} path={path} start={editing} live={live} versions={list} onDone={async (saved) => { setEditing(null); setChosen(null); setShown(saved); await refresh(); }} onClose={() => { setEditing(null); setChosen(null); }} />;
+        if (editing) return <Editor gateway={g} route={route} path={path} start={editing} versions={list} onDone={async (saved) => { setEditing(null); setChosen(null); setShown(saved); await refresh(); }} onClose={() => { setEditing(null); setChosen(null); }} />;
         return (
           <div className="stack">
             <div className="row wrap between gw-line">
@@ -92,13 +93,13 @@ export function GatewayRoute({ gateway: g, id }: { gateway: Gateway; id: string 
   );
 }
 
-function Rename({ route, path, names, onDone, onClose }: { route: Route; path: string; names: string[]; onDone: () => unknown; onClose: () => void }) {
-  const [name, setName] = useState(route.name);
+function Rename({ route: given, path, names, onDone, onClose }: { route: Route; path: string; names: string[]; onDone: () => unknown; onClose: () => void }) {
+  const route = useOpened(given), [name, setName] = useState(route.name);
   const submit = async () => {
     const next = name.trim().replace(/^dynamic\//, ''), problem = routeNameProblem(next, names);
     if (next === route.name) return toast.ok('Nothing was changed');
     if (problem) throw new Error(problem);
-    await call({ method: 'PATCH', path, body: { name: next } });
+    await patch(path, route, { name: next }, 'route');
     toast.ok(`The route is called ${next} now`);
     void onDone();
   };
@@ -138,7 +139,9 @@ function Flow({ steps, chosen, onChoose, problems = [] }: { steps: Step[]; chose
 
 /* ---------- A new version ---------- */
 
-function Editor({ gateway: g, route, path, start, live, versions, onDone, onClose }: { gateway: Gateway; route: Route; path: string; start: Step[]; live: Step[]; versions: Version[]; onDone: (version: string | null) => Promise<unknown>; onClose: () => void }) {
+function Editor({ gateway: g, route: given, path, start, versions, onDone, onClose }: { gateway: Gateway; route: Route; path: string; start: Step[]; versions: Version[]; onDone: (version: string | null) => Promise<unknown>; onClose: () => void }) {
+  // With the version that was live when this was opened. Another one is not replaced without a look at it.
+  const route = useOpened(given), live = liveSteps(route);
   const [steps, setSteps] = useState(start);
   const [past, setPast] = useState<Step[][]>([]);
   const [chosen, setChosen] = useState<string | null>(null);
