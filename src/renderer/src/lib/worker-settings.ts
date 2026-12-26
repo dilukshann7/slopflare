@@ -158,7 +158,7 @@ const verb = (key: keyof Runtime) => (key === 'limits' || key === 'compatibility
 /** Why saving would undo something that was changed elsewhere, or null. Only what is about to change counts. */
 export function runtimeChangedElsewhere(change: Runtime, seen: Runtime | undefined, now: Runtime): string | null {
   const key = (Object.keys(change) as (keyof Runtime)[]).find((k) => differs(k, seen, now));
-  return key ? `${NAMES[key]} ${verb(key)} changed elsewhere in the meantime, so nothing was saved. This page shows the new state now.` : null;
+  return key ? `${NAMES[key]} ${verb(key)} changed elsewhere after you opened this, so nothing was saved. Close this window and open it again, so that the other change is not lost.` : null;
 }
 /** What Cloudflare took without an error, but did not change. */
 export function runtimeIgnored(change: Runtime, after: Runtime): string | null {
@@ -343,7 +343,8 @@ export function routeProblem(pattern: string, zone: string): string | null {
 }
 /** “Every address of shop.example.com” or “Only this one address”: what a route takes over. */
 export function routeReach(pattern: string): string {
-  const bare = pattern.trim().toLowerCase().replace(/^https?:\/\//, ''), host = bare.split('/')[0], name = routeHost(bare), path = bare.slice(host.length);
+  // Capitals count in a path, but not in a hostname.
+  const bare = pattern.trim().replace(/^https?:\/\//i, ''), host = bare.split('/')[0].toLowerCase(), name = routeHost(bare), path = bare.slice(host.length);
   const where = host.startsWith('*.') ? `every subdomain of ${name}` : host.startsWith('*') ? `${name} and all its subdomains` : host;
   if (!path || path === '/') return `Only the start page of ${where}. Add /* for all pages.`;
   if (path === '/*') return `Every page of ${where}`;

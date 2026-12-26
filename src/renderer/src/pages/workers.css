@@ -22,7 +22,7 @@
 
 /* ---------- Logs ---------- */
 .wk-log { padding: 4px 14px 14px; }
-.wk-log-head, .wk-log-row { display: grid; grid-template-columns: 18px 76px 82px minmax(0, 1fr) 48px 132px; align-items: center; gap: 10px; padding: 4px 12px; }
+.wk-log-head, .wk-log-row { display: grid; grid-template-columns: 18px 84px 82px minmax(0, 1fr) 48px 132px; align-items: center; gap: 10px; padding: 4px 12px; }
 .wk-log-head { min-height: 34px; border-radius: 10px; background: var(--raised); color: var(--ink-2); font-size: 12.5px; }
 .wk-log-row { width: 100%; min-height: 40px; border: 0; border-bottom: 1px solid var(--line); background: none; text-align: left; cursor: pointer; transition: background var(--ease); }
 .wk-log-row:hover { background: var(--row-hover); }
@@ -84,6 +84,6 @@
 @media (max-width: 1080px) {
   .trend-card { padding-inline: 16px; }
   .trends { grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); }
-  .wk-log-head, .wk-log-row { grid-template-columns: 18px 68px 80px minmax(0, 1fr) 46px 126px; gap: 8px; }
+  .wk-log-head, .wk-log-row { grid-template-columns: 18px 80px 80px minmax(0, 1fr) 46px 126px; gap: 8px; }
   .wk-editor.files { grid-template-columns: 176px minmax(0, 1fr); }
 }

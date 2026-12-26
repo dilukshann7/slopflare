@@ -35,13 +35,16 @@ export const appAt = (apps: AccessApp[], place: Place) => apps.find((app) => des
 /** Whether the application protects something else as well, so that it cannot be deleted for this place alone. */
 export const isShared = (app: AccessApp) => destinations(app).length > 1;
 
-/** Applications for single addresses, such as app.example.com or *.example.com. They count before a rule for the Worker. */
+/**
+ * Applications for single addresses, such as app.example.com or *.example.com. They count before a rule for the Worker.
+ * Routes count as hosts too: *.example.com/* is every subdomain, *example.com/* these and the name itself.
+ */
 export function appsForHosts(apps: AccessApp[], hosts: string[]): { app: AccessApp; uri: string }[] {
   const covers = (uri: string, host: string) => {
-    const name = uri.split('/')[0];
-    return name === host || (name.startsWith('*.') && host.endsWith(name.slice(1)));
+    const name = uri.split('/')[0], below = host.startsWith('*') ? `.${host.replace(/^\*\.?/, '')}` : null;
+    return name === host || (name.startsWith('*.') && host.endsWith(name.slice(1))) || (!!below && (name.endsWith(below) || (!host.startsWith('*.') && name === below.slice(1))));
   };
-  return apps.flatMap((app) => destinations(app).filter((d) => (d.type ?? 'public') === 'public' && d.uri && hosts.some((h) => covers(bare(d.uri), h.toLowerCase()))).map((d) => ({ app, uri: bare(d.uri) })));
+  return apps.flatMap((app) => destinations(app).filter((d) => (d.type ?? 'public') === 'public' && d.uri && hosts.some((h) => covers(bare(d.uri), bare(h).split('/')[0]))).map((d) => ({ app, uri: bare(d.uri) })));
 }
 
 export type SignIn =

@@ -25,11 +25,11 @@ interface Connected {
 const load = (path: string) => get<BuildConfig>(path);
 
 /** Everything about building a Worker from its repository. */
-export function WorkerBuilds({ name, tag, refresh }: { name: string; tag?: string; /** What a finished build may have changed. */ refresh: string[][] }) {
+export function WorkerBuilds({ name, tag, refresh }: { name: string; tag: string; /** What a finished build may have changed. */ refresh: string[][] }) {
   const account = useAccount();
   const triggers = useTriggers(tag);
-  const path = `/accounts/${account.id}/builds/workers/${enc(tag ?? '')}`, key = ['worker-build-config', account.id, tag ?? ''];
-  const config = useApi(key, () => load(path).catch((e: CfError) => { if (e.status === 404) return null; throw e; }), { enabled: !!tag });
+  const path = `/accounts/${account.id}/builds/workers/${enc(tag)}`, key = ['worker-build-config', account.id, tag];
+  const config = useApi(key, () => load(path).catch((e: CfError) => { if (e.status === 404) return null; throw e; }));
   const minutes = useApi(['build-minutes', account.id], () => get<{ has_reached_build_minutes_limit?: boolean | null; build_minutes_refresh_on?: string | null }>(`/accounts/${account.id}/builds/account/limits`));
   if (!triggers.data && triggers.error) return <Card title="Builds from Git"><div className="s-none"><NoBuilds error={triggers.error} /></div></Card>;
   if (!triggers.data || (config.isPending && !config.error)) return <Card title="Builds from Git"><Async query={triggers} rows={5}>{() => <Async query={config} rows={5}>{() => null}</Async>}</Async></Card>;
@@ -44,9 +44,9 @@ export function WorkerBuilds({ name, tag, refresh }: { name: string; tag?: strin
   return (
     <div className="stack">
       {used && <div className="note-box"><Info size={16} /><div><b>The free build minutes are used up.</b> New builds do not start{minutes.data?.build_minutes_refresh_on ? ` until ${dateTime(minutes.data.build_minutes_refresh_on)}` : ' until next month'}. Deploying from a terminal still works.</div></div>}
-      <Builds tag={tag!} triggers={triggers.data} refresh={refresh} />
-      {config.data ? <Settings path={path} tag={tag!} config={config.data} refresh={[key]} /> : config.error && <Card title="Build settings"><Async query={config} needs={`${NEEDS} Read`}>{() => null}</Async></Card>}
-      {config.data !== null && <DeployHooks path={path} tag={tag!} branch={config.data?.git_repository?.branch ?? 'main'} />}
+      <Builds tag={tag} triggers={triggers.data} refresh={refresh} />
+      {config.data ? <Settings path={path} tag={tag} config={config.data} refresh={[key]} /> : config.error && <Card title="Build settings"><Async query={config} needs={`${NEEDS} Read`}>{() => null}</Async></Card>}
+      {config.data !== null && <DeployHooks path={path} tag={tag} branch={config.data?.git_repository?.branch ?? 'main'} />}
     </div>
   );
 }
@@ -112,7 +112,7 @@ function SettingsDialog({ path, config, env, refresh, onClose }: Connected & { e
   const [form, setForm] = useState(start);
   const tokens = useTokens();
   const problem = buildProblem(form), ok = !problem && buildChanged(start, form);
-  const save = useAction(async () => call({ method: 'PATCH', path, body: buildSettingsPatch(await load(path), env, start, form) }), { success: 'Settings saved. The next build uses them', refresh, needs: NEEDS, inline: true, onDone: onClose });
+  const save = useAction(async () => call({ method: 'PATCH', path, body: buildSettingsPatch(await load(path), env, start, form) }), { success: env === 'production' ? 'Settings saved. The next build uses them' : 'Settings saved for new previews', refresh, needs: NEEDS, inline: true, onDone: onClose });
   const text = (field: 'branch' | 'build' | 'deploy' | 'root', placeholder: string) => <input className="mono" value={form[field]} placeholder={placeholder} spellCheck={false} onChange={(e) => setForm({ ...form, [field]: e.target.value })} />;
   const paths = (field: 'includes' | 'excludes') => <textarea rows={3} className="mono" value={form[field]} spellCheck={false} onChange={(e) => setForm({ ...form, [field]: e.target.value } as BuildForm)} />;
   return (
@@ -138,7 +138,7 @@ function SettingsDialog({ path, config, env, refresh, onClose }: Connected & { e
       )}
       <div className="row between"><span>Keep dependencies between builds, which makes them faster</span><Switch label="Build cache" checked={form.cache} onChange={(cache) => setForm({ ...form, cache })} /></div>
       {problem && <p className="small wk-bad">{problem}</p>}
-      <p className="muted small">What is live does not change now. The next build uses these settings{env === 'previews' ? ', also for previews that are made later' : ''}.</p>
+      <p className="muted small">What is live does not change now. {env === 'production' ? 'The next build uses these settings.' : 'These settings apply to previews that are made from now on. Previews that exist keep theirs.'}</p>
       <FormError error={save.error} attempt={save.submittedAt} />
     </Dialog>
   );
@@ -167,19 +167,20 @@ function Variables({ path, config, env, refresh }: Connected & { env: BuildEnv }
               <td>{v.is_secret ? <span className="tag plain">Secret</span> : <div className="cell mono" title={v.value ?? ''}>{v.value || dash}</div>}</td>
               <td className="end">
                 <IconButton label={`Edit ${name}`} onClick={() => setDialog({ name, old: v })}><Pencil size={14} /></IconButton>
-                <IconButton label={`Delete ${name}`} danger disabled={remove.isPending} onClick={async () => { if (await ask({ title: `Delete ${name}?`, body: `The next build runs without it and can fail. What is live does not change.${v.is_secret ? ' The value cannot be read back.' : ''}`, action: 'Delete variable' })) remove.mutate({ name, old: v }); }}><Trash2 size={14} /></IconButton>
+                <IconButton label={`Delete ${name}`} danger disabled={remove.isPending} onClick={async () => { if (await ask({ title: `Delete ${name}?`, body: `${env === 'production' ? 'The next build runs without it and can fail. What is live does not change.' : 'Previews that are made from now on are built without it, which can fail. Previews that exist keep it.'}${v.is_secret ? ' The value cannot be read back.' : ''}`, action: 'Delete variable' })) remove.mutate({ name, old: v }); }}><Trash2 size={14} /></IconButton>
               </td>
             </tr>
           ))}</tbody>
         </table></div>
       )}
+      {env === 'previews' && list.length > 0 && <div className="table-foot"><span>New previews start with these variables. Previews that exist keep their own, also if you change or delete a secret here.</span></div>}
       {list.length >= MAX_BUILD_VARS && <div className="table-foot"><span>Cloudflare allows {MAX_BUILD_VARS} variables for builds.</span></div>}
-      {dialog && <VariableDialog {...dialog} taken={list.map(([n]) => n)} send={send} refresh={refresh} onClose={() => setDialog(null)} />}
+      {dialog && <VariableDialog {...dialog} env={env} taken={list.map(([n]) => n)} send={send} refresh={refresh} onClose={() => setDialog(null)} />}
     </Card>
   );
 }
 
-function VariableDialog({ name, old, taken, send, refresh, onClose }: { name?: string; old?: BuildVar; taken: string[]; send: (name: string, next: BuildVar, seen?: BuildVar) => Promise<void>; refresh: string[][]; onClose: () => void }) {
+function VariableDialog({ env, name, old, taken, send, refresh, onClose }: { env: BuildEnv; name?: string; old?: BuildVar; taken: string[]; send: (name: string, next: BuildVar, seen?: BuildVar) => Promise<void>; refresh: string[][]; onClose: () => void }) {
   const [key, setKey] = useState(name ?? '');
   const [text, setText] = useState(old?.value ?? '');
   const [secret, setSecret] = useState(old?.is_secret ?? false);
@@ -187,13 +188,14 @@ function VariableDialog({ name, old, taken, send, refresh, onClose }: { name?: s
   const value = secret ? text.trimEnd() : text;
   const problem = buildVarProblem(key, value, secret, name ? [] : taken);
   const ok = problem === null && (!old || value !== (old.value ?? '') || secret !== old.is_secret) && !(old?.is_secret && !value);
-  const save = useAction(() => send(key, { is_secret: secret, value }, old), { success: 'Variable saved. The next build uses it', refresh, needs: NEEDS, inline: true, onDone: onClose });
+  const save = useAction(() => send(key, { is_secret: secret, value }, old), { success: env === 'production' ? 'Variable saved. The next build uses it' : 'Variable saved for new previews', refresh, needs: NEEDS, inline: true, onDone: onClose });
   return (
     <Dialog title={name ? `Edit ${name}` : 'Add variable'} stay={save.isPending} onClose={() => { if (!save.isPending) onClose(); }} onSubmit={() => ok && save.mutate()} footer={<><Button disabled={save.isPending} onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={save.isPending} disabled={!ok}>Save variable</Button></>}>
       {!name && <Field label="Name" hint={problem ? <span className="wk-bad">{problem}</span> : 'Letters, numbers and underscores.'}><input className="mono" value={key} placeholder="NPM_TOKEN" spellCheck={false} onChange={(e) => setKey(e.target.value.trim())} /></Field>}
       <Field label={old?.is_secret ? 'New value' : 'Value'} hint={old?.is_secret ? 'Cloudflare does not show the current value.' : secret ? 'Nobody can view it after saving.' : 'Everyone with access to this account can read it.'}><textarea rows={3} value={text} spellCheck={false} onChange={(e) => setText(e.target.value)} /></Field>
       <label className="check"><input type="checkbox" checked={secret} onChange={(e) => setSecret(e.target.checked)} /> Secret, hidden after saving</label>
       {name && problem && <p className="small wk-bad">{problem}</p>}
+      {env === 'previews' && <p className="muted small">It applies to previews that are made from now on. Previews that exist keep what they have.</p>}
       <FormError error={save.error} attempt={save.submittedAt} />
     </Dialog>
   );

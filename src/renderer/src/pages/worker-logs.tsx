@@ -4,6 +4,7 @@ import type { TailMessage } from '../../../shared/types';
 import { useAccount } from '../lib/account';
 import { bridge, call, enc, get, useAction, useApi } from '../lib/api';
 import { dash, num, percent } from '../lib/format';
+import { lineTime } from '../lib/observability';
 import { addEntries, keepsLogs, loggedShare, matches, MAX_EVENTS, outcomeLabel, toEntry, withLogs, type LogEntry, type Observability } from '../lib/worker';
 import { Badge, Button, Card, Empty, IconButton, SearchBox, Segmented } from '../ui/kit';
 import { EventsView } from './observability-events';
@@ -203,7 +204,6 @@ function Events({ entries }: { entries: LogEntry[] }) {
   );
 }
 
-const time = (t: number) => new Date(t).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 const Lines = ({ lines }: { lines: LogEntry['lines'] }) => <dl className="wk-lines">{lines.map((l, i) => <div key={i}><dt className={l.level}>{l.level}</dt><dd>{l.text}</dd></div>)}</dl>;
 
 const Row = memo(function Row({ entry }: { entry: LogEntry }) {
@@ -214,7 +214,7 @@ const Row = memo(function Row({ entry }: { entry: LogEntry }) {
     <div className="wk-log-item">
       <button className="wk-log-row" aria-expanded={open} onClick={() => setOpen(!open)}>
         <ChevronRight size={14} />
-        <time>{time(entry.time)}</time>
+        <time>{lineTime(entry.time)}</time>
         <span className="tag plain">{kind}</span>
         <span className="what"><span className="mono">{what || dash}</span>{preview && <small className={exceptions.length ? 'bad' : ''}>{preview}</small>}</span>
         <span className={`code ${status !== undefined && status >= 500 ? 'bad' : ''}`}>{status ?? dash}</span>

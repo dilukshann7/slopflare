@@ -66,7 +66,7 @@ describe('saving the runtime', () => {
   it('stops only if the same part was changed elsewhere', () => {
     const seen = { compatibility_date: '2026-01-01', compatibility_flags: ['a', 'b'], limits: { cpu_ms: 50 } };
     expect(runtimeChangedElsewhere({ limits: { cpu_ms: 100 } }, seen, { ...seen, compatibility_date: '2026-06-01' })).toBeNull();
-    expect(runtimeChangedElsewhere({ limits: { cpu_ms: 100 } }, seen, { ...seen, limits: { cpu_ms: 70 } })).toMatch(/limits were changed elsewhere/);
+    expect(runtimeChangedElsewhere({ limits: { cpu_ms: 100 } }, seen, { ...seen, limits: { cpu_ms: 70 } })).toMatch(/limits were changed elsewhere after you opened this.*open it again/);
     // Another order, or nothing instead of an empty list, is the same.
     expect(runtimeChangedElsewhere({ compatibility_flags: [] }, seen, { ...seen, compatibility_flags: ['b', 'a'] })).toBeNull();
     expect(runtimeChangedElsewhere({ placement: { mode: 'smart' } }, {}, { placement: {} })).toBeNull();
@@ -144,6 +144,8 @@ describe('routes', () => {
     expect(routeReach('*example.com/*')).toBe('Every page of example.com and all its subdomains');
     expect(routeReach('example.com')).toMatch(/Only the start page/);
     expect(routeReach('example.com/api*')).toMatch(/starts with \/api/);
+    // Capitals count in a path, but not in a hostname.
+    expect(routeReach('HTTPS://Example.com/API/*')).toBe('Everything on example.com that starts with /API/');
     expect(routeHost('https://*.Shop.example.com/x')).toBe('shop.example.com');
   });
 });

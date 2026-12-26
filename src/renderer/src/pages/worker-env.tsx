@@ -13,13 +13,19 @@ export function EnvDialog({ path, name, bindings, onClose }: { path: string; nam
   const account = useAccount();
   const [text, setText] = useState('');
   const [chosen, setChosen] = useState<ReadonlyMap<string, 'text' | 'secret'>>(new Map());
-  const { lines, bad } = envLines(text, chosen, bindings);
+  // What was there when the window opened, or was saved from it, and not what somebody else has changed since.
+  const [seen, setSeen] = useState(bindings);
+  const { lines, bad } = envLines(text, chosen, seen);
   const secrets = lines.filter((l) => l.kind === 'secret'), readable = lines.filter((l) => l.kind === 'text' && !l.same), saved = secrets.length + readable.length;
   const replaced = lines.filter((l) => l.old && !l.problem), broken = lines.filter((l) => l.problem);
   const variables = useSettingsChange(path, name, { inline: true, quiet: true });
   const save = useAction(async () => {
     // Variables go first: if a check stops them, nothing was saved yet.
-    if (readable.length) await variables.mutateAsync({ save: textBindings(lines), old: readable.flatMap((l) => l.old ?? []), message: `Set ${readable.map((l) => l.name).join(', ')}`.slice(0, 900), done: '' });
+    if (readable.length) {
+      const next = textBindings(lines);
+      await variables.mutateAsync({ save: next, old: readable.flatMap((l) => l.old ?? []), message: `Set ${readable.map((l) => l.name).join(', ')}`.slice(0, 900), done: '' });
+      setSeen([...seen.filter((b) => !next.some((n) => n.name === b.name)), ...next]);
+    }
     if (!secrets.length) return;
     try {
       const now = await get<WorkerSettingsData>(`${path}/settings`);

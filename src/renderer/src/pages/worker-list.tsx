@@ -2,7 +2,7 @@ import { Activity, ArrowDown, ArrowUp, CalendarClock, Code2, Copy, Radio, Triang
 import { useState } from 'react';
 import { useAccount } from '../lib/account';
 import { copy, graphql, useApi } from '../lib/api';
-import { ago, dash, dateTime, num } from '../lib/format';
+import { ago, dash, dateTime, num, plural } from '../lib/format';
 import { usePins } from '../lib/pins';
 import { pct, share } from '../lib/ranges';
 import { go } from '../lib/route';
@@ -80,7 +80,7 @@ export function OverviewCards({ query, period, onChoose }: { query: ReturnType<t
       {data ? (
         <>
           <Trend title={`Requests, last ${PERIODS[data.period].label}`} icon={Activity} value={num(requests)} note="All Workers together" bars points={points} lines={[{ name: 'Requests', values: data.buckets.map((h) => h.requests), color: 'var(--series-1)' }]} />
-          <Trend title={`Error rate, last ${PERIODS[data.period].label}`} icon={TriangleAlert} value={pct(share(errors, requests))} note={`${num(errors)} requests failed`} format={pct} points={points} lines={[{ name: 'Failed', values: data.buckets.map((h) => share(h.errors, h.requests)), color: 'var(--series-2)' }]} />
+          <Trend title={`Error rate, last ${PERIODS[data.period].label}`} icon={TriangleAlert} value={pct(share(errors, requests))} note={`${plural(errors, 'request')} failed`} format={pct} points={points} lines={[{ name: 'Failed', values: data.buckets.map((h) => share(h.errors, h.requests)), color: 'var(--series-2)' }]} />
         </>
       ) : (
         <section className="card trend-card" style={{ gridColumn: 'span 2' }}>

@@ -3,6 +3,7 @@ import { useState, type ReactNode } from 'react';
 import { SECTIONS } from '../data/resources';
 import { useAccount } from '../lib/account';
 import { bridge, call, enc, get, useAction, useApi, type CfError } from '../lib/api';
+import { useOpened } from '../lib/careful';
 import { num } from '../lib/format';
 import { go } from '../lib/route';
 import { appAt, appsForHosts, include, isShared, newApp, openApp, peopleProblem, policyBody, readSignIn, rulesFor, type AccessApp, type Place, type SignIn } from '../lib/sign-in';
@@ -94,9 +95,11 @@ export function Protect({ apps, place, title, about, name, warning, confirm, off
   );
 }
 
-function PeopleDialog({ title, app, state, place, name, warning, confirm, onClose }: Pick<PartProps, 'title' | 'place' | 'name' | 'warning' | 'confirm'> & { app?: AccessApp; state?: SignIn; onClose: () => void }) {
+function PeopleDialog({ title, app: appNow, state: stateNow, place, name, warning, confirm, onClose }: Pick<PartProps, 'title' | 'place' | 'name' | 'warning' | 'confirm'> & { app?: AccessApp; state?: SignIn; onClose: () => void }) {
   const account = useAccount();
   const { key, now } = useApps();
+  // The list of applications is loaded again while somebody writes here, also after a refused save.
+  const { app, state } = useOpened({ app: appNow, state: stateNow });
   const before = state?.kind === 'limited' ? { lines: state.lines ?? '', members: !!state.members } : { lines: '', members: false };
   const [people, setPeople] = useState(before.lines);
   const [members, setMembers] = useState(before.members);
@@ -113,7 +116,7 @@ function PeopleDialog({ title, app, state, place, name, warning, confirm, onClos
       return call({ method: 'POST', path: base, body: newApp(name, place, allowed) });
     }
     const current = found?.id === app.id ? readSignIn(found) : undefined;
-    if (current?.kind !== 'limited' || !current.policy || current.lines !== before.lines || !!current.members !== before.members) throw new Error('Who can sign in was changed elsewhere in the meantime, so nothing was saved. Close this window to see the new list.');
+    if (current?.kind !== 'limited' || !current.policy || current.lines !== before.lines || !!current.members !== before.members) throw new Error('Who can sign in was changed elsewhere in the meantime, so nothing was saved. Close this window and open it again to see the new list.');
     return call({ method: 'PUT', path: `${base}/${enc(app.id)}/policies/${enc(current.policy.id!)}`, body: policyBody(current.policy, allowed) });
   }, { success: app ? 'List of people saved' : 'Sign-in turned on', refresh: [key], needs: NEEDS, inline: true, onDone: onClose });
   const ok = problem === null && changed && (!!app || !confirm || sure);

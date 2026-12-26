@@ -22,6 +22,14 @@ describe('which application protects a place', () => {
     expect(appsForHosts(own, ['api.example.com']).map((x) => [x.app.id, x.uri])).toEqual([['one', 'api.example.com/admin'], ['star', '*.example.com']]);
     expect(appsForHosts(own, ['notexample.com', 'example.com'])).toEqual([]);
   });
+  it('finds rules for the routes of a Worker, on both sides of a *', () => {
+    const own = ['*.example.com', 'example.com', 'shop.example.com/cart', '*.eu.example.com', '*.example.org'].map((uri) => app(uri, [{ type: 'public', uri }])), found = (route: string) => appsForHosts(own, [route]).map((x) => x.uri);
+    // Every subdomain, but not the name itself.
+    expect(found('*.example.com/*')).toEqual(['*.example.com', 'shop.example.com/cart', '*.eu.example.com']);
+    expect(found('*example.com/*')).toEqual(['*.example.com', 'example.com', 'shop.example.com/cart', '*.eu.example.com']);
+    expect(found('https://*.Shop.example.com/api/*')).toEqual(['*.example.com']);
+    expect(found('example.com/*')).toEqual(['example.com']);
+  });
   it('knows whether a wider rule still asks for a sign-in', () => {
     const everyone: Policy = { id: 'b', decision: 'bypass', include: [{ everyone: {} }] };
     const all = app('all', [{ type: 'all_workers' }]), open = app('open', [{ type: 'worker', worker_id: 't1' }], [everyone]), own = app('own', [{ type: 'worker', worker_id: 't1' }]), previews = app('previews', [{ type: 'all_preview_workers' }]);

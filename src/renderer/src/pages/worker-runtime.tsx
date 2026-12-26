@@ -2,6 +2,7 @@ import { Info, X } from 'lucide-react';
 import { useState } from 'react';
 import { useAccount } from '../lib/account';
 import { get, graphql, useApi } from '../lib/api';
+import { useOpened } from '../lib/careful';
 import { dash, num } from '../lib/format';
 import {
   aboutFlag, cloudName, compatibilityChanges, compatibilityProblem, cpuText, FLAG_NAMES, flagNameOk, flagNote, limitsForm, limitsProblem, placementForm, placementProblem, placementText, SMART, toLimits, toPlacement,
@@ -100,7 +101,8 @@ export function useCompatibilityForm(start: { date: string; flags: string[] }) {
   return { fields, value, ok: !same && !problem && !typed, /** Something is wrong, or a flag was typed but not added. */ pending: !!problem || !!typed };
 }
 
-function CompatibilityDialog({ path, name, settings, onClose }: PartProps) {
+function CompatibilityDialog({ path, name, settings: live, onClose }: PartProps) {
+  const settings = useOpened(live);
   const { fields, value, ok } = useCompatibilityForm({ date: settings.compatibility_date ?? '', flags: settings.compatibility_flags ?? [] });
   const save = useSettingsChange(path, name, { inline: true, onDone: onClose });
   const send = () => save.mutate({ runtime: { compatibility_date: value.date, compatibility_flags: value.flags }, seen: settings, message: `Set compatibility to ${[value.date, ...value.flags].join(', ')}`.slice(0, 900), done: 'Compatibility saved' });
@@ -115,8 +117,8 @@ function CompatibilityDialog({ path, name, settings, onClose }: PartProps) {
 
 const cpuFigure = (us: number) => `${new Intl.NumberFormat('en-US', { maximumFractionDigits: us < 10_000 ? 1 : 0 }).format(us / 1000)} ms`;
 
-function LimitsDialog({ path, name, settings, onClose }: PartProps) {
-  const account = useAccount();
+function LimitsDialog({ path, name, settings: live, onClose }: PartProps) {
+  const account = useAccount(), settings = useOpened(live);
   const start = limitsForm(settings.limits);
   const [form, setForm] = useState(start);
   const problem = limitsProblem(form);
@@ -162,8 +164,8 @@ const ABOUT: Record<PlacementKind, string> = {
   host: 'Cloudflare measures where this address answers, and runs the Worker close to it.',
 };
 
-function PlacementDialog({ path, name, settings, onClose }: PartProps) {
-  const account = useAccount();
+function PlacementDialog({ path, name, settings: live, onClose }: PartProps) {
+  const account = useAccount(), settings = useOpened(live);
   const start = placementForm(settings.placement);
   const [form, setForm] = useState(start);
   const regions = useApi(['placement-regions', account.id], async () => (await get<{ providers?: { id: string; regions?: { id: string }[] }[] }>(`/accounts/${account.id}/workers/placement/regions`)).providers ?? [], { enabled: form.kind === 'region' });

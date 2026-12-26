@@ -5,7 +5,7 @@ import { bridge, call, enc, get, useAction, useApi, type CfError } from '../lib/
 import { zoneFor } from '../lib/tunnel';
 import type { WorkerScript, Zone } from '../lib/types';
 import { routeHost, routeProblem, routeReach } from '../lib/worker-settings';
-import { ask, Button, Card, Dialog, Empty, ErrorBox, Field, FormError, IconButton, Switch } from '../ui/kit';
+import { ask, Async, Button, Card, Dialog, Empty, ErrorBox, Field, FormError, IconButton, Switch } from '../ui/kit';
 import { WorkerSignIn } from './sign-in';
 
 const NEEDS = 'Workers Scripts';
@@ -40,8 +40,12 @@ interface WorkerDomain {
   zone_name?: string;
 }
 
+type Listed = ReturnType<typeof useApi<WorkerScript[]>>;
+/** Stands for a card that needs what the list of Workers says, as long as this Worker is not in it. */
+export const NotListed = ({ title, list }: { title: string; list: Listed }) => <Card title={title}><Async query={list} rows={5} needs={NEEDS}>{() => <Empty title="This Worker was not found">It is not in the list of Workers. Maybe it was deleted.</Empty>}</Async></Card>;
+
 /** Who can reach a Worker, and where. */
-export function WorkerDomains({ path, name, script }: { path: string; name: string; script?: WorkerScript }) {
+export function WorkerDomains({ path, name, script, list }: { path: string; name: string; script?: WorkerScript; list: Listed }) {
   const account = useAccount();
   const base = `/accounts/${account.id}/workers`, key = ['worker-domains', account.id, name];
   const { state: sub, host } = useAddress(name);
@@ -53,7 +57,7 @@ export function WorkerDomains({ path, name, script }: { path: string; name: stri
     await call({ method: 'POST', path: `${path}/subdomain`, body: { enabled: now.enabled, previews_enabled: now.previews_enabled, ...next } });
   }, { success: 'Address updated', refresh: [['worker-subdomain', account.id, name]], needs: NEEDS });
   const detach = useAction((d: WorkerDomain) => call({ method: 'DELETE', path: `${base}/domains/${enc(d.id)}` }), { success: 'Domain removed', refresh: [key], needs: NEEDS });
-  const hosts = [...(domains.data ?? []).map((d) => d.hostname), ...(host && sub.data?.enabled ? [host] : []), ...(script?.routes ?? []).map((r) => routeHost(r.pattern))];
+  const hosts = [...(domains.data ?? []).map((d) => d.hostname), ...(host && sub.data?.enabled ? [host] : []), ...(script?.routes ?? []).map((r) => r.pattern)];
 
   return (
     <div className="stack">
@@ -88,8 +92,8 @@ export function WorkerDomains({ path, name, script }: { path: string; name: stri
           }} />
         </div>
       </Card>
-      <Routes name={name} script={script} />
-      <WorkerSignIn name={name} tag={script?.tag} hosts={hosts} />
+      {script ? <Routes name={name} script={script} /> : <NotListed title="Routes" list={list} />}
+      {script && <WorkerSignIn name={name} tag={script.tag} hosts={hosts} />}
       {adding && <DomainDialog name={name} refresh={key} onClose={() => setAdding(false)} />}
     </div>
   );
@@ -103,15 +107,15 @@ interface Route {
   script?: string | null;
 }
 
-function Routes({ name, script }: { name: string; script?: WorkerScript }) {
+function Routes({ name, script }: { name: string; script: WorkerScript }) {
   const account = useAccount();
   const zones = useZones();
   const [dialog, setDialog] = useState<{ route?: Route; zone?: Zone } | null>(null);
-  const routes = [...(script?.routes ?? [])].sort((a, b) => routeHost(a.pattern).localeCompare(routeHost(b.pattern)) || a.pattern.localeCompare(b.pattern));
+  const routes = [...(script.routes ?? [])].sort((a, b) => routeHost(a.pattern).localeCompare(routeHost(b.pattern)) || a.pattern.localeCompare(b.pattern));
   // The list of Workers has the routes, but not the domains that they belong to.
   const zoneOf = (r: Route) => zoneFor(routeHost(r.pattern), zones.data ?? []);
   const remove = useAction(({ route, zone }: { route: Route; zone: Zone }) => call({ method: 'DELETE', path: `/zones/${zone.id}/workers/routes/${enc(route.id)}` }), { success: 'Route deleted', refresh: [['workers', account.id], ['routes']], needs: ROUTES });
-  const add = <Button disabled={!script} onClick={() => setDialog({})}><Plus size={14} /> Add route</Button>;
+  const add = <Button onClick={() => setDialog({})}><Plus size={14} /> Add route</Button>;
   return (
     <Card title={<><h2>Routes</h2>{routes.length > 0 && <span className="count">{routes.length}</span>}</>} actions={add}>
       {!routes.length ? <Empty title="No routes">A route runs this Worker for some addresses of a domain, in front of the server that answers there now. If the Worker answers alone, a custom domain is simpler.</Empty> : routes.map((r) => {
@@ -136,15 +140,14 @@ function Routes({ name, script }: { name: string; script?: WorkerScript }) {
   );
 }
 
-/** The domain comes first, because a route belongs to it. */
+/** The domain comes first, because a route belongs to it. Nothing is chosen beforehand, because a route can take over a whole live site. */
 function RouteDialog({ name, route, zone: own, onClose }: { name: string; route?: Route; zone?: Zone; onClose: () => void }) {
   const account = useAccount();
   const zones = useZones();
   const active = zones.data?.filter((z) => z.status === 'active') ?? [];
   const [zoneId, setZoneId] = useState(own?.id ?? '');
-  const zone = own ?? active.find((z) => z.id === zoneId) ?? active[0];
-  const [typed, setPattern] = useState<string | null>(route?.pattern ?? null);
-  const pattern = typed ?? (zone ? `${zone.name}/*` : '');
+  const zone = own ?? active.find((z) => z.id === zoneId);
+  const [pattern, setPattern] = useState(route?.pattern ?? '');
   const path = `/zones/${zone?.id}/workers/routes`;
   const others = useApi(['routes', zone?.id], () => get<Route[]>(path), { enabled: !!zone });
   const problem = zone ? routeProblem(pattern, zone.name) : '';
@@ -167,9 +170,9 @@ function RouteDialog({ name, route, zone: own, onClose }: { name: string; route?
     <Dialog title={route ? 'Edit route' : 'Add route'} stay={save.isPending} onClose={() => { if (!save.isPending) onClose(); }} onSubmit={() => ok && save.mutate()} footer={<><Button disabled={save.isPending} onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={save.isPending} disabled={!ok}>{route ? 'Save route' : 'Add route'}</Button></>}>
       {!own && zones.data && !active.length ? <p className="muted">This account has no active domain yet. Add one under Domains first.</p> : !own && zones.error ? <ErrorBox error={zones.error} bare needs="Zone" /> : (
         <>
-          {!route && <Field label="Domain"><select value={zone?.id ?? ''} disabled={!active.length} onChange={(e) => { setZoneId(e.target.value); setPattern(null); }}>{active.map((z) => <option key={z.id} value={z.id}>{z.name}</option>)}</select></Field>}
+          {!route && <Field label="Domain"><select value={zone?.id ?? ''} disabled={!active.length} onChange={(e) => setZoneId(e.target.value)}>{!zone && <option value="">Choose a domain</option>}{active.map((z) => <option key={z.id} value={z.id}>{z.name}</option>)}</select></Field>}
           <Field label="Address" hint={problem ? <span className="wk-bad">{problem}</span> : taken ? <span className="wk-bad">This route exists already and runs {taken.script || 'no Worker'}.</span> : '* stands for any text. It can start the hostname and end the address.'}>
-            <input className="mono" value={pattern} spellCheck={false} onChange={(e) => setPattern(e.target.value)} />
+            <input className="mono" value={pattern} placeholder={zone && `${zone.name}/*`} disabled={!zone} spellCheck={false} onChange={(e) => setPattern(e.target.value)} />
           </Field>
           {ok && <div className="inset"><b className="break">{routeReach(pattern)}</b><p className="small muted">As soon as you save, {name} answers {route ? 'these addresses instead of the earlier ones' : 'instead of your server'}. A hostname without a proxied DNS record is not reached at all.</p></div>}
           {near.length > 0 && <p className="small muted break">Other routes of this hostname: {near.map((r) => `${r.pattern} runs ${r.script || 'no Worker'}`).join(', ')}. The most exact one counts.</p>}
@@ -186,7 +189,8 @@ function DomainDialog({ name, refresh, onClose }: { name: string; refresh: strin
   const active = zones.data?.filter((z) => z.status === 'active') ?? [];
   const [zoneId, setZoneId] = useState('');
   const [label, setLabel] = useState('');
-  const zone = active.find((z) => z.id === zoneId) ?? active[0];
+  // Nothing is chosen beforehand: without a subdomain, the whole live site goes to the Worker.
+  const zone = active.find((z) => z.id === zoneId);
   const hostname = zone && (label ? `${label}.${zone.name}` : zone.name);
   const ok = !!zone && (!label || /^([a-z0-9]([a-z0-9-]*[a-z0-9])?)(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$/.test(label));
   const add = useAction(() => call({ method: 'PUT', path: `/accounts/${account.id}/workers/domains`, body: { hostname, service: name, zone_id: zone!.id, zone_name: zone!.name, enabled: true, previews_enabled: false } }), { success: `${hostname} added`, refresh: [refresh], needs: NEEDS, inline: true, onDone: onClose });
@@ -196,7 +200,7 @@ function DomainDialog({ name, refresh, onClose }: { name: string; refresh: strin
         <>
           <div className="cols">
             <Field label="Subdomain" hint="Leave empty for the domain itself"><input className="mono" value={label} placeholder="api" spellCheck={false} onChange={(e) => setLabel(e.target.value.trim().toLowerCase())} /></Field>
-            <Field label="Domain"><select value={zone?.id ?? ''} disabled={!active.length} onChange={(e) => setZoneId(e.target.value)}>{active.map((z) => <option key={z.id} value={z.id}>{z.name}</option>)}</select></Field>
+            <Field label="Domain"><select value={zone?.id ?? ''} disabled={!active.length} onChange={(e) => setZoneId(e.target.value)}>{!zone && <option value="">Choose a domain</option>}{active.map((z) => <option key={z.id} value={z.id}>{z.name}</option>)}</select></Field>
           </div>
           {hostname && <p className="muted small">All traffic to <b className="break">{hostname}</b> goes to this Worker. Cloudflare creates the DNS record and the certificate, and refuses if the name is already in use.</p>}
         </>

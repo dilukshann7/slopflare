@@ -26,12 +26,14 @@ const ms = (us: number | null | undefined) => (us === null || us === undefined ?
 
 interface Quantiles { wallTimeP50: number; wallTimeP99: number; memoryUsageBytesP50: number; memoryUsageBytesP99: number }
 type Counted<D> = { dimensions: D; sum: { requests: number } }[];
+/** The table shows only the busiest versions. */
+const VERSIONS = 8;
 
 async function loadDetails(account: string, name: string, period: Period) {
   const start = periodStart(period), filter = 'filter: { scriptName: $name, datetime_geq: $since, datetime_leq: $until }', quantiles = 'quantiles { wallTimeP50 wallTimeP99 memoryUsageBytesP50 memoryUsageBytesP99 }';
   const data = await graphql<{ viewer: { accounts: {
     hours: { dimensions: { datetimeHour: string }; quantiles: Quantiles }[];
-    total: { quantiles: Quantiles }[];
+    total: { sum: { requests: number }; quantiles: Quantiles }[];
     codes: Counted<{ httpResponseStatus: number }>;
     kinds: Counted<{ eventType: string }>;
     versions: { dimensions: { scriptVersion: string }; sum: { requests: number; errors: number }; quantiles: { cpuTimeP50: number; wallTimeP50: number } }[];
@@ -40,17 +42,17 @@ async function loadDetails(account: string, name: string, period: Period) {
     `query WorkerDetails($account: string, $name: string, $since: string, $until: string) {
       viewer { accounts(filter: { accountTag: $account }) {
         hours: workersInvocationsAdaptive(limit: 1000, orderBy: [datetimeHour_ASC], ${filter}) { dimensions { datetimeHour } ${quantiles} }
-        total: workersInvocationsAdaptive(limit: 1, ${filter}) { ${quantiles} }
+        total: workersInvocationsAdaptive(limit: 1, ${filter}) { sum { requests } ${quantiles} }
         codes: workersInvocationsAdaptive(limit: 30, orderBy: [sum_requests_DESC], ${filter}) { dimensions { httpResponseStatus } sum { requests } }
         kinds: workersInvocationsAdaptive(limit: 20, orderBy: [sum_requests_DESC], ${filter}) { dimensions { eventType } sum { requests } }
-        versions: workersInvocationsAdaptive(limit: 8, orderBy: [sum_requests_DESC], ${filter}) { dimensions { scriptVersion } sum { requests errors } quantiles { cpuTimeP50 wallTimeP50 } }
+        versions: workersInvocationsAdaptive(limit: ${VERSIONS}, orderBy: [sum_requests_DESC], ${filter}) { dimensions { scriptVersion } sum { requests errors } quantiles { cpuTimeP50 wallTimeP50 } }
         hosts: workersSubrequestsAdaptiveGroups(limit: 8, orderBy: [sum_subrequests_DESC], ${filter}) { dimensions { hostname } sum { subrequests } quantiles { timeToResponseUsP50 timeToResponseUsP99 } }
       } }
     }`,
     { account, name, since: new Date(start).toISOString(), until: new Date().toISOString() },
   );
   const found = data.viewer.accounts[0], byHour = new Map(found?.hours.map((h) => [Date.parse(h.dimensions.datetimeHour), h.quantiles]));
-  return { period, times: Array.from({ length: PERIODS[period].hours }, (_, i) => start + i * 3_600_000), byHour, total: found?.total[0]?.quantiles, codes: found?.codes ?? [], kinds: found?.kinds ?? [], versions: found?.versions ?? [], hosts: found?.hosts ?? [] };
+  return { period, times: Array.from({ length: PERIODS[period].hours }, (_, i) => start + i * 3_600_000), byHour, total: found?.total[0]?.quantiles, requests: found?.total[0]?.sum.requests ?? 0, codes: found?.codes ?? [], kinds: found?.kinds ?? [], versions: found?.versions ?? [], hosts: found?.hosts ?? [] };
 }
 
 interface Props {
@@ -71,7 +73,7 @@ export function MoreMetrics({ name, period, hourly, subrequests, outcomes }: Pro
   const { data } = query, half = (one: ReactNode, two: ReactNode) => <div className="wk-half even">{one}{two}</div>;
   // Without these figures the others stay.
   if (!data) return <><div className="wk-half even">{subrequests}{outcomes}</div><CommonErrors name={name} period={period} />{query.error ? <p className="small muted">The other figures could not be loaded. {query.error.message}</p> : <section className="card"><div className="loading" role="status" aria-label="Loading"><i style={{ width: '40%' }} /><i /><i /></div></section>}</>;
-  const { times, byHour, total, codes, kinds, versions, hosts } = data, points = times.map(hourly), requests = versions.reduce((n, v) => n + v.sum.requests, 0);
+  const { times, byHour, total, requests, codes, kinds, versions, hosts } = data, points = times.map(hourly);
   const line = (f: (q: Quantiles) => number) => times.map((t) => { const q = byHour.get(t); return q ? f(q) : null; });
   return (
     <>
@@ -95,7 +97,7 @@ export function MoreMetrics({ name, period, hourly, subrequests, outcomes }: Pro
             </table>
           </div>
         ) : <Empty title="Nothing ran in this period" />}
-        {versions.length > 1 && <div className="table-foot"><span>Times are medians.</span><button type="button" className="link go" onClick={() => go('workers', name, 'deployments')}>All deployments</button></div>}
+        {versions.length > 1 && <div className="table-foot"><span>{versions.length === VERSIONS ? `The ${VERSIONS} versions with the most requests. ` : ''}Times are medians.</span><button type="button" className="link go" onClick={() => go('workers', name, 'deployments')}>All deployments</button></div>}
       </Card>
       <Card title="Servers it called">
         {hosts.length ? (

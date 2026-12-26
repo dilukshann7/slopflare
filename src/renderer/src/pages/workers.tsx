@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { useAccount } from '../lib/account';
 import { call, enc, get, graphql, useAction, useApi } from '../lib/api';
 import { canEdit, WORKER_KINDS } from '../lib/bindings';
-import { ago, dash, dateTime, num } from '../lib/format';
+import { ago, dash, dateTime, num, plural } from '../lib/format';
 import { leave } from '../lib/leave';
 import { pct, share } from '../lib/ranges';
 import { go } from '../lib/route';
@@ -12,6 +12,7 @@ import type { WorkerScript } from '../lib/types';
 import { bindingLabel, bindingTarget, bucketHours, change, fillHours, isSecret, isVariable, nameProblem, newWorker, PERIODS, periodStart, STARTERS, type Binding, type Hour, type Period, type StarterId } from '../lib/worker';
 import { BarList } from '../ui/chart';
 import { ask, Async, Badge, Button, Card, Dialog, Empty, Field, FormError, IconButton, Page, SearchBox, Segmented, StaleNote, Switch, Tabs } from '../ui/kit';
+import { useRange } from '../ui/figures';
 import { Trend } from '../ui/trend';
 import { toast } from '../ui/toast';
 import { AllWorkersSignIn } from './sign-in';
@@ -21,7 +22,7 @@ import { useTriggers } from './worker-builds';
 import { refreshAfterDeploy, useSettingsChange, type WorkerSettingsData } from './worker-change';
 import { RecordingSetting } from './observability-recording';
 import { CronCard } from './worker-cron';
-import { open, useAddress, useSubdomain, WorkerDomains } from './worker-domains';
+import { NotListed, open, useAddress, useSubdomain, WorkerDomains } from './worker-domains';
 import { checkLive, WorkerEditor } from './worker-editor';
 import { EnvDialog } from './worker-env';
 import { cpu, OverviewCards, useOverview, WorkerTable } from './worker-list';
@@ -55,9 +56,12 @@ const weekday = (t: number) => new Date(t).toLocaleDateString(undefined, { weekd
 
 /* ---------- The list ---------- */
 
+/** The list and the pages of the Workers share what was chosen. */
+const usePeriod = () => useRange('workers') as [Period, (period: Period) => void];
+
 function List() {
   const query = useWorkers();
-  const [period, setPeriod] = useState<Period>('24h');
+  const [period, setPeriod] = usePeriod();
   const traffic = useOverview(period);
   const [text, setText] = useState('');
   const [tag, setTag] = useState('');
@@ -164,9 +168,9 @@ const TABS: [Tab, string][] = [['metrics', 'Metrics'], ['logs', 'Logs'], ['code'
 function Worker({ name, tab }: { name: string; tab: string }) {
   const account = useAccount();
   const path = `/accounts/${account.id}/workers/scripts/${enc(name)}`;
-  const [period, setPeriod] = useState<Period>('24h');
+  const [period, setPeriod] = usePeriod();
   const { state, host } = useAddress(name);
-  const script = useWorkers().data?.find((w) => w.id === name);
+  const workers = useWorkers(), script = workers.data?.find((w) => w.id === name);
   const current = TABS.find(([id]) => id === tab)?.[0] ?? 'metrics';
   return (
     <Page
@@ -185,8 +189,8 @@ function Worker({ name, tab }: { name: string; tab: string }) {
       {current === 'logs' && <WorkerLogs name={name} />}
       {current === 'code' && <WorkerEditor path={path} name={name} script={script} />}
       {current === 'deployments' && <Deployments path={path} name={name} tag={script?.tag} />}
-      {current === 'builds' && <WorkerBuilds name={name} tag={script?.tag} refresh={[...refreshAfterDeploy(account.id, name), ['worker-code', account.id, name]]} />}
-      {current === 'domains' && <WorkerDomains path={path} name={name} script={script} />}
+      {current === 'builds' && (script?.tag ? <WorkerBuilds name={name} tag={script.tag} refresh={[...refreshAfterDeploy(account.id, name), ['worker-code', account.id, name]]} /> : <NotListed title="Builds from Git" list={workers} />)}
+      {current === 'domains' && <WorkerDomains path={path} name={name} script={script} list={workers} />}
       {current === 'settings' && <WorkerSettings path={path} name={name} script={script} />}
     </Page>
   );
@@ -251,7 +255,7 @@ function Metrics({ name: worker, period }: { name: string; period: Period }) {
           <div className="stack">
             <div className="trends">
               <Trend title="Requests" icon={Activity} value={num(requests)} delta={change(requests, before?.sum.requests)} note={compared || (requests ? '' : 'Nothing ran in this period')} bars points={points} lines={[{ name: 'Requests', values: buckets.map((h) => h.requests), color: 'var(--series-1)' }]} />
-              <Trend title="Error rate" icon={TriangleAlert} value={pct(share(errors, requests))} delta={before && requests ? `${pct(share(before.sum.errors, before.sum.requests))} before` : null} note={`${num(errors)} of ${num(requests)} requests failed`} format={pct} points={points} marks={deployed} lines={[{ name: 'Failed', values: buckets.map((h) => share(h.errors, h.requests)), color: 'var(--series-2)' }]} />
+              <Trend title="Error rate" icon={TriangleAlert} value={pct(share(errors, requests))} delta={before && requests ? `${pct(share(before.sum.errors, before.sum.requests))} before` : null} note={`${num(errors)} of ${plural(requests, 'request')} failed`} format={pct} points={points} marks={deployed} lines={[{ name: 'Failed', values: buckets.map((h) => share(h.errors, h.requests)), color: 'var(--series-2)' }]} />
               <Trend title="CPU time" icon={Cpu} value={cpu(quantiles?.cpuTimeP50)} delta={quantiles && change(quantiles.cpuTimeP50, before?.quantiles.cpuTimeP50)} note={quantiles ? `Median. The slowest 1% took ${cpu(quantiles.cpuTimeP99)} or more` : ''} format={cpu} points={hourly} lines={[{ name: 'Median', values: slots.map((h) => h.p50 ?? null), color: 'var(--series-1)' }, { name: 'Slowest 1%', values: slots.map((h) => h.p99 ?? null), color: 'var(--series-2)' }]} />
             </div>
             <MoreMetrics
