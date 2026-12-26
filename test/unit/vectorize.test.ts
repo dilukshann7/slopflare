@@ -1,7 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { SECTIONS } from '../../src/renderer/src/data/resources';
 import { createBody, toForm, visible } from '../../src/renderer/src/lib/resource';
-import { countOf, exampleFor, FILTER_TYPES, filterNameProblem, filterOf, inShort, latest, makersFor, metricName, notIndexed, numbersIn, seenUpTo, summary, vectorCost, type FilterField } from '../../src/renderer/src/lib/vectorize';
+import { countOf, exampleFor, FILTER_TYPES, filterNameProblem, filterOf, inParts, inShort, keptNow, latest, makersFor, metricName, notIndexed, numbersIn, seenUpTo, summary, vectorCost, type FilterField } from '../../src/renderer/src/lib/vectorize';
 
 const text: FilterField = { propertyName: 'category', indexType: 'string' }, price: FilterField = { propertyName: 'price', indexType: 'number' };
 
@@ -60,6 +60,22 @@ describe('filters', () => {
   it('takes nested names', () => expect(filterNameProblem('shop.city', [text])).toBeNull());
 });
 
+describe('deleting many vectors', () => {
+  const ids = Array.from({ length: 250 }, (_, n) => `v${n}`);
+  it('sends no more than Cloudflare takes at once', async () => {
+    const send = vi.fn(async (_part: string[]) => {});
+    await inParts(ids, send);
+    expect(send.mock.calls.map(([part]) => part.length)).toEqual([100, 100, 50]);
+    expect(send.mock.calls.flatMap(([part]) => part)).toEqual(ids);
+  });
+  it('says how far it came, and does not go on', async () => {
+    const send = vi.fn(async (part: string[]) => { if (part[0] === 'v100') throw new Error('Too busy.'); });
+    await expect(inParts(ids, send)).rejects.toThrow('Only the first 100 of 250 vectors are being deleted. Too busy.');
+    expect(send).toHaveBeenCalledTimes(2);
+    await expect(inParts(['a'], async () => { throw new Error('No.'); })).rejects.toThrow(/^No\.$/);
+  });
+});
+
 describe('use of the account', () => {
   it('charges only what Workers Paid does not include', () => {
     expect(vectorCost(50e6, 10e6)).toBe(0);
@@ -68,5 +84,9 @@ describe('use of the account', () => {
   it('takes the latest figure of each index, in any order', () => {
     const row = (indexName: string, date: string, vectorCount: number) => ({ max: { storedVectorDimensions: vectorCount * 2, vectorCount }, dimensions: { indexName, date } });
     expect([...latest([row('a', '2026-12-01', 1), row('b', '2026-12-02', 7), row('a', '2026-12-03', 3)])].map(([name, m]) => [name, m.vectorCount])).toEqual([['a', 3], ['b', 7]]);
+  });
+  it('does not count an index that was deleted', () => {
+    const row = (indexName: string, storedVectorDimensions: number) => ({ max: { storedVectorDimensions, vectorCount: 1 }, dimensions: { indexName, date: '2026-12-01' } }), stored = latest([row('a', 5), row('gone', 100)]);
+    expect([keptNow(stored, ['a']), keptNow(stored, []), keptNow(stored)]).toEqual([5, 0, 105]);
   });
 });

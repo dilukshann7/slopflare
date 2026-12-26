@@ -153,6 +153,8 @@ export function fieldsProblem(fields: FileField[]): string | null {
   const twice = names.find((n, at) => names.indexOf(n) !== at);
   return twice ? `The field ${twice} is there twice.` : null;
 }
+/** Names of the fields that an app sent together with a file. AI Search makes the others itself, for every file. */
+export const ownFields = (metadata: Row | null | undefined) => Object.keys(metadata ?? {}).filter((name) => !RESERVED.includes(name.toLowerCase()));
 /** How a file gets a value for a field, by where it comes from. */
 const FROM: Record<string, string> = { r2: 'Set them as custom metadata of the objects in the bucket.', 'web-crawler': 'Write them as <meta> tags in your pages.', d1: 'Return them from the query as columns, such as meta_category.' };
 export const fieldsFrom = (type: Instance['type']) => FROM[type ?? ''] ?? 'Send them with the file when an app uploads it.';

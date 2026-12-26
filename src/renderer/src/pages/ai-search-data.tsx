@@ -54,7 +54,7 @@ export function useSave(space: string, id: string, inline = false) {
   const { path, key, listKey } = useInstance(space, id);
   return useAction(async ({ change, seen }: Change) => {
     const now = await get<Instance>(path);
-    if (changedElsewhere(seen, now, change)) throw new Error('This was changed elsewhere in the meantime, so nothing was saved. Open it again to see the new values.');
+    if (changedElsewhere(seen, now, change)) throw new Error(`This was changed elsewhere ${inline ? 'after you opened it, so nothing was saved. Close this window and open it again, so that the other change is not lost.' : 'in the meantime, so nothing was saved. It is loaded again, so look at it first.'}`);
     return call({ method: 'PUT', path, body: changeBody(now, change) });
   }, { success: (v) => v.done ?? 'Changes saved', refresh: [key, listKey], needs: NEEDS, inline });
 }

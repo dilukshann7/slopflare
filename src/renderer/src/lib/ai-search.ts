@@ -1,4 +1,4 @@
-import { num } from './format.ts';
+import { num, plural } from './format.ts';
 import type { Row } from './resource.ts';
 
 /** An AI Search instance reads files from somewhere, cuts them into pieces, and finds the pieces that fit a question. */
@@ -60,7 +60,7 @@ export interface Chunk { id: string; text: string; start_byte?: number; end_byte
 export interface Hit { id: string; text: string; score: number; type?: string; item?: { key: string; metadata?: Row; timestamp?: number }; scoring_details?: { vector_score?: number; keyword_score?: number; reranking_score?: number } }
 
 export const DEFAULT_SPACE = 'default';
-export const plural = (n: number, one: string, many = `${one}s`) => `${num(n)} ${n === 1 ? one : many}`;
+export { plural };
 
 /* ---------- What it reads ---------- */
 

@@ -130,6 +130,7 @@ function aiSearch({ is, A, q, body, raw, headers, db, ok, fail, paged, bytes, se
   const mine = (account) => account === db.accounts[0].id;
   // `support` is a name that the bindings of Workers know.
   if ((m = is(`GET ${A}/ai-search/namespaces`))) { const rows = db.products.get('ai-search/namespaces') ?? SEEDS['ai-search/ai-search']; return paged(mine(m[1]) ? [...rows, ...(rows.some((r) => r.name === 'support') ? [] : [{ name: 'support', description: '', created_at: iso(Date.now() - 3 * DAY) }])] : [{ name: 'default', description: '' }]); }
+  if ((m = is(`DELETE ${A}/ai-search/namespaces/([\\w-]+)`)) && (m[2] === 'default' || (mine(m[1]) && s.of[m[2]]?.length))) return fail(400, 7003, m[2] === 'default' ? 'The default namespace cannot be deleted' : 'Namespace not empty');
   if ((m = is(`GET ${N}`))) { const words = q.get('search') ?? ''; return paged((mine(m[1]) ? (s.of[m[2]] ?? []) : []).filter((i) => i.id.includes(words))); }
   if ((m = is(`POST ${N}`))) {
     const { id, type, ...rest } = body ?? {}, wrong = wrongSettings(rest);
@@ -264,6 +265,8 @@ function vectorize({ is, A, q, body, db, ok, fail, hex, daysAgo }) {
     return done();
   }
   if (what === 'metadata_index/delete') { const at = filters.findIndex((f) => f.propertyName === body?.propertyName); if (at < 0) return fail(404, 40_015, 'No such metadata index'); filters.splice(at, 1); return done(); }
+  // Not in the documentation, but this is what it answers.
+  if (what === 'delete_by_ids' && body.ids.length > 100) return fail(400, 40_007, `too many ids; max 100, got ${body.ids.length}`);
   if (what === 'get_by_ids') return ok(rows.filter((r) => body.ids.includes(r.id)).map(full));
   if (what === 'delete_by_ids') { for (const id of body.ids) { const at = rows.findIndex((r) => r.id === id); if (at >= 0) rows.splice(at, 1); } return done(); }
   if (what === 'query') {

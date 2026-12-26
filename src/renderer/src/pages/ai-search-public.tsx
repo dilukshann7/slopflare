@@ -22,8 +22,10 @@ const Read = ({ page = '', children }: { page?: string; children: string }) => <
 export function SearchPublic({ instance: i, space }: SearchTabProps) {
   const params = i.public_endpoint_params ?? {}, host = publicHost(i);
   const save = useSave(space, i.id), form = useSave(space, i.id, true);
-  const [open, setOpen] = useState<'on' | 'hosts' | 'limit' | 'about' | null>(null);
-  const change = (next: PublicParams, done: string) => ({ change: { public_endpoint_params: next }, done, seen: i });
+  /** The window that is open, and the instance as it was then. */
+  const [open, setOpen] = useState<{ form: 'on' | 'hosts' | 'limit' | 'about'; was: Instance } | null>(null), old = open?.was.public_endpoint_params ?? {};
+  const change = (next: PublicParams, done: string, seen = i) => ({ change: { public_endpoint_params: next }, done, seen });
+  const store = (next: PublicParams, done = 'Changes saved') => form.mutateAsync(change(next, done, open!.was)), close = () => setOpen(null);
   const off = async () => {
     if (await ask({ title: 'Turn off the public address?', body: 'Websites, apps and agents that use it get nothing any more. If you turn it on again, the address is the same.', action: 'Turn off' })) save.mutate(change({ enabled: false }, 'The public address is off'));
   };
@@ -33,15 +35,15 @@ export function SearchPublic({ instance: i, space }: SearchTabProps) {
   };
   const dialogs = (
     <>
-      {open === 'on' && <TurnOn instance={i} onSave={(next) => form.mutateAsync(change(next, 'The public address is on'))} onClose={() => setOpen(null)} />}
-      {open === 'hosts' && <Hosts hosts={params.authorized_hosts ?? []} onSave={(authorized_hosts) => form.mutateAsync(change({ authorized_hosts }, 'Changes saved'))} onClose={() => setOpen(null)} />}
-      {open === 'limit' && <Limit limit={params.rate_limit} onSave={(rate_limit) => form.mutateAsync(change({ rate_limit }, 'Changes saved'))} onClose={() => setOpen(null)} />}
-      {open === 'about' && <About text={params.mcp?.description ?? ''} onSave={(description) => form.mutateAsync(change({ mcp: { ...params.mcp, description } }, 'Changes saved'))} onClose={() => setOpen(null)} />}
+      {open?.form === 'on' && <TurnOn instance={open.was} onSave={(next) => store(next, 'The public address is on')} onClose={close} />}
+      {open?.form === 'hosts' && <Hosts hosts={old.authorized_hosts ?? []} onSave={(authorized_hosts) => store({ authorized_hosts })} onClose={close} />}
+      {open?.form === 'limit' && <Limit limit={old.rate_limit} onSave={(rate_limit) => store({ rate_limit })} onClose={close} />}
+      {open?.form === 'about' && <About text={old.mcp?.description ?? ''} onSave={(description) => store({ mcp: { ...old.mcp, description } })} onClose={close} />}
     </>
   );
   if (!params.enabled) return (
     <>
-      <Card><Empty title="Only you can search here" action={<Button kind="primary" onClick={() => setOpen('on')}><Globe size={14} /> Turn on a public address</Button>}>With a public address, your website or an app can ask without an API token. So can everybody else who knows it. They can read what is indexed, and their searches count for your account.</Empty></Card>
+      <Card><Empty title="Only you can search here" action={<Button kind="primary" onClick={() => setOpen({ form: 'on', was: i })}><Globe size={14} /> Turn on a public address</Button>}>With a public address, your website or an app can ask without an API token. So can everybody else who knows it. They can read what is indexed, and their searches count for your account.</Empty></Card>
       {dialogs}
     </>
   );
@@ -60,9 +62,9 @@ export function SearchPublic({ instance: i, space }: SearchTabProps) {
         })}
       </Card>
       <Card title="Rules">
-        <Line title="Limit" control={<Button aria-label="Change the limit" onClick={() => setOpen('limit')}>Change</Button>}>At most {limitText(params.rate_limit)}, for everybody together. More are refused.</Line>
-        <Line title="Websites" control={<Button aria-label="Change the websites" onClick={() => setOpen('hosts')}>Change</Button>}>{params.authorized_hosts?.length ? `Browsers may ask from ${params.authorized_hosts.join(', ')}.` : i.type === 'web-crawler' ? 'Browsers may ask from the website that is indexed.' : 'Browsers may ask from every website.'} This does not stop programs, which can always ask.</Line>
-        {!params.mcp?.disabled && <Line title="What agents are told" control={<Button aria-label="Change what agents are told" onClick={() => setOpen('about')}>Change</Button>}>{params.mcp?.description || 'Finds exactly what you’re looking for'}</Line>}
+        <Line title="Limit" control={<Button aria-label="Change the limit" onClick={() => setOpen({ form: 'limit', was: i })}>Change</Button>}>At most {limitText(params.rate_limit)}, for everybody together. More are refused.</Line>
+        <Line title="Websites" control={<Button aria-label="Change the websites" onClick={() => setOpen({ form: 'hosts', was: i })}>Change</Button>}>{params.authorized_hosts?.length ? `Browsers may ask from ${params.authorized_hosts.join(', ')}.` : i.type === 'web-crawler' ? 'Browsers may ask from the website that is indexed.' : 'Browsers may ask from every website.'} This does not stop programs, which can always ask.</Line>
+        {!params.mcp?.disabled && <Line title="What agents are told" control={<Button aria-label="Change what agents are told" onClick={() => setOpen({ form: 'about', was: i })}>Change</Button>}>{params.mcp?.description || 'Finds exactly what you’re looking for'}</Line>}
       </Card>
       {i.public_endpoint_id && <Questions id={i.public_endpoint_id} />}
       {dialogs}

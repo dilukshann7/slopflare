@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
+import { SECTIONS } from '../../src/renderer/src/data/resources';
 import { toForm, type Form } from '../../src/renderer/src/lib/resource';
 import { AS_SET, changeBody, changedElsewhere, differing, endReason, errorKinds, every, fileProblem, filesOf, gbMonths, hasSource, health, hostsProblem, isBuiltin, itemStatus, limitOf, limitText, lineTime, monthStart, optionProblem, publicHost, readAsked, rulesProblem, searchCost, searchOptions, summary, UPLOADS, waysOf, type Hit, type Instance } from '../../src/renderer/src/lib/ai-search';
 import { CfError, explain } from '../../src/renderer/src/lib/errors';
-import { fieldsFrom, fieldsProblem, FORMS, type FormName } from '../../src/renderer/src/lib/ai-search-forms';
+import { fieldsFrom, fieldsProblem, FORMS, ownFields, type FormName } from '../../src/renderer/src/lib/ai-search-forms';
 
 const instance = (extra: Partial<Instance> = {}): Instance => ({ id: 'help', type: 'web-crawler', source: 'https://help.example.com/', paused: false, ...extra });
 const hit = (key: string, score: number): Hit => ({ id: `${key}-${score}`, text: 'words', score, item: { key } });
@@ -46,6 +47,7 @@ describe('what an instance is', () => {
 });
 
 describe('files to upload', () => {
+  it('know what is lost with the old file', () => expect([ownFields({ filename: 'a.md', folder: '', timestamp: 1, customer: 'acme' }), ownFields(null)]).toEqual([['customer'], []]));
   const MIB = 1024 * 1024;
   it.each([['notes.MD', false, 10], ['app.ts', false, 10], ['offer.pdf', false, 4], ['offer.pdf', true, 10], ['photo.png', true, 4], ['table.xlsx', false, 4], ['noending', false, 4]])('%s may have (OCR: %s) %i MiB', (name, ocr, most) => {
     expect(limitOf(name, ocr)).toBe(most * MIB);
@@ -183,5 +185,14 @@ describe('errors of AI Search', () => {
   it('leaves everything else as it is, and keeps the word for the app', () => {
     expect(new CfError([{ code: 1, message: 'internal_error' }], 500).message).toBe('internal_error');
     expect(new CfError([{ code: 7042, message: 'item_key_already_exist' }], 409).errors[0].message).toBe('item_key_already_exist');
+  });
+});
+
+describe('namespaces', () => {
+  it('can be deleted, apart from the default one', () => {
+    const { remove } = SECTIONS['ai-search'][0];
+    expect([remove!.when!({ name: 'default' }), remove!.when!({ name: 'help-centre' })]).toEqual([false, true]);
+    // Cloudflare refuses it as long as something is inside.
+    expect(remove!.warning).toContain('delete its instances first');
   });
 });

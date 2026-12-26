@@ -19,20 +19,21 @@ const modelName = (id?: unknown) => (id ? shortName(String(id)) : 'a model that 
 
 export function SearchSettings({ instance: i, space }: SearchTabProps) {
   const save = useSave(space, i.id), form = useSave(space, i.id, true), { path } = useInstance(space, i.id);
-  const [open, setOpen] = useState<FormName | 'fields' | null>(null);
+  /** The form that is open, and the instance as it was then. */
+  const [open, setOpen] = useState<{ form: FormName | 'fields'; was: Instance } | null>(null);
   const source = hasSource(i), fields = (i.custom_metadata ?? []) as FileField[], rules = [...(i.source_params?.include_items ?? []), ...(i.source_params?.exclude_items ?? [])].length;
-  const edit = (name: FormName | 'fields', title = name === 'fields' ? 'Own fields' : FORMS[name].title) => <Button disabled={save.isPending} aria-label={`Change: ${title}`} onClick={() => setOpen(name)}><Pencil size={13} /> Change</Button>;
+  const edit = (name: FormName | 'fields', title = name === 'fields' ? 'Own fields' : FORMS[name].title) => <Button disabled={save.isPending} aria-label={`Change: ${title}`} onClick={() => setOpen({ form: name, was: i })}><Pencil size={13} /> Change</Button>;
   const set = (change: Row, done: string) => save.mutate({ change, done, seen: i });
   /** Reading all files again costs tokens, so it is asked every time. */
   const reread = (what: string) => ask({ title: what, body: 'Cloudflare then reads all files again, which counts towards the 5 million free tokens a month. Until it is done, some files may be missing in searches.', action: 'Change and index again', safe: true });
   const option = async (name: 'use_ocr' | 'file_summary', on: boolean, question: string, done: string) => { if (await reread(question)) set({ indexing_options: { [name]: on } }, done); };
   const clear = useAction(() => call({ method: 'POST', path: `${path}/purge_cache` }), { success: 'Stored answers are deleted', needs: NEEDS });
 
-  const send = async (change: Row, close = true) => {
-    const real = differing(i, change);
+  const send = async (was: Instance, change: Row) => {
+    const real = differing(was, change);
     if (Object.keys(real).some((name) => AGAIN.includes(name)) && !(await reread('Index all files again?'))) return false;
-    if (Object.keys(real).length) await form.mutateAsync({ change: real, seen: i });
-    if (close) setOpen(null);
+    if (Object.keys(real).length) await form.mutateAsync({ change: real, seen: was });
+    setOpen(null);
     return true;
   };
 
@@ -70,13 +71,8 @@ export function SearchSettings({ instance: i, space }: SearchTabProps) {
 
       <Remove instance={i} space={space} />
 
-      {open === 'fields' && <Fields instance={i} fields={fields} onSave={(custom_metadata) => send({ custom_metadata }, false)} onClose={() => setOpen(null)} />}
-      {open && open !== 'fields' && (
-        <FormDialog
-          title={FORMS[open].title} note={FORMS[open].note} action="Save" mode="edit" json={false} fields={FORMS[open].fields} row={FORMS[open].start(i)}
-          body={(values) => FORMS[open].change(values, i)} send={(change) => send(change as Row)} onClose={() => setOpen(null)}
-        />
-      )}
+      {open?.form === 'fields' && <Fields instance={open.was} onSave={(custom_metadata) => send(open.was, { custom_metadata })} onClose={() => setOpen(null)} />}
+      {open && open.form !== 'fields' && <Form name={open.form} was={open.was} send={(change) => send(open.was, change)} onClose={() => setOpen(null)} />}
     </div>
   );
 }
@@ -86,13 +82,19 @@ function Rules({ instance: i }: { instance: Instance }): ReactNode {
   return <>{only.length > 0 && <>Only <span className="mono break">{only.join(', ')}</span>. </>}{not.length > 0 && <>Not <span className="mono break">{not.join(', ')}</span>.</>}</>;
 }
 
-function Fields({ instance: i, fields, onSave, onClose }: { instance: Instance; fields: FileField[]; onSave: (fields: FileField[]) => Promise<unknown>; onClose: () => void }) {
+function Form({ name, was, send, onClose }: { name: FormName; was: Instance; send: (change: Row) => Promise<unknown>; onClose: () => void }) {
+  const { title, note, fields, start, change } = FORMS[name];
+  return <FormDialog title={title} note={note} action="Save" mode="edit" json={false} fields={fields} row={start(was)} body={(values) => change(values, was)} send={(next) => send(next as Row)} onClose={onClose} />;
+}
+
+function Fields({ instance: i, onSave, onClose }: { instance: Instance; onSave: (fields: FileField[]) => Promise<unknown>; onClose: () => void }) {
+  const fields = (i.custom_metadata ?? []) as FileField[];
   const [list, setList] = useState<FileField[]>(fields.length ? fields : [{ field_name: '', data_type: 'text' }]);
   const set = (at: number, next: Partial<FileField>) => setList(list.map((f, n) => (n === at ? { ...f, ...next } : f)));
   const save = async () => {
     const clean = list.map((f) => ({ ...f, field_name: f.field_name.trim() })).filter((f, _, all) => f.field_name || all.length > 1), wrong = fieldsProblem(clean);
     if (wrong) throw new Error(wrong);
-    await onSave(clean);
+    return onSave(clean);
   };
   return (
     <SaveDialog title="Own fields" needs={NEEDS} onSave={save} onClose={onClose} left={<Button disabled={list.length >= MOST_FIELDS} onClick={() => setList([...list, { field_name: '', data_type: 'text' }])}><Plus size={14} /> Add field</Button>}>

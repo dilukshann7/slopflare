@@ -3,7 +3,7 @@ import { ArrowRight, ScanSearch, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { bridge, call, useAction, type CfError } from '../lib/api';
 import { num } from '../lib/format';
-import type { Vector } from '../lib/vectorize';
+import { inParts, type Vector } from '../lib/vectorize';
 import { ask, Async, Button, Card, CopyButton, Dialog, Empty, IconButton } from '../ui/kit';
 import { NEEDS, open, useIndex, type VectorTabProps } from './vectorize-data';
 
@@ -13,9 +13,9 @@ interface Batch { vectors: { id: string }[]; totalCount?: number; isTruncated?: 
 /** Deleting takes Vectorize a moment, so the list and the count are asked again a little later. */
 export function useDeleteVectors(name: string) {
   const { path, key } = useIndex(name), client = useQueryClient();
-  const remove = useAction((ids: string[]) => call({ method: 'POST', path: `${path}/delete_by_ids`, body: { ids } }), {
+  const again = () => { setTimeout(() => void client.invalidateQueries({ queryKey: key }), 4000); };
+  const remove = useAction((all: string[]) => inParts(all, (ids) => call({ method: 'POST', path: `${path}/delete_by_ids`, body: { ids } })).finally(again), {
     success: (ids) => (ids.length === 1 ? 'The vector is being deleted. This can take a few seconds' : `${num(ids.length)} vectors are being deleted. This can take a few seconds`), needs: NEEDS,
-    onDone: () => { setTimeout(() => void client.invalidateQueries({ queryKey: key }), 4000); },
   });
   return { busy: remove.isPending, start: async (ids: string[]) => {
     const one = ids.length === 1;

@@ -1,18 +1,19 @@
 import { ChartNoAxesColumn, Gauge, Layers, Trash2 } from 'lucide-react';
 import { useState, type ComponentType } from 'react';
+import { SECTIONS } from '../data/resources';
 import { useAccount } from '../lib/account';
 import { bridge, call, CfError, useAction, useApi } from '../lib/api';
 import { ANALYTICS, figures, ms } from '../lib/data-metrics';
 import { ago, dash, dateTime, num } from '../lib/format';
 import { usd } from '../lib/gateway';
 import { leave } from '../lib/leave';
-import { course, pointNames, pointNote, rangeOf, total, type RangeId } from '../lib/ranges';
+import { course, finest, pointNames, pointNote, rangeOf, total, type RangeId } from '../lib/ranges';
 import type { Row } from '../lib/resource';
 import { go } from '../lib/route';
-import { FREE_VECTORS, makersFor, metricName, METRICS, PAID_VECTORS, seenUpTo, summary, vectorCost, type Metric } from '../lib/vectorize';
+import { FREE_VECTORS, keptNow, makersFor, metricName, METRICS, PAID_VECTORS, seenUpTo, summary, vectorCost, type Metric } from '../lib/vectorize';
 import { Figures, RangePicker, Tile, useRange } from '../ui/figures';
 import { ask, Async, Button, Card, Empty, Page, Segmented, Tabs } from '../ui/kit';
-import type { MoreColumn } from '../ui/resource';
+import { useResource, type MoreColumn } from '../ui/resource';
 import { Trend, Trends } from '../ui/trend';
 import { CodeBlock } from './ai-code';
 import { Line } from './gateway-parts';
@@ -29,12 +30,14 @@ import './ai-more.css';
 
 /* ---------- The list ---------- */
 
+const LIST = SECTIONS.vectorize[0];
+
 export function VectorMonth() {
-  const query = useMonth();
+  const query = useMonth(), list = useResource(LIST).query.data, names = list && !list.more ? list.rows.map((r) => String(r.name)) : undefined;
   return (
     <Figures query={query} what="what Vectorize used this month" needs={ANALYTICS}>
       {({ searches, stored }) => {
-        const searched = total([...searches.values()].map((s) => s.dimensions)), kept = total([...stored.values()].map((s) => s.storedVectorDimensions));
+        const searched = total([...searches.values()].map((s) => s.dimensions)), kept = keptNow(stored, names);
         if (!searched && !kept) return null;
         const cost = vectorCost(searched, kept);
         return (
@@ -138,16 +141,16 @@ function Activity({ name, rangeId }: { name: string; rangeId: RangeId }) {
   return (
     <Figures query={query} what="how often it is searched" needs={ANALYTICS}>
       {({ range, all, searches, failed, stored }) => {
-        const points = pointNames(range), time = (g: { dimensions: { time: string } }) => g.dimensions.time;
+        const points = pointNames(range), each = finest(range), time = (g: { dimensions: { time: string } }) => g.dimensions.time;
         const counts = course(range, searches, time, (g) => g.count, 'sum');
         return (
           <div className="stack tight">
             <Trends>
               <Trend title="Requests" icon={ChartNoAxesColumn} value={num(all?.count ?? 0)} note={all?.count ? `${num(all.sum.queriedVectorDimensions)} dimensions searched, ${failed ? num(failed) : 'none'} failed` : `Nobody asked in the last ${range.label}`} bars points={points} lines={[{ name: 'Requests', values: counts }]} />
-              <Trend title="Time for an answer" icon={Gauge} value={all?.count ? ms(all.quantiles.requestDurationMsP50) : dash} note={all?.count ? `19 of 20 within ${ms(all.quantiles.requestDurationMsP95)}` : 'Half are quicker than this'} format={ms} points={points} lines={[{ name: 'Half within', values: course(range, searches, time, (g) => g.quantiles.requestDurationMsP50, 'max') }, { name: '19 of 20 within', values: course(range, searches, time, (g) => g.quantiles.requestDurationMsP95, 'max') }]} />
+              <Trend title="Time for an answer" icon={Gauge} value={all?.count ? ms(all.quantiles.requestDurationMsP50) : dash} note={all?.count ? `19 of 20 within ${ms(all.quantiles.requestDurationMsP95)}` : 'Half are quicker than this'} format={ms} points={pointNames(each)} lines={[{ name: 'Half within', values: course(each, searches, time, (g) => g.quantiles.requestDurationMsP50, 'max') }, { name: '19 of 20 within', values: course(each, searches, time, (g) => g.quantiles.requestDurationMsP95, 'max') }]} />
               <Trend title="Vectors stored" icon={Layers} value={stored.length ? num(stored.at(-1)!.max.vectorCount) : dash} note={`Over the last ${range.label}`} points={points} lines={[{ name: 'Vectors', values: course(range, stored, time, (g) => g.max.vectorCount, 'last') }]} />
             </Trends>
-            <Remarks>{pointNote(range)} Cloudflare estimates these figures.</Remarks>
+            <Remarks>{pointNote(range, true)} Cloudflare estimates these figures.</Remarks>
           </div>
         );
       }}

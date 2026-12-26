@@ -75,6 +75,19 @@ export function filterNameProblem(name: string, fields: FilterField[]): string |
 /** What is known about a vector, in one line. */
 export const inShort = (metadata?: Row | null) => Object.entries(metadata ?? {}).map(([k, v]) => `${k}: ${typeof v === 'object' ? JSON.stringify(v) : v}`).join(', ');
 
+/** Vectorize refuses more IDs in one request. */
+export const IDS_AT_ONCE = 100;
+/** Sends IDs in parts, one after the other. If a part is refused, the error says how many were taken before. */
+export async function inParts(ids: string[], send: (part: string[]) => Promise<unknown>): Promise<void> {
+  for (let at = 0; at < ids.length; at += IDS_AT_ONCE) {
+    try {
+      await send(ids.slice(at, at + IDS_AT_ONCE));
+    } catch (e) {
+      throw at ? new Error(`Only the first ${num(at)} of ${num(ids.length)} vectors are being deleted. ${(e as Error).message}`, { cause: e }) : e;
+    }
+  }
+}
+
 /* ---------- Use of the account ---------- */
 
 /** Dimensions in a month. The first is free on Workers Free, the second is included in Workers Paid. */
@@ -90,3 +103,5 @@ export function latest(rows: StoredRow[]): Map<string, StoredRow['max']> {
   for (const { dimensions, max } of [...rows].sort((a, b) => b.dimensions.date.localeCompare(a.dimensions.date))) if (!found.has(dimensions.indexName)) found.set(dimensions.indexName, max);
   return found;
 }
+/** What all indexes hold together. One that was deleted has figures for some days more, so only those in the list count, as soon as it is known. */
+export const keptNow = (stored: ReturnType<typeof latest>, names?: string[]) => [...stored].reduce((n, [name, { storedVectorDimensions }]) => (!names || names.includes(name) ? n + storedVectorDimensions : n), 0);

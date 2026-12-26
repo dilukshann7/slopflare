@@ -2,6 +2,7 @@ import { keepPreviousData, useInfiniteQuery, useQueryClient } from '@tanstack/re
 import { CircleAlert, Download, RotateCw, Trash2, Upload } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { fileProblem, hasSource, isBuiltin, isPicture, itemStatus, plural, STATUS, UPLOADS, type Chunk, type Item } from '../lib/ai-search';
+import { ownFields } from '../lib/ai-search-forms';
 import { bridge, call, CfError, enc, get, saveAs, useAction } from '../lib/api';
 import { SEARCH_WORDS } from '../lib/search-words';
 import { ago, bytes, dash, dateTime, num, visible } from '../lib/format';
@@ -56,7 +57,7 @@ export function SearchFiles({ instance: i, space, open }: SearchTabProps) {
       const wrong = fileProblem(file, !!i.indexing_options?.use_ocr);
       if (wrong) throw new Error(wrong);
       const [old] = await get<Item[]>(`${path}/items`, { key: file.name, source: 'builtin' }) ?? [];
-      if (old && !(await ask({ title: 'Replace the file?', body: <>There is already an uploaded file with the name <b>{visible(file.name)}</b>. It is deleted, and the new one takes its place.</>, action: 'Replace file' }))) return;
+      if (old && !(await ask({ title: 'Replace the file?', body: <>There is already an uploaded file with the name <b>{visible(file.name)}</b>. It is deleted, and the new one takes its place.{ownFields(old.metadata).length > 0 && ` What an app stored with it is lost (${ownFields(old.metadata).join(', ')}), so searches that filter by that do not find the new file.`}</>, action: 'Replace file' }))) return;
       if (!(await told('Upload this file?', `Cloudflare stores ${visible(file.name)} and reads it at once.${isPicture(file.name) ? ' A model describes what is in the picture, which costs a little more.' : ''}`, 'Upload'))) return;
       setSending(file.name);
       const send = async () => { const res = await bridge.uploadFile(file.id, `${path}/items`); if (!res.ok) throw new CfError(res.errors, res.status); };

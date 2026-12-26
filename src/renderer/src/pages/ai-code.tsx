@@ -47,7 +47,7 @@ function Samples({ id, samples }: { id: string; samples: ReturnType<typeof sampl
       <Card title="What it needs" pad>
         <ul className="am-list">
           <li>A Worker needs a binding to AI with the name AI. <button type="button" className="link go" onClick={() => go('workers')}>Choose a Worker</button> and add it under Bindings.</li>
-          <li>Everything outside of Workers needs an API token with the permission {isHosted(id) ? 'Workers AI Read' : 'AI Gateway Run'}. Put it into the variable CLOUDFLARE_API_TOKEN, and never into code. <button type="button" className="link go" onClick={() => go('tokens')}>API tokens</button></li>
+          <li>Everything outside of Workers needs an API token with the permission Workers AI Read. Put it into the variable CLOUDFLARE_API_TOKEN, and never into code. <button type="button" className="link go" onClick={() => go('tokens')}>API tokens</button></li>
           <li>{isHosted(id) ? 'Every run counts towards the free neurons of this account.' : 'Every run costs money from the first one: credits of AI Gateway, or your own key at the provider.'}</li>
         </ul>
         <div style={{ marginTop: 12 }}><Button onClick={() => bridge.openExternal(isHosted(id) ? 'https://developers.cloudflare.com/workers-ai/get-started/' : 'https://developers.cloudflare.com/ai-gateway/usage/rest-api/')}>Read the guide</Button></div>
