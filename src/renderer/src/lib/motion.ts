@@ -6,10 +6,15 @@ import { onChange } from './route';
 const ORDER = NAV.flatMap((g) => g.items.map((i) => i.id));
 
 /** Products with parts like those in data/resources.ts, but with pages of their own. */
-const PARTS = new Set(['observability']);
+const PARTS = new Set(['agents', 'browser-run', 'observability']);
+
+/** Lists of a domain whose items have pages of their own, which are those of ZONE_ITEMS in pages/zone-items.tsx, and what one item is called. */
+export const ZONE_PAGES: Record<string, string> = { 'balancing/balancers': 'Load balancer', 'balancing/health': 'Health check', 'balancing/waiting': 'Waiting room', 'hostnames/hostnames': 'Custom hostname' };
+/** What stands at an address if it is such an item. */
+export const zoneItemAt = ([page, , tab, list, item]: string[]): string | undefined => (page === 'zones' && item ? ZONE_PAGES[`${tab}/${list}`] : undefined);
 
 /** What stays on screen while its parts change. In most products the second part of the address is an item. In the others it chooses a list, and the third is the item. */
-export const viewOf = ([page, first = '', second = '']: string[]) => (SECTIONS[page] || PARTS.has(page) ? (second ? `${page}/${first}/${second}` : page) : `${page}/${first}`);
+export const viewOf = ([page, first = '', second = '', third = '', item = '']: string[]) => (zoneItemAt([page, first, second, third, item]) ? [page, first, second, third, item].join('/') : SECTIONS[page] || PARTS.has(page) ? (second ? `${page}/${first}/${second}` : page) : `${page}/${first}`);
 
 /** Where the next page comes from: `same` for another tab, `in` and `out` for an item and back, and the side on which the product stands in the menu. */
 export function wayOf(from: string[], to: string[]): 'same' | 'in' | 'out' | 'left' | 'right' {

@@ -24,7 +24,7 @@ export const nameservers: Resource = {
 };
 
 export const inspection: Resource = {
-  id: 'inspection', title: 'Certificates', noun: 'certificate', about: 'Gateway needs a certificate on your devices to look into encrypted traffic. Make one in the dashboard.', path: 'gateway/certificates', paging: 'none', key: 'id', name: 'issuer_org', needs: 'Zero Trust', dashboard: 'https://one.dash.cloudflare.com/',
+  id: 'inspection', title: 'Certificates', noun: 'certificate', about: 'Gateway needs a certificate on your devices to look into encrypted traffic.', path: 'gateway/certificates', paging: 'none', key: 'id', name: 'issuer_org', needs: 'Zero Trust',
   columns: [{ label: 'Certificate', path: 'issuer_org', or: 'id', sub: 'id' }, { label: 'Made by', path: 'type', labels: { custom: 'You', gateway_managed: 'Cloudflare' } }, { label: 'State', path: 'binding_status', labels: { pending_deployment: 'Being activated', available: 'Active', pending_deletion: 'Being deactivated', inactive: 'Inactive' } }, { label: 'In use', path: 'in_use', as: 'yesno' }, { label: 'Expires', path: 'expires_on', as: 'date', expires: true }],
 };
 
@@ -58,7 +58,7 @@ export const servers: Resource = {
     { path: 'ip.ipv4.ip_addr', label: 'IPv4 address', placeholder: '10.0.0.12' },
     { path: 'ip.ipv4.virtual_network_id', label: 'Virtual network', type: 'select', optional: true, from: { path: 'teamnet/virtual_networks', value: 'id', label: 'name', perPage: 100, query: { is_deleted: false } }, when: (f) => !!f['ip.ipv4.ip_addr'] },
   ],
-  create: { note: 'Then add an application for it under Access in the dashboard.', prepare: serverBody },
+  create: { note: 'Then add an application for it under Access: “Servers over SSH” or “Terminal in the browser”.', prepare: serverBody },
   edit: {
     method: 'PUT', keep: ['hostname', 'ip', 'tags', 'target_type'], prepare: serverBody, when: (r) => r.target_type !== 'hostname', closed: { text: 'This server is found by its hostname. Change it in the dashboard.', url: 'https://one.dash.cloudflare.com/' },
     confirm: (body, row) => (body.hostname !== row?.hostname ? 'Applications find the server by its name. With another name, people may lose access.' : JSON.stringify(body.ip) !== JSON.stringify(row?.ip) ? 'People who connect to this server reach the new address from now on.' : undefined),

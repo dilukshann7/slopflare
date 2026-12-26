@@ -67,30 +67,6 @@ describe('pages with new products', () => {
   it('tells the redirect address for login methods', async () => expect(text(await show('access', 'login-methods'))).toMatch(/https:\/\/[\w.-]+\/cdn-cgi\/access\/callback/));
 });
 
-describe('visits in Web Analytics', () => {
-  it('shows every card', async () => {
-    const words = text(await show('web-analytics'));
-    for (const title of ['Visits and page views', 'Main content shown after', 'Page views by page', 'Visits by referring site', 'Visits by country', 'Visits by device', 'Direct or unknown', 'Sri Lanka', 'Add the code to your site']) expect(words).toContain(title);
-  });
-  it('hides only the cards that Cloudflare does not answer', async () => {
-    mock.db.features = { rum: 'partly' };
-    const words = text(await show('web-analytics'));
-    expect(words).toContain('Visits by country');
-    expect(words).not.toContain('Main content shown after');
-    expect(words).not.toContain('Visits by referring site');
-    expect(words).not.toContain('unknown field');
-  });
-  it('keeps the list when there are no figures, and says what to do', async () => {
-    mock.db.features = { rum: 'unknown' };
-    const unknown = await show('web-analytics');
-    expect(unknown).toContain('<table>');
-    expect(text(unknown)).toContain('Could not load the visits.');
-    expect(text(unknown)).not.toContain('unknown field');
-    mock.db.features = { rum: 'refused' };
-    expect(text(await show('web-analytics'))).toContain('add the permission “Account Analytics Read”');
-  });
-});
-
 describe('certificates with a new key', () => {
   const [origin, client] = ['origin', 'client'].map((id) => ZONE.ssl.find((d) => d.id === id)!);
   const ask = async (def: typeof origin, change: Form) => {

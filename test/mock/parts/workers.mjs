@@ -294,7 +294,7 @@ export const EVENTS = [
 ];
 
 /** One unmasked frame, as servers send them. */
-function frame(data, opcode = 1) {
+export function frame(data, opcode = 1) {
   const size = data.length;
   const head = size < 126 ? Buffer.from([0x80 | opcode, size]) : size < 65_536 ? Buffer.from([0x80 | opcode, 126, size >> 8, size & 255]) : Buffer.concat([Buffer.from([0x80 | opcode, 127, 0, 0, 0, 0]), Buffer.from([size >>> 24, (size >> 16) & 255, (size >> 8) & 255, size & 255])]);
   return Buffer.concat([head, data]);

@@ -48,6 +48,8 @@ beforeAll(async () => {
   mock = await startMock();
   const cloudflare = new CloudflareClient(() => TOKEN, mock.base);
   (globalThis as Row).window = { slopflare: { onUpload: () => () => {}, request: async (req: ApiRequest) => (refused(req) ? { ok: false, status: 403, errors: [{ code: 10000, message: 'Authentication error' }], result: null } : cloudflare.request(req as never)) } };
+  // Alone and first: it is still being replaced while the pages below load side by side.
+  await import('../../src/renderer/src/ui/kit');
   const [{ AccountContext }, ...rest] = await Promise.all([import('../../src/renderer/src/lib/account'), import('../../src/renderer/src/pages/spending'), import('../../src/renderer/src/pages/logpush'), import('../../src/renderer/src/pages/pipelines'), import('../../src/renderer/src/pages/migration'), import('../../src/renderer/src/pages/containers'), import('../../src/renderer/src/pages/section')]);
   pages = Object.assign({ Account: AccountContext.Provider }, ...rest);
 });
@@ -103,7 +105,7 @@ const stream = () => mock.db.moving.streams[0], sink = () => mock.db.moving.sink
 describe('a form that somebody else overtakes', () => {
   const FORMS: [string, () => Promise<unknown>, button: string, field: string, value: string, elsewhere: () => void][] = [
     ['a spending limit', () => open('Spending', { id: 'policy-1' }), 'Edit', 'Name', 'Renamed', () => { const [policy] = mock.db.moving.policies; Object.assign(policy, { threshold_cents: 1000, version: policy.version + 1 }); }],
-    ['a Logpush job', () => open('Logpush', { id: '101' }), 'Edit', 'Name of the job', 'renamed', () => { mock.db.moving.jobs.account[0].output_options.sample_rate = 1; }],
+    ['a Logpush job', () => open('Logpush', { id: '101', tab: 'settings' }), 'Edit', 'Name of the job', 'renamed', () => { mock.db.moving.jobs.account[0].output_options.sample_rate = 1; }],
     ['a stream', async () => { await open('Pipelines', { part: 'streams' }); stream().http = { enabled: true, authentication: true, cors: { origins: ['https://a.example.com'] } }; client.clear(); return open('Pipelines', { part: 'streams', id: stream().id }); }, 'Change who can send', 'Websites', 'https://b.example.com', () => { stream().http.cors = { origins: ['https://a.example.com', 'https://c.example.com'] }; }],
     ['a sink', async () => { await open('Pipelines', { part: 'sinks' }); return open('Pipelines', { part: 'sinks', id: sink().id }); }, 'Change', 'Finish a file after', '601', () => { sink().config.rolling_policy = { interval_seconds: 300, file_size_bytes: 5_242_880 }; }],
   ];

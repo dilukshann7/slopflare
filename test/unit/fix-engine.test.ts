@@ -62,13 +62,6 @@ describe('fields that Cloudflare leaves empty', () => {
   });
   it('are required once they appear in the form', () => expect(problem({ name: 'a', type: 'TCP' }, { type: 'HTTP' })).toBe('Path is required.'));
 
-  it('lets a policy use the session of its application', () => {
-    const def = product('policies', 'Policies'), row = { id: '1', name: 'Staff', decision: 'allow', include: [{ everyone: {} }], session_duration: '24h' };
-    const form = { ...toForm(def.fields!, row), session_duration: '' };
-    expect(formProblem(def.fields!, form, 'edit', row)).toBeNull();
-    expect(editBody(def.fields!, form, row, def.edit!)).not.toHaveProperty('session_duration');
-    expect(toForm(def.fields!).session_duration).toBe('');
-  });
   it('sends the empty limits of an AI gateway, which Cloudflare requires', () => {
     const def = product('ai-gateway'), row = { id: 'g', collect_logs: true, cache_ttl: null, rate_limiting_interval: 60, rate_limiting_limit: null };
     const form = toForm(def.fields!, row);
@@ -97,7 +90,7 @@ describe('changes made elsewhere', () => {
 
 describe('questions', () => {
   it('come before traffic stops, and not before it starts', () => {
-    for (const def of [product('queues'), product('rules', 'Gateway policies'), product('pools'), product('balancers'), product('waiting')]) {
+    for (const def of [product('queues'), product('pools'), product('balancers'), product('waiting')]) {
       expect(toggleWarning({}, def, false), def.title).toMatch(/\.$/);
       expect(toggleWarning({}, def, true), def.title).toBeUndefined();
     }

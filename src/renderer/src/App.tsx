@@ -10,6 +10,7 @@ import { viewOf } from './lib/motion';
 import { go, useRoute } from './lib/route';
 import type { Account } from './lib/types';
 import { groupOf, NAV } from './nav';
+import { Agents } from './pages/agents';
 import { WorkersAi } from './pages/ai-home';
 import { AuditLog } from './pages/audit';
 import { BrowserRun } from './pages/browser-run';
@@ -26,7 +27,7 @@ import { KV } from './pages/kv';
 import { LoginMenu } from './pages/login-menu';
 import { Logpush } from './pages/logpush';
 import { Lookup } from './pages/lookup';
-import { AccessItem } from './pages/access-pages';
+import { AccountSettings } from './pages/account-settings';
 import { EmailSecurity } from './pages/email-security';
 import { Members } from './pages/members';
 import { Observability } from './pages/observability';
@@ -40,10 +41,12 @@ import { R2 } from './pages/r2';
 import { Section } from './pages/section';
 import { Spending } from './pages/spending';
 import { ToMarkdown } from './pages/to-markdown';
+import { OwnTokenPage } from './pages/token-page';
 import { Trace } from './pages/trace';
 import { Tunnels } from './pages/tunnels';
 import { Workers } from './pages/workers';
 import { UrlScanner } from './pages/url-scanner';
+import { ZeroTrust } from './pages/zero-trust';
 import { ZonePage } from './pages/zone';
 import { Boundary } from './ui/boundary';
 import { HeroArt } from './ui/hero';
@@ -221,16 +224,16 @@ function Shell({ auth, onAuth }: { auth: AuthStatus; onAuth: (status: AuthStatus
 
 function Content({ page, rest }: { page: string; rest: string[] }) {
   const [id, tab, sub, more] = rest;
-  if (page === 'platforms' && tab) return <PlatformPage namespace={tab} worker={sub} />;
+  if (page === 'platforms' && tab) return <PlatformPage namespace={tab} worker={sub} tab={more} />;
   if (page === 'email') return <EmailSending part={id} id={tab} />;
   if (page === 'device-tests') return <DeviceTests tab={id} id={tab} />;
   if (page === 'dlp') return <DataLossPrevention tab={id} id={tab} />;
   if (page === 'pipelines') return <Pipelines part={id} id={tab} />;
-  if (page === 'logpush') return <Logpush id={id === 'logpush' ? tab : undefined} />;
+  if (page === 'logpush') return <Logpush id={id === 'logpush' ? tab : undefined} tab={sub} />;
   if (page === 'billing' && id === 'spending') return <Spending id={tab} />;
+  if (page === 'tokens' && id === 'own' && tab) return <OwnTokenPage key={tab} id={tab} />;
   if (page === 'members') return <Members tab={id} id={tab} />;
   if (page === 'email-security') return <EmailSecurity tab={id} />;
-  if (page === 'access' && (id === 'block-pages' || id === 'users') && tab) return <AccessItem part={id} id={tab} />;
   if (SECTIONS[page]) return <Section page={page} tab={id} child={tab} sub={sub} more={more} />;
   switch (page) {
     case 'zones':
@@ -248,21 +251,27 @@ function Content({ page, rest }: { page: string; rest: string[] }) {
     case 'd1':
       return <D1 databaseId={id} />;
     case 'browser-run':
-      return <BrowserRun />;
+      return <BrowserRun tab={id} id={tab} />;
     case 'ai':
       return <WorkersAi />;
+    case 'agents':
+      return <Agents tab={id} id={tab} sub={sub} />;
     case 'fine-tunes':
       return <FineTunes id={id} />;
     case 'to-markdown':
       return <ToMarkdown />;
+    case 'zero-trust':
+      return <ZeroTrust />;
     case 'tunnels':
-      return <Tunnels id={id} />;
+      return <Tunnels id={id} tab={tab} />;
     case 'mesh':
-      return <Mesh id={id} />;
+      return <Mesh id={id} tab={tab} />;
     case 'migration':
       return <Migration id={id} />;
+    case 'account':
+      return <AccountSettings tab={id} />;
     case 'audit':
-      return <AuditLog />;
+      return <AuditLog tab={id} />;
     case 'trace':
       return <Trace />;
     case 'url-scanner':

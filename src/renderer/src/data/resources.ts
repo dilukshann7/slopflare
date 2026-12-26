@@ -1,16 +1,24 @@
 import type { Field, Form, Resource, Row, Source, Write } from '../lib/resource.ts';
-import { fromOrigins, fromRules, toOrigins, toRules } from '../lib/access.ts';
+import { spectrumBody, spectrumEffect } from '../lib/spectrum.ts';
+import { APP_TYPES, deletedApp, isBuiltIn, opensTo, type App } from '../lib/access-apps.ts';
+import { DECISIONS } from '../lib/access-rules.ts';
 import { MEANING_MODELS } from '../lib/ai-search-forms.ts';
 import { hasClient, loginBody } from '../lib/zerotrust.ts';
+import { officeProblem } from '../lib/zt-gateway.ts';
+import { ACTIONS, KINDS } from '../lib/zt-policy.ts';
 import { labels, schemas, tokenConfigs, tokenRules } from './api-shield.ts';
 import { brand } from './brand.ts';
 import { acls, detections, peers, tsigs } from './domain.ts';
 import { suppressions } from './email.ts';
 import { emailLists } from './email-security.ts';
+import { alerts, history, registrations, webAnalytics, webhooks } from './insight.ts';
+import { checkedHosts, CLEARANCE, KEEP, MODES } from '../lib/turnstile.ts';
 import { abuseReports, inspection, knownNetworks, nameservers, servers } from './more.ts';
+import { mcpPortals, mcpServers } from './mcp.ts';
 import { cloudConnector, keyless, network, specialHostnames } from './network.ts';
 import { logpush, pipelines, sinks, spending, streams, zoneLogpush } from './pipelines.ts';
-import { accessTags, APP_TAGS, appTags, blockPages } from './trust.ts';
+import { tokens } from './tokens.ts';
+import { accessCertificates, accessTags, blockPages } from './trust.ts';
 import { connections, datasets, deviceTests, dlpProfiles, LOGIN_RISK, posture, samlFields, testRules } from './zerotrust.ts';
 import { canPause, canStop, consumerBody, CONTAINER_HEALTH, DEPLOYED_WITH, isOver, messageBody, REGISTRIES, RUN_STATUS, runningIn, startBody, STARTED_BY } from '../lib/compute.ts';
 
@@ -19,7 +27,6 @@ const ZONES: Source = { path: '/zones', value: 'id', label: 'name', perPage: 50 
 const NAME: Field = { path: 'name', label: 'Name' };
 const NOTE: Field = { path: 'description', label: 'Description', optional: true };
 const COMMENT: Field = { path: 'comment', label: 'Comment', optional: true };
-const SESSION: [string, string][] = [['30m', '30 minutes'], ['6h', '6 hours'], ['24h', '1 day'], ['168h', '1 week'], ['730h', '1 month']];
 const CHALLENGES: [string, string][] = [['block', 'Block'], ['managed_challenge', 'Managed challenge'], ['js_challenge', 'JavaScript challenge'], ['challenge', 'Interactive challenge']];
 /** For endpoints that replace the item: says that the user emptied something, because some of them leave alone what a request does not mention. */
 const emptied = (...names: string[]) => (body: Row, { row }: { row?: Row }): Row => {
@@ -348,68 +355,24 @@ const kitApps: Resource = {
 
 /* ---------- Zero Trust ---------- */
 
-const PEOPLE = 'One per line: an email address, @example.com for a whole domain, an IP range, or everyone';
-/** Who a rule is about, one per line. The words depend on what happens to these people. */
-const who = (label: string, except: string, when?: Field['when'], hint = PEOPLE): Field[] => [
-  { path: 'include', label, type: 'lines', hint, when, to: toRules as never, back: fromRules as never },
-  { path: 'exclude', label: 'Except', type: 'lines', optional: true, hint: `Same format. ${except}`, when, to: toRules as never, back: fromRules as never },
-];
-const policyIds = (list?: Row[]): string[] => [...(list ?? [])].sort((a, b) => (a.precedence ?? 0) - (b.precedence ?? 0)).map((p) => p.id);
-/** Puts a new address in the place of the old one. Other addresses, and paths that stay public, remain. */
-function readdress(body: Row, row: Row): Row {
-  const old = row.domain ?? '', now = body.domain ?? '';
-  const { self_hosted_domains: hosts, destinations: places, ...rest } = body;
-  if (now === old || !(places?.length || hosts?.length)) return body;
-  if (!(places?.length ? places.some((d: Row) => d.uri === old) : hosts.includes(old))) throw new Error('This application protects several addresses. Change them in Cloudflare.');
-  // Cloudflare ignores the older list when both are sent.
-  return places?.length ? { ...rest, destinations: places.map((d: Row) => (d.uri === old ? { ...d, uri: now } : d)) } : { ...rest, self_hosted_domains: hosts.map((h: string) => (h === old ? now : h)) };
-}
 const accessApps: Resource = {
-  id: 'apps', title: 'Applications', noun: 'application', about: 'Access asks people to sign in before they reach an application.', path: 'access/apps', perPage: 100, key: 'id', name: 'name', needs: 'Access: Apps and Policies',
-  columns: [{ label: 'Name', path: 'name', sub: 'domain' }, { label: 'Type', path: 'type', as: 'word', labels: { saas: 'SaaS app', ssh: 'SSH', vnc: 'VNC', rdp: 'RDP', warp: 'Device enrolment', biso: 'Isolated browser', dash_sso: 'Cloudflare sign-in', mcp: 'MCP server', mcp_portal: 'MCP portal' } }, { label: 'Session', path: 'session_duration', as: 'span' }, { label: 'Policies', path: 'policies', as: 'count' }, { label: 'Changed', path: 'updated_at', as: 'date' }],
-  fields: [
-    NAME,
-    { path: 'type', label: 'Type', type: 'select', options: [['self_hosted', 'Your own site or app'], ['bookmark', 'Link in the app launcher']], value: 'self_hosted', on: 'create' },
-    { path: 'domain', label: 'Address', placeholder: 'admin.example.com', hint: 'May include a path, such as example.com/admin' },
-    { path: 'session_duration', label: 'Ask to sign in again after', type: 'select', options: SESSION, value: '24h', when: (f) => f.type !== 'bookmark' },
-    { path: 'policies', label: 'Policies', type: 'checks', ordered: true, optional: true, unlisted: 'This application has policies of its own. Change them in Cloudflare.', hint: 'Nobody gets in without a policy. They are checked in this order.', from: { path: 'access/policies', value: 'id', label: 'name', perPage: 100 }, when: (f) => f.type !== 'bookmark', to: ((ids: string[]) => ids.map((id, i) => ({ id, precedence: i + 1 }))) as never, back: ((list: Row[]) => (list.some((p) => p.reusable === false) ? null : policyIds(list))) as never },
-    { path: 'app_launcher_visible', label: 'Show in the app launcher', type: 'switch', value: true },
-    APP_TAGS,
-  ],
+  // pages/access-app.tsx changes them, and pages/access-new-app.tsx makes new ones.
+  id: 'apps', title: 'Applications', noun: 'application', about: 'Access asks people to sign in before they reach an application.', path: 'access/apps', perPage: 100, key: 'id', name: 'name', needs: 'Access: Apps and Policies', opens: true,
+  columns: [{ label: 'Name', path: 'name', or: 'id', sub: 'domain' }, { label: 'Type', path: 'type', as: 'word', labels: APP_TYPES }, { label: 'Session', path: 'session_duration', as: 'span' }, { label: 'Policies', path: 'policies', as: 'count', note: opensTo }, { label: 'Changed', path: 'updated_at', as: 'date' }],
   // The API may return these, and nobody needs to see them. "*" is for several ways to sign in.
   hide: ['password', 'token', 'client_secret'].flatMap((name) => [`scim_config.authentication.${name}`, `scim_config.authentication.*.${name}`]),
-  create: { prepare: (body) => appTags(body) },
-  edit: {
-    method: 'PUT',
-    // An update has to contain these secrets, and Cloudflare does not return them.
-    when: (r) => !r.scim_config?.authentication, closed: { text: 'This application provisions users. Change it in Cloudflare.', url: 'https://one.dash.cloudflare.com/' },
-    keep: ['allowed_idps', 'destinations', 'domain', 'name', 'oauth_configuration', 'self_hosted_domains', 'type', 'user_populations', 'allow_authenticate_via_warp', 'allow_iframe', 'app_launcher_visible', 'assertion_alg', 'auto_redirect_to_identity', 'cors_headers', 'custom_deny_message', 'custom_deny_url', 'custom_non_identity_deny_url', 'custom_pages', 'eager_redirect_cookie_setting', 'enable_binding_cookie', 'http_only_cookie_attribute', 'logo_url', 'mfa_config', 'options_preflight_bypass', 'path_cookie_attribute', 'read_service_tokens_from_header', 'same_site_cookie_attribute', 'scim_config', 'service_auth_401_redirect', 'session_duration', 'skip_interstitial', 'tags', 'use_clientless_isolation_app_launcher_url', 'policies', 'saas_app', 'target_criteria', 'app_launcher_logo_url', 'bg_color', 'footer_links', 'header_bg_color', 'landing_page_design', 'skip_app_launcher_login_page'],
-    refs: ['policies'],
-    // Cloudflare keeps the policies that a request does not mention. Only shared ones can be sent as references, so they are sent only if the user changed them.
-    prepare: (body, { row }) => {
-      const { policies, ...rest } = appTags(readdress(body, row!), row);
-      const now = policyIds(policies);
-      return JSON.stringify(now) === JSON.stringify(policyIds(row!.policies)) ? rest : { ...rest, policies: now.map((id, i) => ({ id, precedence: i + 1 })) };
-    },
-  },
-  remove: { warning: (r) => r.type === 'bookmark' ? 'The link disappears from the app launcher. The site itself does not change.' : r.type === 'saas' ? 'People can no longer sign in to this app through Cloudflare.' : 'The address is no longer protected and anyone can open it.', typed: true },
+  remove: { warning: deletedApp, typed: true, when: (r) => !isBuiltIn(r as App) },
 };
 const accessPolicies: Resource = {
-  id: 'policies', title: 'Policies', noun: 'policy', about: 'A policy says who may open the applications that use it.', path: 'access/policies', perPage: 100, key: 'id', name: 'name', needs: 'Access: Apps and Policies',
-  columns: [{ label: 'Name', path: 'name' }, { label: 'Decision', path: 'decision', as: 'badge' }, { label: 'Applications', path: 'app_count', as: 'num' }, { label: 'Changed', path: 'updated_at', as: 'date' }],
-  fields: [NAME, { path: 'decision', label: 'Decision', type: 'select', options: [['allow', 'Allow after sign-in'], ['deny', 'Block'], ['bypass', 'Allow without sign-in'], ['non_identity', 'Allow service tokens']], value: 'allow' },
-    ...who('Who gets in', 'This policy does not let them in.', (f) => f.decision === 'allow' || f.decision === 'bypass'),
-    ...who('Who is blocked', 'This policy does not block them.', (f) => f.decision === 'deny'),
-    ...who('Who gets in', 'This policy does not let them in.', (f) => f.decision === 'non_identity', 'One per line: any service token, an IP range, or everyone. For one certain token, use “Edit as JSON”.'),
-    { path: 'session_duration', label: 'Ask to sign in again after', type: 'select', options: [['', 'Same as the application'], ...SESSION], value: '', optional: true }],
-  create: {},
-  edit: { method: 'PUT', keep: ['decision', 'exclude', 'include', 'name', 'policy_resolution_account_id', 'require', 'approval_groups', 'approval_required', 'connection_rules', 'isolation_required', 'mfa_config', 'purpose_justification_prompt', 'purpose_justification_required', 'session_duration'], prepare: emptied('exclude') },
-  remove: { warning: 'Applications that use this policy lose it.' },
+  id: 'policies', title: 'Policies', noun: 'policy', about: 'A policy says who may open the applications that use it.', path: 'access/policies', perPage: 100, key: 'id', name: 'name', needs: 'Access: Apps and Policies', opens: true,
+  columns: [{ label: 'Name', path: 'name' }, { label: 'Decision', path: 'decision', as: 'badge', labels: Object.fromEntries(DECISIONS.map(([id, label]) => [id, label])) }, { label: 'Applications', path: 'app_count', as: 'num' }, { label: 'Changed', path: 'updated_at', as: 'date' }],
+  // An application that loses its only policy locks everybody out, so a policy is taken out of its applications first.
+  remove: { warning: 'No application uses this policy.', when: (r) => !r.app_count },
 };
 const accessGroups: Resource = {
-  id: 'groups', title: 'Groups', noun: 'group', about: 'A group is a set of people that several policies can share.', path: 'access/groups', perPage: 100, key: 'id', name: 'name', needs: 'Access: Organizations, Identity Providers, and Groups',
+  id: 'groups', title: 'Groups', noun: 'group', about: 'A group is a set of people that several policies can share.', path: 'access/groups', perPage: 100, key: 'id', name: 'name', needs: 'Access: Organizations, Identity Providers, and Groups', opens: true,
   columns: [{ label: 'Name', path: 'name' }, { label: 'Created', path: 'created_at', as: 'date' }, { label: 'Changed', path: 'updated_at', as: 'date' }],
-  fields: [NAME, ...who('Members', 'They are not in this group.')], create: {}, edit: { method: 'PUT', keep: ['exclude', 'include', 'name', 'require'], prepare: (body, { row }) => ({ ...emptied('exclude')(body, { row }), ...(Array.isArray(row?.is_default) && row.is_default.length ? { is_default: true } : {}) }) }, remove: { warning: 'Policies that refer to this group stop matching these people.', typed: true },
+  remove: { warning: 'Policies that refer to this group stop matching these people.', typed: true },
 };
 const serviceTokens: Resource = {
   id: 'service-tokens', title: 'Service tokens', noun: 'service token', about: 'Service tokens let scripts through Access without a person signing in.', path: 'access/service_tokens', perPage: 100, key: 'id', name: 'name', needs: 'Access: Service Tokens',
@@ -419,7 +382,7 @@ const serviceTokens: Resource = {
   actions: [{ label: 'Create a new secret', icon: 'restart', path: '{id}/rotate', confirm: 'The current secret stops working.', reveal: [['client_id', 'CF-Access-Client-Id'], ['client_secret', 'CF-Access-Client-Secret']] }],
 };
 const accessUsers: Resource = {
-  id: 'users', title: 'Users', noun: 'user', about: 'People appear here after they sign in for the first time.', path: 'access/users', perPage: 100, key: 'id', name: 'email', needs: 'Access: Users', opens: true,
+  id: 'users', title: 'Users', noun: 'user', about: 'People appear here after they sign in for the first time.', path: 'access/users', perPage: 1000, key: 'id', name: 'email', needs: 'Access: Users', opens: true,
   columns: [{ label: 'Person', path: 'name', or: 'email', sub: 'email' }, { label: 'Access seat', path: 'access_seat', as: 'yesno' }, { label: 'Gateway seat', path: 'gateway_seat', as: 'yesno' }, { label: 'Last sign-in', path: 'last_successful_login', as: 'date' }],
 };
 const oauth = (f: Form) => hasClient(f.type);
@@ -452,55 +415,9 @@ const signIns: Resource = {
   columns: [{ label: 'Person', path: 'user_email' }, { label: 'Application', path: 'app_domain' }, { label: 'Allowed', path: 'allowed', as: 'yesno' }, { label: 'Event', path: 'action', as: 'word' }, { label: 'Login method', path: 'connection', labels: LOGINS }, { label: 'IP address', path: 'ip_address', as: 'mono' }, { label: 'Time', path: 'created_at', as: 'date' }],
 };
 
-const GATEWAY_ACTIONS = { allow: 'Allow', block: 'Block', safesearch: 'Force safe search', ytrestricted: 'Restrict YouTube', override: 'Answer with another address', isolate: 'Isolate', noisolate: 'Do not isolate', noscan: 'Do not scan', off: 'Do not inspect', redirect: 'Redirect', quarantine: 'Quarantine', forward: 'Send to a Worker', l4_override: 'Send to another address', egress: 'Choose exit address', resolve: 'Choose resolver', scan: 'Scan', on: 'On' };
-type GatewayAction = keyof typeof GATEWAY_ACTIONS;
-/**
- * What Cloudflare documents for each kind of traffic. New policies are of the last three kinds, and start with an action that all of these have.
- * `kept` are actions that an existing policy may have, but that need more than this form to set up.
- */
-const TRAFFIC: Record<string, { all: string; example: string; actions: GatewayAction[]; kept?: GatewayAction[]; settings?: [action: GatewayAction, field: Field][] }> = {
-  egress: { all: 'traffic', example: 'net.dst.ip in {198.51.100.0/24}', actions: ['egress'] },
-  dns_resolver: { all: 'DNS lookups', example: 'any(dns.domains[*] == "corp.example.com")', actions: ['resolve'] },
-  dns: {
-    all: 'DNS lookups', example: 'any(dns.domains[*] == "example.com")', actions: ['allow', 'block', 'safesearch', 'ytrestricted', 'override'],
-    settings: [['override', { path: 'rule_settings.override_ips', label: 'Answer with', type: 'lines', placeholder: '203.0.113.10', hint: 'One IP address per line. To answer with a hostname, use “Edit as JSON”.' }]],
-  },
-  http: {
-    all: 'web requests', example: 'any(http.request.domains[*] == "example.com")', actions: ['allow', 'block', 'isolate', 'noisolate', 'noscan', 'off', 'redirect', 'quarantine'], kept: ['forward', 'scan', 'on'],
-    settings: [['redirect', { path: 'rule_settings.redirect.target_uri', label: 'Redirect to', placeholder: 'https://example.com/blocked' }], ['quarantine', { path: 'rule_settings.quarantine.file_types', label: 'Kinds of files', type: 'checks', options: ['exe', 'pdf', 'doc', 'docm', 'docx', 'rtf', 'ppt', 'pptx', 'xls', 'xlsm', 'xlsx', 'zip', 'rar'].map((v) => [v, v.toUpperCase()]) }]],
-  },
-  l4: {
-    all: 'network connections', example: 'net.dst.ip in {10.0.0.0/8} and net.dst.port == 22', actions: ['allow', 'block', 'l4_override'],
-    settings: [['l4_override', { path: 'rule_settings.l4override.ip', label: 'Send to IP address', placeholder: '10.0.0.10' }], ['l4_override', { path: 'rule_settings.l4override.port', label: 'Send to port', type: 'number' }]],
-  },
-};
-const blocksAll = (r: Row): string | undefined => (r?.enabled && r.action === 'block' && ![r.traffic, r.identity, r.device_posture].some((c) => String(c ?? '').trim()) ? `This policy has no condition, so it blocks all ${TRAFFIC[r.filters?.[0]]?.all ?? 'traffic'} of every device.` : undefined);
 const gatewayRules: Resource = {
-  id: 'rules', title: 'Gateway policies', noun: 'policy', about: 'Gateway filters DNS, web and network traffic of your devices.', path: 'gateway/rules', paging: 'none', key: 'id', name: 'name', needs: 'Zero Trust',
-  columns: [{ label: 'Name', path: 'name', sub: 'description' }, { label: 'Applies to', path: 'filters', as: 'list', labels: { dns: 'DNS', http: 'Web', l4: 'Network', egress: 'Exit address', dns_resolver: 'Resolver' } }, { label: 'Action', path: 'action', as: 'badge', labels: GATEWAY_ACTIONS }, { label: 'Condition', path: 'traffic', as: 'mono' }, { label: 'Order', path: 'precedence', as: 'num' }],
-  fields: [
-    NAME, NOTE,
-    { path: 'filters', label: 'Applies to', type: 'select', options: [['dns', 'DNS lookups'], ['http', 'Web requests'], ['l4', 'Network connections']], value: 'dns', on: 'create', to: ((v: string) => [v]) as never, back: ((v: string[]) => (v.length === 1 ? v[0] : null)) as never },
-    ...Object.entries(TRAFFIC).flatMap(([kind, { actions, kept = [], settings = [], example }]): Field[] => [
-      ...(['create', 'edit'] as const).map((on): Field => ({ path: 'action', label: 'Action', type: 'select', on, options: [...actions, ...(on === 'edit' ? kept : [])].map((a) => [a, GATEWAY_ACTIONS[a]]), value: actions.includes('block') ? 'block' : undefined, when: (f) => f.filters === kind })),
-      ...settings.map(([action, field]): Field => ({ ...field, when: (f) => f.filters === kind && f.action === action })),
-      { path: 'traffic', label: 'Condition', type: 'area', placeholder: example, hint: 'Empty matches all traffic', optional: true, when: (f) => f.filters === kind },
-    ]),
-    { path: 'enabled', label: 'Turn on right away', type: 'switch', on: 'create' },
-  ],
-  create: {
-    confirm: blocksAll,
-    prepare: (body) => {
-      // The kind of traffic may have been changed after the action was chosen.
-      if (body.filters && !TRAFFIC[body.filters[0]].actions.includes(body.action)) throw new Error('This action does not exist for this kind of traffic. Choose another one.');
-      return body;
-    },
-  },
-  edit: {
-    method: 'PUT', keep: ['action', 'description', 'device_posture', 'enabled', 'expiration', 'filters', 'identity', 'name', 'precedence', 'rule_settings', 'schedule', 'traffic'], prepare: emptied('description', 'traffic'), confirm: blocksAll,
-    when: (r) => !r.read_only, closed: { text: 'Another account shares this policy with yours. It can only be changed there.' },
-  },
-  toggle: { path: 'enabled', label: 'On', on: true, off: false, warnOff: (row, on) => (on ? blocksAll({ ...row, enabled: true }) : 'Traffic is no longer filtered by this policy.') }, remove: { warning: 'Traffic is no longer filtered by this policy.' },
+  id: 'rules', title: 'Policies', noun: 'policy', about: 'A policy says what your people may reach on the internet.', path: 'gateway/rules', paging: 'none', key: 'id', name: 'name', needs: 'Zero Trust', opens: true,
+  columns: [{ label: 'Name', path: 'name', sub: 'description' }, { label: 'Applies to', path: 'filters', as: 'list', labels: Object.fromEntries(Object.entries(KINDS).map(([id, { title }]) => [id, title])) }, { label: 'Action', path: 'action', as: 'badge', labels: Object.fromEntries(Object.entries(ACTIONS).map(([id, { label }]) => [id, label])) }, { label: 'Order', path: 'precedence', as: 'num' }],
 };
 const gatewayLists: Resource = {
   id: 'lists', title: 'Lists', noun: 'list', about: 'Lists hold domains, URLs, IPs or serial numbers that policies refer to.', path: 'gateway/lists', paging: 'none', key: 'id', name: 'name', needs: 'Zero Trust',
@@ -517,15 +434,15 @@ const gatewayLists: Resource = {
   }),
 };
 const locations: Resource = {
-  id: 'locations', title: 'DNS locations', noun: 'location', about: 'A location is an office or home whose DNS goes through Gateway.', path: 'gateway/locations', paging: 'none', key: 'id', name: 'name', needs: 'Zero Trust',
-  columns: [{ label: 'Name', path: 'name' }, { label: 'DNS over HTTPS name', path: 'doh_subdomain', as: 'mono' }, { label: 'IPv6 resolver', path: 'ip', as: 'mono' }, { label: 'Default', path: 'client_default', as: 'yesno' }],
-  fields: [NAME, { path: 'networks', label: 'Public networks', type: 'lines', optional: true, placeholder: '203.0.113.1/32', to: ((v: string[]) => v.map((network) => ({ network }))) as never, back: ((v: Row[]) => v.map((n) => n.network).join('\n')) as never }, { path: 'client_default', label: 'Default location', type: 'switch' }],
-  create: {}, edit: { method: 'PUT', keep: ['client_default', 'dns64_enabled', 'dns_destination_ips_id', 'ecs_support', 'endpoints', 'max_ttl', 'name', 'networks'], prepare: emptied('networks') }, remove: { warning: 'DNS from this location is no longer filtered.', typed: true },
+  id: 'locations', title: 'DNS locations', noun: 'location', about: 'A location is an office or home whose DNS goes through Gateway.', path: 'gateway/locations', paging: 'none', key: 'id', name: 'name', needs: 'Zero Trust', opens: true,
+  columns: [{ label: 'Name', path: 'name' }, { label: 'Public addresses', path: 'networks.*.network', as: 'list' }, { label: 'IPv4 server', path: 'ipv4_destination', as: 'mono' }, { label: 'IPv6 server', path: 'ip', as: 'mono' }, { label: 'Default', path: 'client_default', as: 'yesno' }],
+  fields: [NAME, { path: 'networks', label: 'Public addresses of this place', type: 'lines', optional: true, placeholder: '203.0.113.1/32', hint: 'Gateway knows by them that a lookup over IPv4 is yours. Encrypted DNS and IPv6 do not need them.', to: ((v: string[]) => v.map((network) => ({ network }))) as never, back: ((v: Row[]) => v.map((n) => n.network).join('\n')) as never }, { path: 'client_default', label: 'Default location', type: 'switch' }],
+  create: { note: 'Open it afterwards to see the addresses that you enter in your router, browser or phone.', prepare: (body) => { const odd = ((body.networks ?? []) as Row[]).map((n) => officeProblem(n.network)).find(Boolean); if (odd) throw new Error(odd); return body; } },
+  edit: { method: 'PUT', keep: ['client_default', 'dns64_enabled', 'dns_destination_ips_id', 'ecs_support', 'endpoints', 'max_ttl', 'name', 'networks'], prepare: emptied('networks') }, remove: { warning: 'DNS from this location is no longer filtered.', typed: true },
 };
 const VNET: Field = { path: 'virtual_network_id', label: 'Virtual network', type: 'select', optional: true, from: { path: 'teamnet/virtual_networks', value: 'id', label: 'name', perPage: 100, query: { is_deleted: false } } };
 /** Mesh nodes lead to private networks too. */
 const WAY: Field = { path: 'tunnel_id', label: 'Tunnel or Mesh node', type: 'select', from: { path: 'tunnels', value: 'id', label: 'name', perPage: 100, query: { is_deleted: false, tun_types: 'cfd_tunnel,warp_connector' } } };
-const TUNNEL: Field = { path: 'tunnel_id', label: 'Tunnel', type: 'select', from: { path: 'cfd_tunnel', value: 'id', label: 'name', perPage: 100, query: { is_deleted: false } } };
 const routes: Resource = {
   id: 'routes', title: 'Private routes', noun: 'route', about: 'A route makes a private network reachable through a tunnel or a Mesh node.', path: 'teamnet/routes', perPage: 100, query: { is_deleted: false }, key: 'id', name: 'network', needs: 'Cloudflare Tunnel',
   columns: [{ label: 'Network', path: 'network', as: 'mono' }, { label: 'Tunnel', path: 'tunnel_name' }, { label: 'Virtual network', path: 'virtual_network_name' }, { label: 'Comment', path: 'comment' }, { label: 'Created', path: 'created_at', as: 'date' }],
@@ -533,9 +450,9 @@ const routes: Resource = {
   create: {}, edit: { method: 'PATCH' }, remove: { warning: 'Devices can no longer reach this network.' },
 };
 const hostnameRoutes: Resource = {
-  id: 'hostname-routes', title: 'Hostname routes', noun: 'route', about: 'A hostname route opens a private app by its name through a tunnel.', path: 'zerotrust/routes/hostname', perPage: 100, query: { is_deleted: false }, key: 'id', name: 'hostname', needs: 'Cloudflare Tunnel',
+  id: 'hostname-routes', title: 'Hostname routes', noun: 'route', about: 'A hostname route opens a private app by its name through a tunnel or a Mesh node.', path: 'zerotrust/routes/hostname', perPage: 100, query: { is_deleted: false }, key: 'id', name: 'hostname', needs: 'Cloudflare Tunnel',
   columns: [{ label: 'Hostname', path: 'hostname', as: 'mono', sub: 'comment' }, { label: 'Matches', path: 'match_type' }, { label: 'Tunnel', path: 'tunnel_name', or: 'tunnel_id' }, { label: 'Created', path: 'created_at', as: 'date' }],
-  fields: [{ path: 'hostname', label: 'Hostname', placeholder: 'wiki.internal.example.com' }, { path: 'match_type', label: 'Matches', type: 'select', options: [['suffix', 'Hostname and its subdomains'], ['exact', 'Only this hostname']], value: 'suffix' }, TUNNEL, COMMENT],
+  fields: [{ path: 'hostname', label: 'Hostname', placeholder: 'wiki.internal.example.com' }, { path: 'match_type', label: 'Matches', type: 'select', options: [['suffix', 'Hostname and its subdomains'], ['exact', 'Only this hostname']], value: 'suffix' }, WAY, COMMENT],
   create: {}, edit: { method: 'PATCH' }, remove: { warning: 'Devices can no longer open this hostname through the tunnel.' },
 };
 const virtualNetworks: Resource = {
@@ -545,25 +462,24 @@ const virtualNetworks: Resource = {
   create: {}, edit: { method: 'PATCH' }, remove: { warning: 'Its routes must be deleted first.' },
 };
 const devices: Resource = {
-  id: 'devices', title: 'Devices', noun: 'device', about: 'Devices appear here after someone enrols with the Cloudflare One client.', path: 'devices/physical-devices', paging: 'cursor', perPage: 100, key: 'id', name: 'name', needs: 'Zero Trust',
+  id: 'devices', title: 'Devices', noun: 'device', about: 'Devices appear here after someone enrols with the Cloudflare One client.', path: 'devices/physical-devices', paging: 'cursor', perPage: 100, key: 'id', name: 'name', needs: 'Zero Trust', opens: true,
   columns: [{ label: 'Device', path: 'name', sub: 'last_seen_user.email' }, { label: 'System', path: 'device_type', sub: 'os_version', as: 'word', labels: { mac: 'macOS', macos: 'macOS', ios: 'iOS', chromeos: 'ChromeOS' } }, { label: 'Client', path: 'client_version', as: 'mono' }, { label: 'Active sign-ins', path: 'active_registrations', as: 'num' }, { label: 'Last seen', path: 'last_seen_at', as: 'date' }],
-  remove: { warning: 'The device is signed out and has to enrol again.', verb: 'Remove' },
-  actions: [{ label: 'Sign out', icon: 'signout', path: '{id}/revoke', confirm: 'Every sign-in on this device ends.', done: 'Device signed out' }],
+  remove: { warning: 'Everybody is signed out on it. It has to join your organization again before it reaches private networks.', verb: 'Remove' },
 };
 const profiles: Resource = {
-  id: 'profiles', title: 'Device profiles', noun: 'profile', about: 'A profile gives some devices other settings than the default profile.', path: 'devices/policy', listPath: 'devices/policies', paging: 'none', key: 'policy_id', name: 'name', needs: 'Zero Trust',
+  id: 'profiles', title: 'Device profiles', noun: 'profile', about: 'A profile gives some devices other settings than the default profile.', path: 'devices/policy', listPath: 'devices/policies', paging: 'none', key: 'policy_id', name: 'name', needs: 'Zero Trust', opens: true,
   columns: [{ label: 'Name', path: 'name', sub: 'description' }, { label: 'For devices that match', path: 'match', as: 'mono' }, { label: 'Order', path: 'precedence', as: 'num' }],
   fields: [NAME, NOTE, { path: 'match', label: 'For devices that match', type: 'area', placeholder: 'identity.email == "anna@example.com"' }, { path: 'precedence', label: 'Order', type: 'number', value: '100', hint: 'The matching profile with the lowest number is used.' }],
-  create: { note: 'The new profile starts with the default settings. Change them in Cloudflare.' }, edit: { method: 'PATCH' }, toggle: { path: 'enabled', label: 'On', on: true, off: false, warnOff: 'Its devices use the next profile that matches, or the default one.' }, remove: { warning: 'Its devices use the next profile that matches, or the default one.', typed: true },
+  create: { note: 'It begins with the settings of Cloudflare, not with those of your default profile. Open it afterwards to change them.' }, edit: { method: 'PATCH' }, toggle: { path: 'enabled', label: 'On', on: true, off: false, warnOff: 'Its devices use the next profile that matches, or the default one.' }, remove: { warning: 'Its devices use the next profile that matches, or the default one.', typed: true },
 };
 
 /* ---------- Security ---------- */
 
 const turnstile: Resource = {
-  id: 'turnstile', title: 'Turnstile', noun: 'widget', about: 'Turnstile checks that visitors are human, without a puzzle.', path: 'challenges/widgets', perPage: 100, key: 'sitekey', name: 'name', needs: 'Turnstile Sites',
-  columns: [{ label: 'Name', path: 'name', sub: 'sitekey' }, { label: 'Mode', path: 'mode' }, { label: 'Hostnames', path: 'domains', as: 'list' }, { label: 'Created', path: 'created_on', as: 'date' }],
-  fields: [NAME, { path: 'domains', label: 'Hostnames', type: 'lines', placeholder: 'example.com', hint: 'One per line. Subdomains are included.' }, { path: 'mode', label: 'Mode', type: 'select', options: [['managed', 'Managed: Cloudflare decides'], ['non-interactive', 'Non-interactive'], ['invisible', 'Invisible']], value: 'managed' }],
-  create: { reveal: [['sitekey', 'Site key'], ['secret', 'Secret key']] }, edit: { method: 'PUT', keep: ['bot_fight_mode', 'clearance_level', 'domains', 'ephemeral_id', 'mode', 'name', 'offlabel'] }, remove: { warning: 'Forms that use this widget stop working.', typed: true },
+  id: 'turnstile', title: 'Turnstile', noun: 'widget', about: 'Turnstile checks that visitors are human, without a puzzle.', path: 'challenges/widgets', perPage: 100, key: 'sitekey', name: 'name', needs: 'Turnstile Sites', opens: true,
+  columns: [{ label: 'Name', path: 'name', sub: 'sitekey' }, { label: 'What visitors do', path: 'mode' }, { label: 'Hostnames', path: 'domains', as: 'list' }, { label: 'Created', path: 'created_on', as: 'date' }],
+  fields: [NAME, { path: 'domains', label: 'Hostnames', type: 'lines', placeholder: 'example.com', hint: 'One per line, without https://. Subdomains are included.' }, { path: 'mode', label: 'What visitors do', type: 'select', options: MODES.map(([id, name]) => [id, name]), value: 'managed', hint: 'Managed: Cloudflare decides whether they have to click a box.' }, { path: 'clearance_level', label: 'Spare them other challenges afterwards', type: 'select', options: CLEARANCE.map(([id, name]) => [id, name]), value: 'no_clearance', hint: 'For security rules on the same domain, which has to be in this account.' }],
+  create: { reveal: [['sitekey', 'Site key'], ['secret', 'Secret key']], prepare: checkedHosts }, edit: { method: 'PUT', keep: KEEP, prepare: checkedHosts }, remove: { warning: 'Forms that use this widget stop working.', typed: true },
   actions: [{ label: 'Create a new secret key', icon: 'restart', path: '{sitekey}/rotate_secret', fixed: { invalidate_immediately: false }, confirm: 'The current secret keeps working for two hours.', reveal: [['secret', 'Secret key']] }],
 };
 
@@ -581,25 +497,10 @@ const accessRules = (scope: 'account' | 'zone'): Resource => ({
 });
 
 const ruleLists: Resource = {
-  id: 'lists', title: 'Lists', noun: 'list', about: 'Lists hold IPs, hostnames, networks or redirects for use in rules.', path: 'rules/lists', paging: 'none', key: 'id', name: 'name', needs: 'Account Filter Lists',
-  columns: [{ label: 'Name', path: 'name', sub: 'description' }, { label: 'Holds', path: 'kind' }, { label: 'Entries', path: 'num_items', as: 'num' }, { label: 'Used in', path: 'num_referencing_filters', as: 'num' }, { label: 'Changed', path: 'modified_on', as: 'date' }],
+  id: 'lists', title: 'Lists', noun: 'list', about: 'Lists hold IPs, hostnames, networks or redirects for use in rules.', path: 'rules/lists', paging: 'none', key: 'id', name: 'name', needs: 'Account Filter Lists', opens: true,
+  columns: [{ label: 'Name', path: 'name', sub: 'description' }, { label: 'Holds', path: 'kind' }, { label: 'Entries', path: 'num_items', as: 'num' }, { label: 'Used in rules', path: 'num_referencing_filters', as: 'num' }, { label: 'Changed', path: 'modified_on', as: 'date' }],
   fields: [{ ...NAME, on: 'create', hint: 'Lowercase letters, numbers and underscores' }, { path: 'kind', label: 'Holds', type: 'select', options: [['ip', 'IP addresses'], ['hostname', 'Hostnames'], ['asn', 'Networks (ASN)'], ['redirect', 'Redirects']], value: 'ip', on: 'create' }, NOTE],
   create: { note: 'A list does nothing until a rule uses it. For a list of redirects, the switch is below the lists.' }, edit: { method: 'PUT', keep: ['description'], prepare: emptied('description') }, remove: { warning: 'A list that rules still use cannot be deleted.', typed: true },
-  child: (list) => ({
-    id: 'items', title: 'Entries', noun: 'entry', about: 'Add entries for rules to match.', path: `rules/lists/${encodeURIComponent(list.id)}/items`, paging: 'cursor', perPage: 500, max: 5000, key: 'id', name: { ip: 'ip', hostname: 'hostname.url_hostname', asn: 'asn', redirect: 'redirect.source_url' }[list.kind as string] ?? 'id',
-    columns: [
-      ...(list.kind === 'redirect' ? [{ label: 'From', path: 'redirect.source_url', as: 'mono' as const }, { label: 'To', path: 'redirect.target_url', as: 'mono' as const }, { label: 'Code', path: 'redirect.status_code' }] : list.kind === 'hostname' ? [{ label: 'Hostname', path: 'hostname.url_hostname', as: 'mono' as const }] : list.kind === 'asn' ? [{ label: 'Network', path: 'asn' }] : [{ label: 'IP address', path: 'ip', as: 'mono' as const }]),
-      { label: 'Comment', path: 'comment' }, { label: 'Added', path: 'created_on', as: 'date' },
-    ],
-    fields: [
-      ...(list.kind === 'redirect'
-        ? [{ path: 'redirect.source_url', label: 'From', placeholder: 'example.com/old' }, { path: 'redirect.target_url', label: 'To', placeholder: 'https://example.com/new' }, { path: 'redirect.status_code', label: 'Code', type: 'select' as const, options: [['301', '301 permanent'], ['302', '302 temporary'], ['307', '307 temporary'], ['308', '308 permanent']] as [string, string][], value: '301', to: Number as never }]
-        : list.kind === 'hostname' ? [{ path: 'hostname.url_hostname', label: 'Hostname' }] : list.kind === 'asn' ? [{ path: 'asn', label: 'Network number', type: 'number' as const }] : [{ path: 'ip', label: 'IP address or range' }]),
-      COMMENT,
-    ],
-    create: { prepare: (body) => [body] },
-    remove: { path: `rules/lists/${encodeURIComponent(list.id)}/items`, prepare: (_b, { row }) => ({ items: [{ id: row!.id }] }), warning: 'Rules no longer match it.' },
-  }),
 };
 
 const insights: Resource = {
@@ -608,17 +509,15 @@ const insights: Resource = {
   actions: [{ label: 'Dismiss', icon: 'dismiss', method: 'PUT', path: '{id}/dismiss', fixed: { dismiss: true }, confirm: 'It is hidden from this list. The problem itself is not fixed.', done: 'Insight dismissed' }],
 };
 
+/** Adding and changing them happens in pages/balancing-*.tsx, because a wrong server takes a site offline. */
 const pools: Resource = {
-  id: 'pools', title: 'Pools', noun: 'pool', about: 'A pool is a group of servers that a load balancer can send traffic to.', path: 'load_balancers/pools', perPage: 100, key: 'id', name: 'name', needs: 'Load Balancing: Monitors and Pools',
-  columns: [{ label: 'Name', path: 'name', sub: 'description' }, { label: 'Servers', path: 'origins', as: 'count' }, { label: 'Needed', path: 'minimum_origins', as: 'num' }, { label: 'Changed', path: 'modified_on', as: 'date' }],
-  fields: [NAME, NOTE, { path: 'origins', label: 'Servers', type: 'lines', placeholder: 'primary 203.0.113.10', hint: 'One per line: an address, or a name and an address', to: toOrigins as never, back: fromOrigins as never }, { path: 'monitor', label: 'Health monitor', type: 'select', optional: true, from: { path: 'load_balancers/monitors', value: 'id', label: 'description', perPage: 100 } }, { path: 'minimum_origins', label: 'Healthy servers needed', type: 'number', value: '1' }, { path: 'notification_email', label: 'Email when health changes', optional: true }],
-  create: {}, edit: { method: 'PATCH' }, toggle: { path: 'enabled', label: 'On', on: true, off: false, warnOff: 'Load balancers stop sending traffic to it.' }, remove: { warning: 'A pool that load balancers still use cannot be deleted.', typed: true },
+  id: 'pools', title: 'Pools', noun: 'pool', about: 'A pool is a group of servers that a load balancer can send visitors to. Add one first, and then a load balancer in the tab “Load balancing” of a domain.', path: 'load_balancers/pools', perPage: 100, key: 'id', name: 'name', needs: 'Load Balancing: Monitors and Pools', opens: true,
+  columns: [{ label: 'Name', path: 'name', sub: 'description' }],
+  edit: { method: 'PATCH' }, toggle: { path: 'enabled', label: 'On', on: true, off: false, warnOff: 'Load balancers stop sending visitors to it, and use their next pool or the fallback pool.' },
 };
 const monitors: Resource = {
-  id: 'monitors', title: 'Monitors', noun: 'monitor', about: 'A monitor checks regularly whether servers are healthy.', path: 'load_balancers/monitors', perPage: 100, key: 'id', name: 'description', needs: 'Load Balancing: Monitors and Pools',
-  columns: [{ label: 'Description', path: 'description', or: 'id' }, { label: 'Type', path: 'type' }, { label: 'Path', path: 'path', as: 'mono' }, { label: 'Expects', path: 'expected_codes' }, { label: 'Every', path: 'interval', as: 'seconds' }],
-  fields: [{ path: 'description', label: 'Description', optional: true }, { path: 'type', label: 'Type', type: 'select', options: [['https', 'HTTPS'], ['http', 'HTTP'], ['tcp', 'TCP'], ['icmp_ping', 'Ping']], value: 'https' }, { path: 'path', label: 'Path', value: '/', when: (f) => f.type === 'http' || f.type === 'https' }, { path: 'expected_codes', label: 'Expected status', value: '200', when: (f) => f.type === 'http' || f.type === 'https' }, { path: 'port', label: 'Port', type: 'number', optional: true }, { path: 'interval', label: 'Check every, in seconds', type: 'number', value: '60' }, { path: 'timeout', label: 'Give up after, in seconds', type: 'number', value: '5' }, { path: 'retries', label: 'Retries', type: 'number', value: '2' }],
-  create: {}, edit: { method: 'PATCH' }, remove: { warning: 'Pools that use this monitor are no longer checked.', typed: true },
+  id: 'monitors', title: 'Monitors', noun: 'monitor', about: 'A monitor tests regularly whether the servers of a pool are healthy. Without one, visitors are sent to servers that are down.', path: 'load_balancers/monitors', perPage: 100, key: 'id', name: 'description', needs: 'Load Balancing: Monitors and Pools', opens: true,
+  columns: [{ label: 'Name', path: 'description', or: 'id' }, { label: 'Type', path: 'type', labels: { http: 'HTTP', https: 'HTTPS', tcp: 'TCP', udp_icmp: 'UDP', icmp_ping: 'Ping', smtp: 'Mail server' } }, { label: 'Path', path: 'path', as: 'mono' }, { label: 'Expects', path: 'expected_codes' }, { label: 'Every', path: 'interval', as: 'seconds' }],
 };
 
 /* ---------- Account ---------- */
@@ -655,66 +554,14 @@ const groups: Resource = {
 };
 
 const ALERTS: Source = { path: 'alerting/v3/available_alerts', value: 'type', label: 'display_name', grouped: true };
-const WEBHOOKS: Source = { path: 'alerting/v3/destinations/webhooks', value: 'id', label: 'name' };
-const alerts: Resource = {
-  id: 'alerts', title: 'Notifications', noun: 'notification', about: 'Notifications tell you by email or webhook when something happens.', path: 'alerting/v3/policies', paging: 'none', key: 'id', name: 'name', needs: 'Notifications',
-  columns: [{ label: 'Name', path: 'name', sub: 'description' }, { label: 'About', path: 'alert_type', as: 'word' }, { label: 'Changed', path: 'modified', as: 'date' }],
-  fields: [
-    NAME, NOTE,
-    { path: 'alert_type', label: 'Tell me about', type: 'select', from: ALERTS, on: 'create' },
-    { path: 'mechanisms.email', label: 'Send email to', type: 'lines', optional: true, to: ((v: string[]) => v.map((id) => ({ id }))) as never, back: ((v: Row[]) => v.map((e) => e.id).join('\n')) as never },
-    { path: 'mechanisms.webhooks', label: 'Send to webhooks', type: 'checks', optional: true, from: WEBHOOKS, to: ((v: string[]) => v.map((id) => ({ id }))) as never, back: ((v: Row[]) => v.map((w) => w.id)) as never },
-    { path: 'filters', label: 'Filters as JSON', type: 'json', optional: true, hint: 'Some kinds need one, for example which pool or project to watch' },
-  ],
-  create: { fixed: { enabled: true, mechanisms: {} } }, edit: { method: 'PUT', keep: ['alert_interval', 'alert_type', 'description', 'enabled', 'filters', 'mechanisms', 'name'], prepare: emptied('description', 'filters') }, toggle: { path: 'enabled', label: 'On', on: true, off: false }, remove: { warning: 'You are no longer told about this.' },
-};
-const webhooks: Resource = {
-  id: 'webhooks', title: 'Webhooks', noun: 'webhook', about: 'A webhook delivers notifications to Slack, Discord or your own service.', path: 'alerting/v3/destinations/webhooks', paging: 'none', key: 'id', name: 'name', needs: 'Notifications',
-  // The address is not shown in the list, because with Slack and Discord it is all that is needed to post there.
-  columns: [{ label: 'Name', path: 'name' }, { label: 'Type', path: 'type', as: 'word', labels: { generic: 'Other service', gchat: 'Google Chat' } }, { label: 'Last delivered', path: 'last_success', as: 'date' }, { label: 'Last failed', path: 'last_failure', as: 'date' }],
-  fields: [NAME, { path: 'url', label: 'Address', placeholder: 'https://hooks.example.com/...' }, { path: 'secret', label: 'Secret', type: 'secret', optional: true }],
-  // Cloudflare does not return the secret or secret headers, so an edit would silently drop them.
-  create: {}, remove: { warning: 'Notifications that use this webhook no longer arrive there.', typed: true },
-};
-const history: Resource = {
-  id: 'history', title: 'Sent notifications', noun: 'notification', about: 'Nothing was sent recently.', path: 'alerting/v3/history', perPage: 100, max: 300, key: 'id', name: 'name', needs: 'Notifications',
-  columns: [{ label: 'Sent', path: 'sent', as: 'date' }, { label: 'Name', path: 'name', sub: 'description' }, { label: 'About', path: 'alert_type', as: 'word' }, { label: 'To', path: 'mechanism' }, { label: 'Sent by', path: 'mechanism_type', as: 'word', labels: { pagerduty: 'PagerDuty' } }],
-};
-
-const tokens: Resource = {
-  id: 'tokens', title: 'API tokens', noun: 'token', about: 'Tokens owned by this account are listed here. Your personal tokens are only visible in Cloudflare.', path: 'tokens', perPage: 50, key: 'id', name: 'name', needs: 'Account API Tokens',
-  columns: [{ label: 'Name', path: 'name', sub: 'id' }, { label: 'Status', path: 'status', as: 'badge' }, { label: 'Last used', path: 'last_used_on', as: 'date' }, { label: 'Expires', path: 'expires_on', as: 'date', expires: true }, { label: 'Created', path: 'issued_on', as: 'date' }],
-  remove: { warning: 'Everything that uses this token is locked out at once.', typed: true, verb: 'Revoke' },
-};
 
 const subscriptions: Resource = {
-  id: 'subscriptions', title: 'Subscriptions', noun: 'subscription', about: 'This account has no paid subscriptions.', path: 'subscriptions', perPage: 50, key: 'id', name: 'rate_plan.public_name', needs: 'Billing',
-  columns: [{ label: 'Plan', path: 'rate_plan.public_name', or: 'rate_plan.id', sub: 'zone.name' }, { label: 'State', path: 'state', as: 'badge', labels: { AwaitingPayment: 'Awaiting payment' } }, { label: 'Price', path: 'price', as: 'money' }, { label: 'Billed', path: 'frequency', as: 'word' }, { label: 'Renews', path: 'current_period_end', as: 'date' }],
-};
-const usage: Resource = {
-  id: 'usage', title: 'Usage charges', noun: 'charge', about: 'No billable usage in this period.', path: 'billable-usage', paging: 'none', key: 'ChargeDescription', name: 'ChargeDescription', needs: 'Billing',
-  columns: [{ label: 'Service', path: 'ServiceName', sub: 'ChargeDescription' }, { label: 'Used', path: 'ConsumedQuantity', as: 'num' }, { label: 'Unit', path: 'ConsumedUnit' }, { label: 'Cost', path: 'BilledCost', as: 'money' }, { label: 'Day', path: 'ChargePeriodStart', as: 'day' }],
+  id: 'subscriptions', title: 'Subscriptions', noun: 'subscription', about: 'This account has no paid subscriptions.', path: 'subscriptions', perPage: 50, key: 'id', name: 'rate_plan.public_name', needs: 'Billing', opens: true,
+  columns: [{ label: 'Plan', path: 'rate_plan.public_name', or: 'rate_plan.id', sub: 'zone.name' }, { label: 'State', path: 'state', as: 'badge', labels: { AwaitingPayment: 'Awaiting payment' } }, { label: 'Price', path: 'price', as: 'money' }, { label: 'Billed', path: 'frequency', as: 'word' }, { label: 'Period ends', path: 'current_period_end', as: 'date' }],
 };
 const bills: Resource = {
-  id: 'bills', title: 'Bills', noun: 'bill', about: 'Charges and payments of this account appear here.', path: 'billing/history', perPage: 50, max: 200, key: 'id', name: 'description', needs: 'Billing', link: 'hosted_invoice_url',
+  id: 'bills', title: 'Bills', noun: 'bill', about: 'Charges and payments of this account appear here.', path: 'billing/history', perPage: 50, max: 500, key: 'id', name: 'description', needs: 'Billing', link: 'hosted_invoice_url',
   columns: [{ label: 'Description', path: 'description', or: 'type', labels: { charge: 'Charge', refund: 'Refund' } }, { label: 'Date', path: 'occurred_at', as: 'day' }, { label: 'Type', path: 'type', as: 'word' }, { label: 'Amount', path: 'amount', as: 'money' }, { label: 'Status', path: 'status', as: 'badge' }],
-};
-
-const registrations: Resource = {
-  id: 'registrar', title: 'Registered domains', noun: 'domain', about: 'Domains that you register with Cloudflare appear here.', path: 'registrar/registrations', paging: 'cursor', perPage: 50, key: 'domain_name', name: 'domain_name', needs: 'Registrar Domains',
-  columns: [{ label: 'Domain', path: 'domain_name' }, { label: 'Status', path: 'status', as: 'badge' }, { label: 'Expires', path: 'expires_at', as: 'date', expires: true }, { label: 'Renews itself', path: 'auto_renew', as: 'yesno' }, { label: 'Transfer lock', path: 'locked', as: 'yesno' }],
-  // Not a switch, because one choice costs money and the other can lose the domain. Cloudflare may still be working when it answers.
-  actions: [
-    { label: 'Turn on automatic renewal', icon: 'refresh', method: 'PATCH', path: '{domain_name}', fixed: { auto_renew: true }, confirm: 'Cloudflare charges the default payment method of this account, up to 30 days before the domain expires.', done: 'Automatic renewal is being turned on', when: (r) => !r.auto_renew },
-    { label: 'Turn off automatic renewal', icon: 'stop', method: 'PATCH', path: '{domain_name}', fixed: { auto_renew: false }, confirm: 'You lose the domain after it expires, unless you renew it in Cloudflare before then.', done: 'Automatic renewal is being turned off', when: (r) => !!r.auto_renew },
-  ],
-};
-
-const webAnalytics: Resource = {
-  id: 'web-analytics', title: 'Web Analytics sites', noun: 'site', about: 'Add a site to get the code that counts its visits without cookies.', path: 'rum/site_info', listPath: 'rum/site_info/list', perPage: 50, key: 'site_tag', name: 'ruleset.zone_name', needs: 'Account Settings',
-  columns: [{ label: 'Site', path: 'ruleset.zone_name', or: 'rules.0.host', sub: 'site_tag' }, { label: 'Added automatically', path: 'auto_install', as: 'yesno' }, { label: 'Created', path: 'created', as: 'date' }],
-  fields: [{ path: 'host', label: 'Hostname', placeholder: 'www.example.com' }],
-  create: { reveal: [['snippet', 'Add this to every page']] }, remove: { warning: 'Visits are no longer counted.', typed: true },
 };
 
 /* ---------- One domain ---------- */
@@ -763,36 +610,46 @@ const pageScripts: Resource = {
   columns: [{ label: 'Script', path: 'url', as: 'mono' }, { label: 'Reported malicious', path: 'url_reported_malicious', as: 'yesno', alarm: 'Malicious' }, { label: 'First seen', path: 'first_seen_at', as: 'date' }, { label: 'Last seen', path: 'last_seen_at', as: 'date' }],
 };
 
-const POOLS: Source = { path: 'load_balancers/pools', value: 'id', label: 'name', perPage: 100 };
+/** Added and changed in pages/balancing-balancer.tsx. */
 const balancers: Resource = {
-  id: 'balancers', title: 'Load balancers', noun: 'load balancer', about: 'A load balancer shares traffic between pools of servers. Create a pool under Security first.', scope: Z, path: 'load_balancers', perPage: 100, key: 'id', name: 'name', needs: 'Load Balancers',
-  columns: [{ label: 'Hostname', path: 'name', sub: 'description' }, { label: 'Pools', path: 'default_pools', as: 'count' }, { label: 'Steering', path: 'steering_policy' }, { label: 'Proxied', path: 'proxied', as: 'yesno' }],
-  fields: [{ path: 'name', label: 'Hostname', placeholder: 'www.example.com' }, NOTE, { path: 'default_pools', label: 'Pools, in order of preference', type: 'checks', ordered: true, hint: 'With steering “In order”, traffic goes to the first healthy pool.', from: POOLS }, { path: 'fallback_pool', label: 'When all pools are down, use', type: 'select', from: POOLS }, { path: 'steering_policy', label: 'Steering', type: 'select', options: [['off', 'In order'], ['geo', 'By region'], ['random', 'Random'], ['dynamic_latency', 'Fastest'], ['proximity', 'Nearest'], ['least_outstanding_requests', 'Fewest open requests'], ['least_connections', 'Fewest connections']], value: 'off' }, { path: 'session_affinity', label: 'Keep visitors on one server', type: 'select', options: [['none', 'No'], ['cookie', 'By cookie'], ['ip_cookie', 'By cookie and IP address']], value: 'none' }, { path: 'proxied', label: 'Proxy through Cloudflare', type: 'switch', value: true }],
-  create: {}, edit: { method: 'PATCH' }, toggle: { path: 'enabled', label: 'On', on: true, off: false, warnOff: 'Visitors get the DNS record of this hostname instead. Without one, the hostname stops answering.' }, remove: { warning: 'The hostname stops resolving unless a DNS record exists.', typed: true },
+  id: 'balancers', title: 'Load balancers', noun: 'load balancer', about: 'A load balancer sends visitors of one hostname to healthy servers. Its servers stand in pools, which all domains share.', scope: Z, path: 'load_balancers', perPage: 100, key: 'id', name: 'name', needs: 'Load Balancers', opens: true,
+  columns: [{ label: 'Hostname', path: 'name', sub: 'description' }, { label: 'Pools', path: 'default_pools', as: 'count' }, { label: 'Steering', path: 'steering_policy', labels: { '': 'In order', off: 'In order', geo: 'By region', random: 'By weight', dynamic_latency: 'Fastest', proximity: 'Nearest', least_outstanding_requests: 'Fewest open requests', least_connections: 'Fewest connections' } }],
+  edit: { method: 'PATCH' }, toggle: { path: 'enabled', label: 'On', on: true, off: false, warnOff: 'Visitors get the DNS record of this hostname instead. Without one, the hostname stops answering.' },
 };
+/** Added and changed in pages/health-check.tsx. */
 const healthchecks: Resource = {
-  id: 'health', title: 'Health checks', noun: 'health check', about: 'Cloudflare tests your server regularly and can tell you when it fails.', scope: Z, path: 'healthchecks', perPage: 100, key: 'id', name: 'name', needs: 'Health Checks',
-  columns: [{ label: 'Name', path: 'name', sub: 'address' }, { label: 'Status', path: 'status', as: 'badge' }, { label: 'Type', path: 'type' }, { label: 'Every', path: 'interval', as: 'seconds' }, { label: 'Problem', path: 'failure_reason' }],
-  fields: [NAME, { path: 'address', label: 'Server', placeholder: 'origin.example.com' }, { path: 'type', label: 'Type', type: 'select', options: [['HTTPS', 'HTTPS'], ['HTTP', 'HTTP'], ['TCP', 'TCP']], value: 'HTTPS' }, { path: 'http_config.path', label: 'Path', value: '/', when: (f) => f.type !== 'TCP' }, { path: 'interval', label: 'Check every, in seconds', type: 'number', value: '60' }],
-  create: {}, edit: { method: 'PATCH' }, toggle: { path: 'suspended', label: 'On', on: false, off: true }, remove: { warning: 'The server is no longer tested.' },
+  id: 'health', title: 'Health checks', noun: 'health check', about: 'Cloudflare tests a server all the time and can tell you when it does not answer. This does not change where visitors go.', scope: Z, path: 'healthchecks', perPage: 100, key: 'id', name: 'name', needs: 'Health Checks', opens: true,
+  columns: [{ label: 'Name', path: 'name', sub: 'address' }, { label: 'Status', path: 'status', as: 'badge', labels: { unhealthy: 'Down', unknown: 'No result yet' } }, { label: 'Type', path: 'type' }, { label: 'Every', path: 'interval', as: 'seconds' }],
+  // A check that somebody turned off is no bad news, but the badge of “suspended” is.
+  tidy: (check) => { if (check.status === 'suspended') check.status = 'off'; },
+  edit: { method: 'PATCH' }, toggle: { path: 'suspended', label: 'On', on: false, off: true },
 };
 const waitingRooms: Resource = {
-  id: 'waiting', title: 'Waiting rooms', noun: 'waiting room', about: 'A waiting room holds visitors back when too many arrive at once.', scope: Z, path: 'waiting_rooms', perPage: 100, key: 'id', name: 'name', needs: 'Waiting Rooms',
+  id: 'waiting', title: 'Waiting rooms', noun: 'waiting room', about: 'A waiting room holds visitors back when too many arrive at once.', scope: Z, path: 'waiting_rooms', perPage: 100, key: 'id', name: 'name', needs: 'Waiting Rooms', opens: true,
   columns: [{ label: 'Name', path: 'name', sub: 'description' }, { label: 'Host', path: 'host', as: 'mono', sub: 'path' }, { label: 'Visitors at once', path: 'total_active_users', as: 'num' }, { label: 'New per minute', path: 'new_users_per_minute', as: 'num' }],
   fields: [{ ...NAME, hint: 'Letters, numbers, hyphens and underscores' }, NOTE, { path: 'host', label: 'Host', placeholder: 'shop.example.com' }, { path: 'path', label: 'Path', value: '/' }, { path: 'total_active_users', label: 'Visitors at once', type: 'number', value: '200' }, { path: 'new_users_per_minute', label: 'New visitors per minute', type: 'number', value: '200' }, { path: 'session_duration', label: 'Session length in minutes', type: 'number', value: '5' }],
   create: {}, edit: { method: 'PATCH' }, toggle: { path: 'suspended', label: 'On', on: false, off: true, warnOff: 'Everybody who waits is let in at once.' }, remove: { warning: 'Waiting visitors are let in at once.', typed: true },
 };
 const customHostnames: Resource = {
-  id: 'hostnames', title: 'Custom hostnames', noun: 'hostname', about: "Serve your app on your customers' own domains.", scope: Z, path: 'custom_hostnames', perPage: 100, max: 1000, key: 'id', name: 'hostname', needs: 'SSL and Certificates', link: 'hostname',
+  id: 'hostnames', title: 'Custom hostnames', noun: 'hostname', about: "Serve your app on your customers' own domains.", scope: Z, path: 'custom_hostnames', perPage: 100, max: 5000, key: 'id', name: 'hostname', needs: 'SSL and Certificates', link: 'hostname', opens: true,
   columns: [{ label: 'Hostname', path: 'hostname' }, { label: 'Status', path: 'status', as: 'badge' }, { label: 'Certificate', path: 'ssl.status', as: 'badge' }, { label: 'Proven by', path: 'ssl.method', as: 'word' }, { label: 'Added', path: 'created_at', as: 'date' }],
   fields: [{ path: 'hostname', label: 'Hostname', placeholder: 'app.customer.com', on: 'create' }, { path: 'ssl.method', label: 'Prove ownership by', type: 'select', options: [['http', 'HTTP file'], ['txt', 'DNS record'], ['email', 'Email']], value: 'http', on: 'create' }, { path: 'custom_origin_server', label: 'Send traffic to', placeholder: 'origin.example.com', optional: true, hint: 'Empty uses the fallback origin' }],
   create: { fixed: { ssl: { type: 'dv' } } }, edit: { method: 'PATCH' }, remove: { warning: 'The customer’s domain stops working.', typed: true },
 };
 const spectrum: Resource = {
   id: 'spectrum', title: 'Spectrum', noun: 'app', about: 'Spectrum protects services that are not websites, such as SSH or game servers.', scope: Z, path: 'spectrum/apps', perPage: 100, key: 'id', name: 'dns.name', needs: 'Zone Settings',
-  columns: [{ label: 'Hostname', path: 'dns.name' }, { label: 'Port', path: 'protocol', as: 'mono' }, { label: 'Server', path: 'origin_direct', as: 'list' }, { label: 'Changed', path: 'modified_on', as: 'date' }],
-  fields: [{ path: 'dns.name', label: 'Hostname', placeholder: 'ssh.example.com' }, { path: 'protocol', label: 'Port', placeholder: 'tcp/22' }, { path: 'origin_direct', label: 'Server', type: 'lines', placeholder: 'tcp://203.0.113.1:22' }],
-  create: { fixed: { dns: { type: 'CNAME' } } }, remove: { warning: 'The service is no longer reachable on this hostname.', typed: true },
+  columns: [{ label: 'Hostname', path: 'dns.name' }, { label: 'Port', path: 'protocol', as: 'mono' }, { label: 'Server', path: 'origin_direct', or: 'origin_dns.name', as: 'list' }],
+  fields: [
+    { path: 'dns.name', label: 'Hostname', placeholder: 'ssh.example.com' }, { path: 'protocol', label: 'Port', placeholder: 'tcp/22', hint: 'Such as tcp/22, udp/53, or a range like tcp/1000-1010.' },
+    { path: 'origin_direct', label: 'Server', type: 'lines', placeholder: 'tcp://203.0.113.1:22', hint: 'One per line, with the protocol and the port.', when: (f) => !f['origin_dns.name'] },
+    { path: 'origin_dns.name', label: 'Server', on: 'edit', when: (f) => !!f['origin_dns.name'] }, { path: 'origin_port', label: 'Port of the server', on: 'edit', when: (f) => !!f['origin_dns.name'] },
+    { path: 'tls', label: 'Encryption', type: 'select', options: [['off', 'Pass everything through as it is'], ['flexible', 'Only between clients and Cloudflare'], ['full', 'Both ways, without checking the certificate'], ['strict', 'Both ways, with a valid certificate on the server']], value: 'off', hint: 'Only for TCP.' },
+    { path: 'ip_firewall', label: 'Use the IP access rules of the domain', type: 'switch', hint: 'Blocks and allows addresses as set under Security.' },
+    { path: 'proxy_protocol', label: 'Tell the server the address of the client', type: 'select', options: [['off', 'No'], ['v1', 'PROXY protocol, version 1'], ['v2', 'PROXY protocol, version 2'], ['simple', 'Simple Proxy Protocol, for UDP']], value: 'off', hint: 'The server has to understand it.' },
+  ],
+  create: { fixed: { dns: { type: 'CNAME' }, traffic_type: 'direct' } },
+  edit: { method: 'PUT', keep: ['argo_smart_routing', 'dns', 'edge_alpn_protocols', 'edge_ips', 'ip_firewall', 'origin_direct', 'origin_dns', 'origin_port', 'origin_worker_id', 'protocol', 'proxy_protocol', 'tls', 'traffic_type', 'virtual_network_id'], prepare: spectrumBody, confirm: spectrumEffect },
+  remove: { warning: 'The service is no longer reachable on this hostname.', typed: true },
 };
 const snippets: Resource = {
   id: 'snippets', title: 'Snippets', noun: 'snippet', about: 'Snippets are small pieces of code that run on matching requests.', scope: Z, path: 'snippets', perPage: 25, key: 'snippet_name', name: 'snippet_name', needs: 'Snippets',
@@ -813,17 +670,16 @@ const errorPages: Resource = {
 export const SECTIONS: Record<string, Resource[]> = {
   queues: [queues], workflows: [workflows], 'durable-objects': [durableObjects], containers: [containers, registries], platforms: [platforms], 'worker-domains': [workerDomains], email: [suppressions],
   hyperdrive: [hyperdrive], secrets: [secretStores], pipelines: [pipelines, streams, sinks],
-  'ai-gateway': [aiGateways, customProviders], vectorize: [vectorize], 'ai-search': [aiSearch],
+  'ai-gateway': [aiGateways, customProviders], mcp: [mcpPortals, mcpServers], vectorize: [vectorize], 'ai-search': [aiSearch],
   images: [images, variants], stream: [videos, liveInputs, watermarks], realtime: [calls, turnKeys, kitApps],
-  access: [accessApps, accessPolicies, accessGroups, serviceTokens, identity, accessUsers, signIns, accessTags, blockPages], 'email-security': emailLists, gateway: [gatewayRules, gatewayLists, locations, inspection], networks: [routes, hostnameRoutes, virtualNetworks, servers], devices: [devices, posture, connections, profiles, knownNetworks], 'device-tests': [deviceTests, testRules], dlp: [dlpProfiles, datasets],
+  access: [accessApps, accessPolicies, accessGroups, serviceTokens, accessCertificates, identity, accessUsers, signIns, accessTags, blockPages], 'email-security': emailLists, gateway: [gatewayRules, gatewayLists, locations, inspection], networks: [routes, hostnameRoutes, virtualNetworks, servers], devices: [devices, profiles, posture, connections, knownNetworks], 'device-tests': [deviceTests, testRules], dlp: [dlpProfiles, datasets],
   turnstile: [turnstile], firewall: [accessRules('account'), ruleLists], insights: [insights, abuseReports], brand, 'load-balancing': [pools, monitors],
-  members: [members, groups], notifications: [alerts, webhooks, history], tokens: [tokens], billing: [subscriptions, usage, bills, spending], registrar: [registrations, nameservers], network, 'web-analytics': [webAnalytics], logpush: [logpush],
+  members: [members, groups], notifications: [alerts, webhooks, history], tokens: [tokens], billing: [subscriptions, bills, spending], registrar: [registrations, nameservers], network, 'web-analytics': [webAnalytics], logpush: [logpush],
 };
 
 /** Other lists that know the names behind the codes in a column: by page and product, then by path of the column. */
 export const NAMES: Record<string, Record<string, Source>> = {
   'notifications/alerts': { alert_type: ALERTS },
-  'notifications/history': { alert_type: ALERTS, mechanism: WEBHOOKS },
 };
 
 export const ZONE = {

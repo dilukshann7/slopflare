@@ -175,11 +175,6 @@ export default async function (ctx) {
   if (path.includes('/builds/')) return builds(ctx, s);
   if (path.includes('/workers/workers/')) return previews(ctx, s);
   if (path.includes('/access/apps')) return access(ctx);
-  if (is(`POST ${A}/rum/site_info`)) {
-    const made = { site_tag: hex(`site ${body.host}`), site_token: hex(`site token ${body.host}`), auto_install: !!body.auto_install, created: iso(Date.now()), rules: [{ id: hex(`site rule ${body.host}`), host: body.host, paths: ['*'], inclusive: true, is_paused: false }] };
-    db.products.get('rum/site_info')?.unshift(made);
-    return ok(made), true;
-  }
   if (path.includes('/pages/projects/')) return pages(ctx);
   // Rules of a domain, also those of other Workers.
   if ((m = is(`(GET|POST|PUT|DELETE) /zones/([0-9a-f]{32})/workers/routes(?:/(\\w+))?`))) {

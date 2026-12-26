@@ -35,6 +35,7 @@ describe('pinned things', () => {
   it('say what they are', () => {
     expect(aboutPin(zone)).toBe('Domain');
     expect(aboutPin({ ...zone, note: 'DNS' })).toBe('Domain, DNS');
+    expect(aboutPin({ ...pin('shop.example.com', 'zones', 'a1', 'balancing', 'balancers', 'b1'), note: 'Rules' })).toBe('Load balancer, Rules');
     expect(aboutPin({ ...pin('www', 'zones', 'a1', 'dns'), note: 'A record', row: { list: 'dns-records', id: 'r1' } })).toBe('Domains, A record');
     // A product says which area it is in, not its own name again.
     expect(aboutPin(pin('KV', 'kv'))).toBe('Storage');

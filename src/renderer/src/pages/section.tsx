@@ -23,6 +23,12 @@ function useNames(page: string, def: Resource): Resource {
   return data ? { ...def, columns: def.columns.map((c) => (data[c.path] ? { ...c, labels: { ...c.labels, ...data[c.path] } } : c)) } : def;
 }
 
+/** The parts of a product in their order: what it opens with, its lists, and everything else. */
+export function partsOf(page: string): [id: string, label: string][] {
+  const own = PARTS[page] ?? [], named = (first: boolean) => own.filter((p) => !!p.first === first).map((p): [string, string] => [p.id, p.label]);
+  return [...named(true), ...SECTIONS[page].map((r): [string, string] => [r.id, r.title]), ...named(false)];
+}
+
 /** A product that is described in data/resources.ts. */
 export function Section({ page, tab, child, sub, more }: { page: string; tab?: string; child?: string; sub?: string; more?: string }) {
   const tabs = SECTIONS[page], parts = PARTS[page] ?? [], first = parts.filter((p) => p.first);
@@ -32,7 +38,7 @@ export function Section({ page, tab, child, sub, more }: { page: string; tab?: s
   if (!part && child && Item) return <Item key={child} id={child} tab={sub} sub={more} />;
   if (!part && child && def.child) return <Child page={page} def={def} id={child} />;
   const { above: Above, below: Below, list: List, toolbar: Toolbar, columns } = EXTRA[`${page}/${def.id}`] ?? {};
-  const choices: [string, string][] = [...first.map((p): [string, string] => [p.id, p.label]), ...tabs.map((r): [string, string] => [r.id, r.title]), ...parts.filter((p) => !p.first).map((p): [string, string] => [p.id, p.label])];
+  const choices = partsOf(page);
   const content = (
     <>
       {choices.length > 1 && <Segmented label="Show" value={part?.id ?? def.id} onChange={(id) => go(page, id)} options={choices} />}

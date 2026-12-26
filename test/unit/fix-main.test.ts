@@ -201,7 +201,7 @@ describe('permission names', () => {
     const edit = byHand('edit');
     expect(edit.find((p) => p.name === 'Allow Request Tracer')?.access).toBe('Read');
     expect(edit.filter((p) => ['Bulk URL Redirects', 'Workers Builds Configuration'].includes(p.name)).map((p) => p.access)).toEqual(['Edit', 'Edit']);
-    expect(edit.find((p) => p.name === 'Account API Tokens')?.uses.join()).toContain('Only for revoking');
+    expect(edit.find((p) => p.name === 'Account API Tokens')?.uses.join()).toContain('Only for creating');
     expect(edit.map((p) => p.name)).not.toContain('Access: Audit Logs');
   });
 });

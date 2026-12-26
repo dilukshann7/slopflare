@@ -1,39 +1,59 @@
-import { ArrowUpRight, Images, KeyRound, Radar, Timer } from 'lucide-react';
+import { ArrowUpRight, Images, Timer } from 'lucide-react';
 import { useState, type ComponentType, type ReactNode } from 'react';
 import { SECTIONS } from '../data/resources';
 import { useAccount } from '../lib/account';
-import { bridge, call, copy, enc, get, useAction, useApi } from '../lib/api';
-import { ago, dash, dateTime, num, percent } from '../lib/format';
+import { bridge, call, get, useApi } from '../lib/api';
+import { dash, num, percent } from '../lib/format';
 import { useOrganization } from '../lib/organization';
 import type { Row } from '../lib/resource';
-import { BarList } from '../ui/chart';
 import { Figures, Tile } from '../ui/figures';
-import { Async, Badge, Button, Card, CopyButton, Empty, ErrorBox, Field, SearchBox } from '../ui/kit';
+import { Async, Badge, Button, Card, CopyButton, Empty, ErrorBox, SearchBox } from '../ui/kit';
 import { useResource, type MoreColumn } from '../ui/resource';
-import { AddPage, LoginLook, SigningKeys } from './access-pages';
+import { SignInLog } from './access-log';
+import { AddApp } from './access-new-app';
+import { AddPage, LoginLook } from './access-pages';
+import { AddGroup, AddPolicy } from './access-parts';
+import { Seats } from './access-people';
+import { OpenBilling, ReceiptCell, UnpaidNote } from './billing-parts';
+import { AddAlert, ALERT_COLUMNS, ConnectPager, SentList } from './alerts';
+import { AddMonitor } from './balancing-monitor';
+import { POOL_COLUMNS } from './balancing-parts';
+import { AddPool } from './balancing-pool';
 import { AddLogo, MatchWarning } from './brand';
+import { AccountInsights } from './insights';
 import { AddRegistry, ContainerUsage } from './containers';
+import { FlowTraffic } from './flow';
 import { GATEWAY_COLUMNS, GatewayModels, GatewayTotals } from './gateway-list';
 import { HYPERDRIVE_COLUMNS, HyperdriveTotals } from './hyperdrive';
 import { PictureList } from './images';
 import { TunnelHealth } from './magic';
+import { McpOverview, PORTAL_COLUMNS, SERVER_COLUMNS } from './mcp';
+import { AddPortal, AddServer } from './mcp-new';
 import { OpenPlatforms, PlatformsIntro } from './platforms';
 import { DURABLE_COLUMNS, DurableTotals } from './durable-objects';
 import { QUEUE_COLUMNS, QueueTotals } from './queues';
 import { WORKFLOW_COLUMNS, WorkflowTotals } from './workflow-metrics';
 import { RealtimeUsage } from './realtime';
+import { MoveDomains } from './registration';
 import { KitUsage } from './realtime-kit';
 import { RedirectSwitches } from './redirects';
-import { SiteFigures, siteName } from './site-figures';
 import { SecretsQuota } from './stores';
 import { VideoList } from './stream';
+import { AccountTokens } from './token-list';
+import { DeviceTotals } from './device-page';
+import { DefaultProfile } from './device-profile';
+import { CertificateList } from './zt-certificates';
+import { PolicyList } from './zt-policies';
+import { RouteFinder } from './tunnel-networks';
+import { TurnstileTotals, TURNSTILE_COLUMNS } from './turnstile';
 import { VideoUploads } from './uploads';
 import { VECTOR_COLUMNS, VectorMonth } from './vectorize';
+import { OpenWebAnalytics, SITE_COLUMNS } from './web-analytics';
+import { AddSite } from './web-site';
 import './ai.css';
 
 const def = (page: string, id = page) => SECTIONS[page].find((r) => r.id === id)!;
 const money = (value: number, currency: string) => new Intl.NumberFormat('en-US', { style: 'currency', currency }).format(value);
-const plural = (n: number, noun: string) => `${n} ${noun}${n === 1 ? '' : 's'}`;
 
 /** Opens a page of this account in the dashboard. */
 function useDashboard() {
@@ -123,130 +143,8 @@ function LoginAddress() {
 /* ---------- Security ---------- */
 
 const Redirects = () => <RedirectSwitches lists={(useResource(def('firewall', 'lists')).query.data?.rows ?? []).filter((r) => r.kind === 'redirect')} />;
-const RedirectsOfList = ({ parent }: { parent: Row }) => (parent.kind === 'redirect' ? <RedirectSwitches lists={[parent]} /> : null);
-
-/** Code to paste into a page, for one of the items in a list. */
-function CodeCard({ title, about, pick, options, value, onChange, code, children }: { title: string; about: string; pick: string; options: [string, string][]; value: string; onChange: (value: string) => void; code: string; children?: ReactNode }) {
-  return (
-    <Card title={title} pad>
-      <div className="stack">
-        <div className="row wrap" style={{ alignItems: 'flex-end' }}>
-          <div className="grow" style={{ minWidth: 220, maxWidth: 360 }}><Field label={pick}><select value={value} onChange={(e) => onChange(e.target.value)}>{options.map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></Field></div>
-          {children}
-        </div>
-        <div className="stack tight">
-          <p className="muted small">{about}</p>
-          <div className="ai-code"><header><span>HTML</span><CopyButton text={code} label="Copy code" /></header><pre style={{ whiteSpace: 'pre-wrap' }}>{code}</pre></div>
-        </div>
-      </div>
-    </Card>
-  );
-}
-
-function TurnstileCode() {
-  const account = useAccount();
-  const rows = useResource(def('turnstile')).query.data?.rows ?? [];
-  const [picked, setPicked] = useState('');
-  const widget = rows.find((r) => r.sitekey === picked) ?? rows[0];
-  // Goes straight to the clipboard: the secret is neither shown nor kept.
-  const secret = useAction(async () => {
-    const { secret } = await get<{ secret?: string }>(`/accounts/${account.id}/challenges/widgets/${enc(widget.sitekey)}`);
-    if (!secret) throw new Error('Cloudflare did not return the secret key.');
-    await copy(secret, 'Secret key copied', true);
-  }, { needs: def('turnstile').needs });
-  if (!widget) return null;
-  return (
-    <CodeCard title="Add a widget to your site" pick="Widget" options={rows.map((r) => [r.sitekey, r.name])} value={widget.sitekey} onChange={setPicked}
-      about="Put this inside the form that you want to protect. Your server then checks the answer with the secret key."
-      code={`<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>\n<div class="cf-turnstile" data-sitekey="${widget.sitekey}"></div>`}>
-      <Button busy={secret.isPending} onClick={() => secret.mutate()}>{!secret.isPending && <KeyRound size={14} />} Copy secret key</Button>
-    </CodeCard>
-  );
-}
-
-interface Scans {
-  scans: { scan_id: string; started_at: string; status: string }[];
-  quota: { used: number; available: number };
-}
-
-const useScans = () => {
-  const account = useAccount();
-  const path = `/accounts/${account.id}/security-center/insights/scans`;
-  return { path, key: ['insight-scans', account.id], query: useApi(['insight-scans', account.id], () => get<Scans>(path)) };
-};
-
-function ScanButton() {
-  const { path, key, query } = useScans();
-  const start = useAction(() => call({ method: 'POST', path, body: {} }), { success: 'Scan started', refresh: [key], needs: def('insights').needs });
-  if (!query.data) return null;
-  const { scans, quota } = query.data;
-  const running = scans.some((s) => s.status === 'in_progress');
-  return <Button busy={start.isPending} disabled={running || quota.available < 1} title={quota.available < 1 ? 'Cloudflare allows no more scans for now. Try again tomorrow.' : `${plural(quota.available, 'scan')} left in 24 hours`} onClick={() => start.mutate()}>{!start.isPending && <Radar size={14} />} {running ? 'Scan is running' : 'Scan now'}</Button>;
-}
-
-const SEVERITIES = ['critical', 'moderate', 'low'];
-
-function InsightSummary() {
-  const account = useAccount();
-  const list = useResource(def('insights')).query;
-  const { data } = useScans().query;
-  // Refreshed with the list, so that a dismissed insight is no longer counted.
-  const query = useApi(['insight-severity', account.id, list.dataUpdatedAt], () => get<{ count: number; value: string }[]>(`/accounts/${account.id}/security-center/insights/severity`, { dismissed: false }), { keep: true, enabled: list.isFetched });
-  const last = data?.scans.map((s) => s.started_at).sort().at(-1);
-  return (
-    <Figures query={query} what="the summary" needs={def('insights').needs}>
-      {(counts) => (
-        <div className="stack tight">
-          <div className="tiles">
-            {SEVERITIES.map((s) => <Tile key={s} label={<Badge status={s} />} value={num(counts.find((c) => c.value.toLowerCase() === s)?.count ?? 0)} />)}
-          </div>
-          {last && <p className="ai-quiet" title={dateTime(last)}>The last manual scan was {ago(last)}.</p>}
-        </div>
-      )}
-    </Figures>
-  );
-}
 
 /* ---------- Account ---------- */
-
-function OpenBilling() {
-  const open = useDashboard();
-  return <Button onClick={() => open('billing')}><ArrowUpRight size={14} /> Open billing in Cloudflare</Button>;
-}
-
-function UsageTotal() {
-  const rows = useResource(def('billing', 'usage')).query.data?.rows ?? [];
-  if (!rows.length) return null;
-  const currencies = new Map<string, number>();
-  const services = new Map<string, number>();
-  for (const r of rows) {
-    const currency = r.BillingCurrency ?? 'USD';
-    currencies.set(currency, (currencies.get(currency) ?? 0) + (Number(r.BilledCost) || 0));
-    if (r.BilledCost > 0) services.set(r.ServiceName, (services.get(r.ServiceName) ?? 0) + r.BilledCost);
-  }
-  const since = rows.map((r) => r.BillingPeriodStart).filter(Boolean).sort()[0];
-  const [[currency]] = currencies;
-  return (
-    <div className="extra-pair">
-      {currencies.size === 1 && <BarList title="Charges by service" items={[...services].map(([label, value]) => ({ label, value })).sort((a, b) => b.value - a.value).slice(0, 6)} format={(n) => money(n, currency)} empty="Nothing was charged so far." />}
-      <Tile label="Usage charges so far" value={[...currencies].map(([c, sum]) => money(sum, c)).join(' + ')} note={`${since ? `Since ${new Date(since).toLocaleDateString('en-US', { month: 'long', day: 'numeric', timeZone: 'UTC' })}. ` : ''}This is the sum of the charges below. Subscriptions and taxes are not part of it, and the invoice may differ.`} />
-    </div>
-  );
-}
-
-function OwnTokens() {
-  return (
-    <section className="card extra-line">
-      <span className="muted">These tokens belong to the account. Tokens that you made for yourself are listed in your Cloudflare profile.</span>
-      <span className="end"><button className="link go" onClick={() => bridge.openExternal('https://dash.cloudflare.com/profile/api-tokens')}>Open your own tokens</button></span>
-    </section>
-  );
-}
-
-function CreateToken() {
-  const open = useDashboard();
-  return <Button onClick={() => open('settings/api-tokens')}><ArrowUpRight size={14} /> Create in Cloudflare</Button>;
-}
 
 interface Offer {
   name: string;
@@ -322,20 +220,6 @@ function ManageDomains() {
   return <Button onClick={() => bridge.openExternal('https://dash.cloudflare.com/?to=/:account/registrar/domains')}><ArrowUpRight size={14} /> Manage in Cloudflare</Button>;
 }
 
-function OpenWebAnalytics() {
-  const open = useDashboard();
-  return <Button onClick={() => open('web-analytics')}><ArrowUpRight size={14} /> Open in Cloudflare</Button>;
-}
-
-function BeaconCode() {
-  // Cloudflare adds the code itself to sites that are installed automatically.
-  const rows = useResource(def('web-analytics')).query.data?.rows.filter((r) => !r.auto_install && r.snippet) ?? [];
-  const [picked, setPicked] = useState('');
-  const site = rows.find((r) => r.site_tag === picked) ?? rows[0];
-  if (!site) return null;
-  return <CodeCard title="Add the code to your site" pick="Site" options={rows.map((r) => [r.site_tag, siteName(r)])} value={site.site_tag} onChange={setPicked} about="Put this before the closing body tag of every page. Sites that Cloudflare adds the code to automatically do not need it." code={site.snippet} />;
-}
-
 /* ---------- Where they belong ---------- */
 
 export interface Extra {
@@ -363,28 +247,44 @@ export const EXTRA: Record<string, Extra> = {
   'realtime/turn': { above: RealtimeUsage },
   'realtime/kit': { above: KitUsage },
   'ai-gateway/ai-gateway': { above: GatewayTotals, below: GatewayModels, columns: GATEWAY_COLUMNS },
+  'mcp/portals': { toolbar: AddPortal, above: McpOverview, columns: PORTAL_COLUMNS },
+  'mcp/servers': { toolbar: AddServer, columns: SERVER_COLUMNS },
   'hyperdrive/hyperdrive': { above: HyperdriveTotals, columns: HYPERDRIVE_COLUMNS },
   'secrets/secrets': { above: SecretsQuota },
   'vectorize/vectorize': { above: VectorMonth, columns: VECTOR_COLUMNS },
-  'access/apps': { above: TeamDomain, below: SigningKeys },
+  'access/apps': { toolbar: AddApp, above: TeamDomain },
+  'access/policies': { toolbar: AddPolicy },
+  'access/groups': { toolbar: AddGroup },
+  'access/users': { above: Seats },
+  'access/sign-ins': { list: () => <SignInLog /> },
   'access/login-methods': { above: LoginAddress, below: LoginLook },
   'access/block-pages': { toolbar: AddPage },
+  'devices/devices': { above: DeviceTotals },
+  'devices/profiles': { above: DefaultProfile },
+  'gateway/rules': { list: PolicyList },
+  'gateway/inspection': { list: CertificateList },
+  'networks/routes': { above: RouteFinder },
   'firewall/lists': { below: Redirects },
-  'turnstile/turnstile': { below: TurnstileCode },
-  'insights/insights': { toolbar: ScanButton, above: InsightSummary },
+  'load-balancing/pools': { toolbar: AddPool, columns: POOL_COLUMNS },
+  'load-balancing/monitors': { toolbar: AddMonitor },
+  'turnstile/turnstile': { above: TurnstileTotals, columns: TURNSTILE_COLUMNS },
+  'insights/insights': { list: AccountInsights },
   'brand/logos': { toolbar: AddLogo },
+  'network/flow': { above: FlowTraffic },
   'network/gre': { above: () => <TunnelHealth kind="gre" /> },
   'network/ipsec': { above: () => <TunnelHealth kind="ipsec" /> },
   'billing/subscriptions': { toolbar: OpenBilling },
-  'billing/usage': { toolbar: OpenBilling, above: UsageTotal },
-  'billing/bills': { toolbar: OpenBilling },
-  'tokens/tokens': { toolbar: CreateToken, above: OwnTokens },
-  'registrar/registrar': { toolbar: ManageDomains, above: DomainFinder },
-  'web-analytics/web-analytics': { toolbar: OpenWebAnalytics, above: SiteFigures, below: BeaconCode },
+  'billing/bills': { toolbar: OpenBilling, above: UnpaidNote, columns: [{ label: 'Receipt', cell: ReceiptCell }] },
+  'tokens/tokens': { list: AccountTokens },
+  'notifications/alerts': { toolbar: AddAlert, columns: ALERT_COLUMNS },
+  'notifications/webhooks': { toolbar: ConnectPager },
+  'notifications/history': { list: () => <SentList /> },
+  'registrar/registrar': { toolbar: ManageDomains, below: () => <><DomainFinder /><MoveDomains /></> },
+  'web-analytics/web-analytics': { toolbar: () => <><OpenWebAnalytics /><AddSite /></>, columns: SITE_COLUMNS },
 };
 
 /** The same above the list that belongs to one item, by "page/resource/list". */
-export const CHILD_EXTRA: Record<string, ComponentType<{ parent: Row }>> = { 'firewall/lists/items': RedirectsOfList, 'brand/watched/domains': MatchWarning, 'brand/logos/pages': MatchWarning, 'secrets/secrets/secrets': SecretsQuota };
+export const CHILD_EXTRA: Record<string, ComponentType<{ parent: Row }>> = { 'brand/watched/domains': MatchWarning, 'brand/logos/pages': MatchWarning, 'secrets/secrets/secrets': SecretsQuota };
 
 /** Pages that make sense only after something was set up in Cloudflare. */
-export const GATES: Record<string, ComponentType<{ children: ReactNode }>> = { access: ZeroTrustGate };
+export const GATES: Record<string, ComponentType<{ children: ReactNode }>> = { access: ZeroTrustGate, mcp: ZeroTrustGate };

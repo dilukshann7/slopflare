@@ -133,13 +133,15 @@ export async function security(open) {
   const { page } = ui;
   await goTo(ui, 'Zero Trust', 'Access');
 
-  // Everything that the form does not show has to survive an edit.
-  const name = 'Staging environment for the new checkout and payments flow';
-  await ui.btn(`Edit ${name}`).click();
+  // Everything that a window does not show has to survive a change, and an application must never lose its policies by accident.
+  const name = 'Staging environment for the new checkout and payments flow', openRow = (text) => row(ui, text).getByRole('button', { name: text, exact: true }).click(), tab = (text) => page.getByRole('tab', { name: text }).click();
+  await openRow(name);
   const app = item(ui, 'access/apps', 'name', name);
-  await ui.dialog().getByRole('checkbox', { name: 'Everyone at Acme', checked: true }).waitFor();
+  await page.getByText('Everyone at example.com can open it after signing in.').waitFor();
+  await tab('Appearance');
+  await ui.btn('Rename: name').click();
   await ui.input('Name').fill('Staging');
-  await press(ui, 'Save');
+  await press(ui, 'Rename');
   await ui.toast('Changes saved');
   assert.ok(ui.last('PUT', '/access/apps/').path.endsWith(`/access/apps/${app.id}`));
   assert.deepEqual(ui.last('PUT', '/access/apps/').body, {
@@ -148,38 +150,57 @@ export async function security(open) {
   }, 'the policies were not changed, so they are not sent');
   await page.locator('dialog').waitFor({ state: 'detached' });
 
-  // Order counts for policies. An emptied list is sent as empty, because Cloudflare keeps what is not mentioned.
-  await ui.btn('Edit Admin panel').click();
-  const [staff, contractors] = item(ui, 'access/apps', 'name', 'Admin panel').policies;
+  // Order counts for policies. Nothing is sent before "Save policies", and one that locks everybody out asks first.
+  await ui.btn('Applications').first().click();
+  await openRow('Admin panel');
+  await tab('Policies');
+  const [staff, contractors] = item(ui, 'access/apps', 'name', 'Admin panel').policies, before = count(ui, 'PUT', '');
   await ui.btn(`Move ${contractors.name} up`).click();
-  await press(ui, 'Save');
-  await page.locator('dialog').waitFor({ state: 'detached' });
+  assert.equal(count(ui, 'PUT', ''), before);
+  await ui.btn('Save policies').click();
+  await ui.toast('Policies saved');
   assert.deepEqual(ui.last('PUT', '/access/apps/').body.policies, [{ id: contractors.id, precedence: 1 }, { id: staff.id, precedence: 2 }]);
-  await ui.btn('Edit Internal wiki').click();
-  await ui.dialog().getByRole('checkbox', { name: 'Everyone at Acme' }).uncheck();
-  await press(ui, 'Save');
-  await page.locator('dialog').waitFor({ state: 'detached' });
+  await ui.btn('Applications').first().click();
+  await openRow('Internal wiki');
+  await tab('Policies');
+  await ui.btn('Take Everyone at Acme out of this application').click();
+  await ui.btn('Save policies').click();
+  await ui.dialog().getByText('Nobody can open it').waitFor();
+  await press(ui, 'Save policies');
+  await page.getByText('No policy, so nobody gets in').waitFor();
   assert.deepEqual(ui.last('PUT', '/access/apps/').body.policies, []);
 
   // A new address keeps the paths that stay public, and policies that only this application has.
-  await ui.btn('Edit Old intranet').click();
+  await ui.btn('Applications').first().click();
+  await openRow('Old intranet');
+  await tab('Settings');
   const { destinations: [place] } = item(ui, 'access/apps', 'name', 'Old intranet');
+  await ui.btn('Change intranet.example.com').click();
   await ui.input('Address').fill('intranet.example.net');
-  await press(ui, 'Save');
+  await press(ui, 'Save address');
+  await press(ui, 'Change address');
   await page.locator('dialog').waitFor({ state: 'detached' });
   const moved = ui.last('PUT', '/access/apps/').body;
   assert.deepEqual([moved.domain, moved.destinations, 'policies' in moved, 'self_hosted_domains' in moved], ['intranet.example.net', [{ ...place, uri: 'intranet.example.net' }], false, false]);
-  assert.equal(await ui.btn('Edit Time sheets').count(), 0, 'an update would drop the secret for provisioning');
+  await ui.btn('Applications').first().click();
+  await openRow('Time sheets');
+  await tab('Login');
+  await page.getByText('An update from here would lose the secret').waitFor();
+  assert.equal(await page.getByRole('main').getByRole('button', { name: /^Change/ }).count(), 0, 'an update would drop the secret for provisioning');
+  await ui.btn('Applications').first().click();
 
   await part(ui, 'Policies');
-  await ui.btn('Edit Deployment scripts').click();
+  await openRow('Deployment scripts');
   const policy = item(ui, 'access/policies', 'name', 'Deployment scripts');
-  await ui.dialog().getByText('more detailed than this form can show').waitFor();
+  await ui.btn('Edit policy').click();
+  await ui.dialog().getByText('Programs with the service token “Deployment pipeline” can open it without signing in.').waitFor();
   await ui.shot('52-product-edit');
   await ui.input('Name').fill('Robots');
-  await press(ui, 'Save');
-  await row(ui, 'Robots').waitFor();
+  await press(ui, 'Save policy');
+  await press(ui, 'Save policy');
+  await page.getByRole('heading', { name: 'Robots' }).waitFor();
   assert.deepEqual(ui.last('PUT', '/access/policies/').body, { ...only(policy, 'decision', 'exclude', 'include', 'require', 'session_duration'), name: 'Robots' });
+  await ui.btn('Policies').first().click();
 
   // The secret is shown once, and is gone when the dialog is closed.
   await part(ui, 'Service tokens');
@@ -210,49 +231,29 @@ export async function security(open) {
   await press(ui, 'Revoke service token');
   await ui.toast('Service token revoked');
 
-  await goTo(ui, 'Zero Trust', 'Gateway');
-  // A policy without a condition blocks everything, so it needs a second look.
-  await ui.btn('Add policy').click();
-  await ui.input('Name').fill('Everything');
-  await ui.dialog().getByLabel('Applies to').selectOption({ label: 'Network connections' });
-  assert.equal(await ui.dialog().getByLabel('Action').getByRole('option', { name: 'Restrict YouTube' }).count(), 0, 'only actions for this kind of traffic');
-  await ui.dialog().getByRole('switch', { name: 'Turn on right away' }).click();
-  await press(ui, 'Add');
-  await ui.dialog().getByText('it blocks all network connections of every device').waitFor();
-  await press(ui, 'Cancel');
-  assert.equal(ui.last('POST', '/gateway/rules'), undefined, 'cancelling the question must not add the policy');
-  await press(ui, 'Cancel');
-  const safe = page.getByRole('switch', { name: 'On: Safe search on guest Wi-Fi' });
-  await safe.waitFor();
-  const kept = (r) => only(r, 'action', 'description', 'device_posture', 'enabled', 'expiration', 'filters', 'identity', 'name', 'precedence', 'rule_settings', 'schedule', 'traffic');
-  const rule = item(ui, 'gateway/rules', 'name', 'Safe search on guest Wi-Fi');
-  await safe.click();
-  await ui.toast('Safe search on guest Wi-Fi is on');
-  assert.deepEqual(ui.last('PUT', '/gateway/rules/').body, { ...kept(rule), enabled: true });
-  await safe.click();
-  await ui.dialog().getByText('Traffic is no longer filtered by this policy.').waitFor();
-  await press(ui, 'Turn off policy');
-  await ui.toast('Safe search on guest Wi-Fi is off');
-  assert.equal(ui.last('PUT', '/gateway/rules/').body.enabled, false);
-
   // "Edit as JSON" starts from the exact request, and sends exactly what was written.
-  const ssh = item(ui, 'gateway/rules', 'name', 'No SSH to production');
-  await ui.btn('Edit No SSH to production').click();
+  await goTo(ui, 'Zero Trust', 'Devices');
+  await part(ui, 'Posture checks');
+  await ui.btn('Edit Firewall is on').click();
+  const check = item(ui, 'devices/posture', 'name', 'Firewall is on');
   await ui.input('Description').fill('Ask the platform team');
   await press(ui, 'Edit as JSON');
   const json = ui.input('Request body');
   const draft = JSON.parse(await json.inputValue());
-  assert.deepEqual(draft, { ...kept(ssh), description: 'Ask the platform team' });
+  assert.deepEqual(draft, { ...only(check, 'name', 'type', 'description', 'schedule', 'expiration', 'match', 'input'), description: 'Ask the platform team' });
   await json.fill('{"name": ');
   await press(ui, 'Save');
   await ui.dialog().getByText('This is not valid JSON').waitFor();
-  const written = { ...draft, rule_settings: { notification_settings: { enabled: true } } };
+  const written = { ...draft, schedule: '1h' };
   await json.fill(JSON.stringify(written));
   await ui.shot('54-product-json');
   await press(ui, 'Save');
+  await ui.dialog().getByText('Devices that no longer pass it lose access').waitFor();
+  await press(ui, 'Save');
   await page.locator('dialog').waitFor({ state: 'detached' });
-  assert.deepEqual(ui.last('PUT', '/gateway/rules/').body, written);
+  assert.deepEqual(ui.last('PUT', '/devices/posture/').body, written);
 
+  await goTo(ui, 'Zero Trust', 'Gateway');
   await part(ui, 'Lists');
   await ui.btn('Blocked sites', true).click();
   await ui.btn('Add entry').click();
@@ -307,10 +308,10 @@ export async function security(open) {
 
   await goTo(ui, 'Account', 'Notifications');
   await ui.btn('Add notification').click();
-  await ui.input('Name').fill('Attack');
   await ui.dialog().getByLabel('Tell me about').selectOption({ label: 'HTTP DDoS attack alert' });
+  await ui.input('Name').fill('Attack');
   await ui.input('Send email to').fill('ops@example.com, security@example.com');
-  await press(ui, 'Add');
+  await press(ui, 'Add notification');
   await ui.toast('Notification added');
   assert.deepEqual(ui.last('POST', '/alerting/v3/policies').body, { enabled: true, mechanisms: { email: [{ id: 'ops@example.com' }, { id: 'security@example.com' }] }, name: 'Attack', alert_type: 'dos_attack_l7' });
 
@@ -330,6 +331,8 @@ export async function security(open) {
   await ui.btn('Try again').click();
   await row(ui, 'requests-to-r2').getByText('r2://logs/http').waitFor();
   await ui.btn('requests-to-r2', true).click();
+  await page.getByText('Log lines sent').waitFor();
+  await page.getByRole('tab', { name: 'Settings' }).click();
   await page.getByRole('heading', { name: 'What is sent' }).waitFor();
   await page.getByText('r2://logs/http/{DATE}').waitFor();
   assert.ok(!(await page.content()).includes('made-up-storage-key'), 'neither the list nor the page of the job shows the key');

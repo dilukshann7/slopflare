@@ -1,4 +1,4 @@
-// Tunnels with their connections and hostnames, the DNS records that lead to them, and the audit log.
+// Tunnels with their connections and hostnames, and the DNS records that lead to them.
 const uuid = (hex, n) => { const h = hex(`tunnel ${n}`); return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-8${h.slice(17, 20)}-${h.slice(20, 32)}`; };
 
 function seed(db, hex, daysAgo) {
@@ -35,33 +35,13 @@ function seed(db, hex, daysAgo) {
   };
   const record = (n, name, tunnelId, proxied = true) => ({ id: hex(`tunnel record ${n}`), type: 'CNAME', name, content: `${tunnelId}.cfargotunnel.com`, ttl: 1, proxied, proxiable: true, comment: null, tags: [], created_on: daysAgo(40), modified_on: daysAgo(6), meta: {} });
   db.records.push(record(1, 'photos.example.com', id(1)), record(2, 'nas.example.com', id(1)), record(3, '*.example.com', id(1)));
-  const routes = [{ id: id('route 1'), network: '192.168.1.0/24', comment: 'Home network', virtual_network_name: 'default' }, { id: id('route 2'), network: '10.8.0.0/16', comment: '', virtual_network_name: 'default' }].map((r) => ({ ...r, tunnel_id: id(1), tunnel_name: 'home-server', tun_type: 'cfd_tunnel', virtual_network_id: id('vnet'), created_at: daysAgo(20), deleted_at: null }));
 
-  const people = [
-    { type: 'user', email: 'dev@example.com', id: hex('dev'), ip_address: '203.0.113.99', context: 'dash' },
-    { type: 'user', email: 'ops@example.com', id: hex('ops'), ip_address: '198.51.100.7', context: 'api_token', token_id: hex('token'), token_name: 'Deploy from CI' },
-    { type: 'account', email: '', id: db.accounts[0].id, ip_address: '192.0.2.44', context: 'api_token', token_id: hex('account token'), token_name: 'Backup job' },
-    { type: 'system', email: '', id: '', ip_address: '', context: '' },
-  ];
-  const zone = { id: db.zones[0].id, name: 'example.com' };
-  const kinds = [
-    ['create', 'Create DNS record', 'dns', 'record', 'POST', `/zones/${zone.id}/dns_records`, zone, { type: 'CNAME', name: 'photos', proxied: true }],
-    ['update', 'Change zone setting', 'zones', 'setting', 'PATCH', `/zones/${zone.id}/settings/min_tls_version`, zone, { value: '1.2' }],
-    ['delete', 'Delete Worker route', 'workers', 'route', 'DELETE', `/zones/${zone.id}/workers/routes/${hex('route')}`, zone],
-    ['view', 'View tunnel token', 'cfd_tunnel', 'token', 'GET', `/accounts/${db.accounts[0].id}/cfd_tunnel/${id(1)}/token`],
-    ['update', 'Update tunnel configuration', 'cfd_tunnel', 'configuration', 'PUT', `/accounts/${db.accounts[0].id}/cfd_tunnel/${id(1)}/configurations`],
-    ['create', 'Add member', 'members', 'member', 'POST', `/accounts/${db.accounts[0].id}/members`, undefined, { email: 'new.colleague@example.com' }],
-  ];
-  const entries = Array.from({ length: 260 }, (_, i) => {
-    const [type, description, product, resource, verb, uri, where, request] = kinds[(i * 7 + (i >> 2)) % kinds.length], failed = i % 9 === 2, actor = people[(i * 5 + (i >> 3)) % 11 > 2 ? 0 : 1 + (i % 3)];
-    return { id: hex(`audit ${i}`), account: { id: db.accounts[0].id, name: db.accounts[0].name }, action: { type, description, result: failed ? 'failure' : 'success', time: daysAgo(i * 0.11 + 0.002) }, actor, raw: actor.type === 'system' ? {} : { cf_ray_id: hex(`ray ${i}`).slice(0, 16), method: verb, status_code: failed ? 403 : 200, uri, user_agent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' }, resource: { id: hex(`resource ${i}`), product, type: resource, scope: where ? 'zones' : 'accounts', ...(request ? { request } : {}) }, ...(where ? { zone: where } : {}) };
-  });
-  return (db.network = { connectors, configs, routes, entries, tokens: {} });
+  return (db.network = { connectors, configs, versions: {}, tokens: {} });
 }
 
 export default async function ({ is, A, Z, path, q, body, method, db, ok, fail, paged, hex, daysAgo }) {
   let m;
-  if (path.includes('/cfd_tunnel') || path.endsWith('/logs/audit') || (path.endsWith('/teamnet/routes') && q.has('tunnel_id')) || path.includes('/dns_records')) {
+  if (path.includes('/cfd_tunnel') || path.includes('/dns_records')) {
     const net = seed(db, hex, daysAgo), mine = path.includes(db.accounts[0].id);
     const live = (t) => ({ ...t, connections: (net.connectors[t.id] ?? []).flatMap((c) => c.conns) });
     const token = (id) => (net.tokens[id] ??= Buffer.from(JSON.stringify({ a: db.accounts[0].id, t: id, s: 'made-up-secret' })).toString('base64'));
@@ -82,12 +62,12 @@ export default async function ({ is, A, Z, path, q, body, method, db, ok, fail, 
         net.connectors[id] = (net.connectors[id] ?? []).filter((c) => q.has('client_id') && c.id !== q.get('client_id'));
         if (!net.connectors[id].length) Object.assign(t, { status: 'down', conns_active_at: null, conns_inactive_at: daysAgo(0) });
         ok({});
-      } else if (part === '/configurations' && method === 'GET') ok({ tunnel_id: id, account_id: db.accounts[0].id, version: 4, source: t.config_src, created_at: daysAgo(3), config: net.configs[id] });
+      } else if (part === '/configurations' && method === 'GET') ok({ tunnel_id: id, account_id: db.accounts[0].id, version: (net.versions[id] ??= 4), source: t.config_src, created_at: daysAgo(3), config: net.configs[id] });
       else if (part === '/configurations') {
         const last = body.config?.ingress?.at(-1);
         if (!last || (last.hostname && last.hostname !== '*') || last.path) fail(400, 1056, 'Bad Configuration: The last ingress rule must match all URLs');
         // PUT replaces everything, so what the app forgets to send really disappears.
-        else { net.configs[id] = body.config; ok({ tunnel_id: id, version: 5, source: 'cloudflare', config: body.config }); }
+        else { net.configs[id] = body.config; net.versions[id] = (net.versions[id] ?? 4) + 1; ok({ tunnel_id: id, version: net.versions[id], source: 'cloudflare', config: body.config }); }
       } else if (method === 'GET') ok(live(t));
       else if (method === 'PATCH') {
         if (body.name) t.name = body.name;
@@ -97,7 +77,6 @@ export default async function ({ is, A, Z, path, q, body, method, db, ok, fail, 
       else { db.tunnels = db.tunnels.filter((x) => x !== t); ok({ ...t, deleted_at: daysAgo(0) }); }
       return true;
     }
-    if (is(`GET ${A}/teamnet/routes`)) { paged(net.routes.filter((r) => r.tunnel_id === q.get('tunnel_id'))); return true; }
 
     // Only the DNS calls that tunnels need. The DNS page has its own answers.
     if ((m = is(`GET ${Z}/dns_records`)) && (q.has('name.exact') || q.get('content.exact')?.endsWith('.cfargotunnel.com'))) {
@@ -111,13 +90,6 @@ export default async function ({ is, A, Z, path, q, body, method, db, ok, fail, 
       const gone = (body.deletes ?? []).map((d) => d.id), posts = body.posts.map((r) => ({ id: hex(`batch ${r.name}`), proxiable: true, modified_on: daysAgo(0), ...r }));
       db.records = [...posts, ...db.records.filter((r) => !gone.includes(r.id))];
       ok({ deletes: body.deletes, posts }); return true;
-    }
-
-    if (is(`GET ${A}/logs/audit`)) {
-      const at = Number(q.get('cursor') || 0), limit = Number(q.get('limit') ?? 100), has = (name, value) => !q.has(name) || q.get(name) === value;
-      const hits = net.entries.filter((e) => mine && e.action.time >= q.get('since') && e.action.time <= q.get('before') && has('action_result', e.action.result) && has('action_type', e.action.type) && q.get('action_type.not') !== e.action.type && has('actor_email', e.actor.email) && has('actor_token_name', e.actor.token_name) && has('actor_type', e.actor.type));
-      ok(hits.slice(at, at + limit), { count: String(Math.min(limit, hits.length - at)), cursor: at + limit < hits.length ? String(at + limit) : '' });
-      return true;
     }
   }
   return false;

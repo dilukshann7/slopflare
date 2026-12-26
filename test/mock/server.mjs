@@ -34,6 +34,8 @@ function seed() {
     rec(9, 'CAA', 'example.com', '0 issue "letsencrypt.org"', { data: { flags: 0, tag: 'issue', value: 'letsencrypt.org' }, ttl: 300 }),
     rec(10, 'A', 'ssh.example.com', '203.0.113.22', { ttl: 300 }),
     ...Array.from({ length: 12 }, (_, i) => rec(20 + i, 'A', `node-${i + 1}.example.com`, `198.51.100.${i + 1}`, { ttl: 300 })),
+    rec(40, 'NS', 'lab.example.com', 'ns1.example.org', { ttl: 3600, comment: 'The lab has its own DNS' }),
+    rec(41, 'A', 'www.lab.example.com', '203.0.113.41', { ttl: 300, tags: ['owner:lab', 'old:'] }),
   ];
   const stage = (name, status) => ({ name, status, started_on: daysAgo(1), ended_on: daysAgo(1) });
   const dep = (n, env, message, latest_stage, extra = {}) => ({ id: `${hex(200 + n).slice(0, 8)}-0000-4000-8000-${hex(200 + n).slice(0, 12)}`, short_id: hex(200 + n).slice(0, 8), url: `https://${hex(200 + n).slice(0, 8)}.acme-docs.pages.dev`, environment: env, created_on: daysAgo(n), aliases: null, is_skipped: false, latest_stage, deployment_trigger: { type: 'github:push', metadata: { branch: env === 'production' ? 'main' : 'new-nav', commit_hash: hex(300 + n), commit_message: message } }, ...extra });
@@ -68,9 +70,6 @@ function seed() {
 
 function graphql(db, { query, variables }) {
   const hourly = query.includes('httpRequests1hGroups');
-  if (query.includes('HomeTraffic')) {
-    return { viewer: { zones: variables.zones.map((zoneTag, z) => ({ zoneTag, days: Array.from({ length: 7 }, (_, i) => ({ dimensions: { date: daysAgo(6 - i).slice(0, 10) }, sum: { requests: wave(i * 3, 42_000 / (z + 1), z + 2) } })) })) } };
-  }
   if (query.includes('workersInvocationsAdaptive')) {
     const start = Date.parse(variables.since);
     // Leaves hours out on purpose, as Cloudflare does when nothing ran.
@@ -246,7 +245,6 @@ export async function startMock({ port = 0 } = {}) {
     }
     if (is(`GET ${A}/cfd_tunnel`)) return paged(db.tunnels);
     if (is(`GET ${A}/cfd_tunnel/(\\w+)/token`)) return ok('mock-tunnel-token');
-    if (is(`GET ${A}/logs/audit`)) return ok([['create', 'Create DNS record', 'dns'], ['update', 'Change zone setting', 'zones'], ['delete', 'Delete Worker route', 'workers']].map(([t, description, product], i) => ({ id: `a${i}`, action: { type: t, description, result: i === 2 ? 'failure' : 'success', time: daysAgo(i * 0.7) }, actor: { email: 'dev@example.com', type: 'user', ip_address: '203.0.113.99' }, resource: { product, type: 'record' }, zone: { name: 'example.com' } })), { count: '3', cursor: '' });
     // The token deliberately lacks this permission, to show how the app explains it.
     if (is(`GET ${A}/logpush/jobs`)) return fail(403, 10000, 'Authentication error');
     const product = products.answer(req.method, path, q, body);

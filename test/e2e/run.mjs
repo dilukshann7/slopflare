@@ -6,17 +6,25 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'n
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { TOKEN } from '../mock/server.mjs';
+import { account } from './account.mjs';
 import { open, shots } from './app.mjs';
 import { background } from './background.mjs';
+import { gateway } from './gateway.mjs';
+import { insight } from './insight.mjs';
 import { logins } from './logins.mjs';
 import { products, security } from './products.mjs';
 import { refusals } from './refusals.mjs';
 import { goTo, part, press } from './steps.mjs';
+import { tunnels } from './tunnels.mjs';
 import { updates } from './updates.mjs';
 
 const scenarios = {
   products,
   security,
+  account,
+  insight,
+  gateway,
+  tunnels,
   refusals,
   updates,
   logins,
@@ -130,13 +138,14 @@ const scenarios = {
     await page.getByRole('switch', { name: 'DNSSEC' }).click();
     await page.getByText('IN DS 2371').waitFor();
 
-    await page.getByRole('tab', { name: 'Traffic' }).click();
+    await page.getByRole('tab', { name: 'Analytics' }).click();
+    await ui.btn('Where it came from').click();
     await page.getByText('Sri Lanka').waitFor();
     await page.getByRole('img', { name: /^Requests\./ }).hover();
     await ui.shot('06-traffic');
-    await ui.btn('Last 30 days').click();
-    await page.getByText('Daily').first().waitFor();
-    await ui.btn('Show as table').first().click();
+    await ui.btn('30 days', true).click();
+    await page.getByText('Each point is one day in UTC').waitFor();
+    await ui.btn('Show requests as a table').click();
     await ui.shot('07-traffic-30d');
 
     await page.getByRole('tab', { name: 'Caching' }).click();
@@ -161,7 +170,7 @@ const scenarios = {
     assert.equal(ui.mock.db.settings.websockets, 'off');
     await page.getByRole('tab', { name: 'Security', exact: true }).click();
     await part(ui, 'Custom rules');
-    await page.getByText('Challenge logins').waitFor();
+    await page.getByRole('row').filter({ hasText: 'Challenge logins' }).getByRole('switch').waitFor();
     await ui.shot('10-rules');
     await page.getByRole('tab', { name: 'Email', exact: true }).click();
     await page.getByText('hello@example.com', { exact: true }).waitFor();
@@ -359,7 +368,7 @@ const names = args.length ? args : Object.keys(scenarios);
 const started = Date.now();
 
 async function run(name) {
-  const opened = [];
+  const opened = [], begun = Date.now(), took = () => `${((Date.now() - begun) / 1000).toFixed(1)}s`;
   const start = async (options) => {
     const ui = await open(opened, { ...build, ...options });
     // The real mouse pointer may be over the window. Clicks of the test do not go through the system.
@@ -370,16 +379,16 @@ async function run(name) {
     const ui = await scenarios[name](start);
     assert.deepEqual(ui.problems, [], 'the page reported problems');
     await ui.close();
-    return [name];
+    return [name, null, took()];
   } catch (error) {
     await opened.at(-1)?.page.screenshot({ path: join(shots, `failed-${name}.jpg`), type: 'jpeg', quality: 80 }).catch(() => {});
     for (const each of opened) await each.close().catch(() => {});
-    return [name, error];
+    return [name, error, took()];
   }
 }
 // Three windows at a time: each has its own graphics process and takes a lot of memory.
 const waiting = [...names], results = [];
 await Promise.all([1, 2, 3].map(async () => { for (let name; (name = waiting.shift());) results.push(await run(name)); }));
-for (const [name, error] of results) console.log(error ? `FAIL ${name}\n${error.stack}\n` : `ok   ${name}`);
+for (const [name, error, time] of results) console.log(error ? `FAIL ${name} (${time})\n${error.stack}\n` : `ok   ${name} (${time})`);
 console.log(`${results.filter(([, e]) => !e).length}/${results.length} scenarios passed in ${((Date.now() - started) / 1000).toFixed(1)}s`);
 process.exit(results.some(([, e]) => e) ? 1 : 0);

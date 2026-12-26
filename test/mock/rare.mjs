@@ -61,8 +61,8 @@ const map = (n, description, enabled, more = {}) => ({ id: hex(`map ${n}`), desc
 const MAPS = [map(1, 'Shops', true, { default_sni: '*.example.com' }), map(2, 'Not in use yet', false), map(3, null, true, { can_delete: false, can_modify_ips: false })];
 export const MAP_IPS = [{ ip: '203.0.113.10', created_at: ago(300) }, { ip: '203.0.113.11', created_at: ago(300) }, { ip: '2001:db8::10', created_at: ago(20) }];
 const FLOW = [
-  { id: hex('flow 1'), name: 'Too much traffic to the web servers', type: 'threshold', prefixes: ['203.0.113.0/24'], bandwidth_threshold: 1_000_000_000, packet_threshold: 100_000, duration: '1m', automatic_advertisement: false },
-  { id: hex('flow 2'), name: 'Unusual traffic', type: 'zscore', prefixes: ['203.0.113.0/25', '203.0.113.128/25', '2001:db8::/32'], zscore_sensitivity: 'medium', zscore_target: 'bits', automatic_advertisement: true },
+  { id: hex('flow 1'), name: 'web-servers', type: 'threshold', prefixes: ['203.0.113.0/24'], bandwidth_threshold: 1_000_000_000, packet_threshold: 100_000, duration: '1m', automatic_advertisement: false },
+  { id: hex('flow 2'), name: 'unusual-traffic', type: 'zscore', prefixes: ['203.0.113.0/25', '203.0.113.128/25', '2001:db8::/32'], zscore_sensitivity: 'medium', zscore_target: 'bits', automatic_advertisement: true },
 ];
 
 /* ---------- Domains ---------- */

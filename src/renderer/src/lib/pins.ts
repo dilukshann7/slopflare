@@ -1,6 +1,6 @@
 import { useMemo, useSyncExternalStore } from 'react';
 import { groupOf, itemOf } from '../nav';
-import { viewOf } from './motion';
+import { viewOf, zoneItemAt } from './motion';
 
 /** Something that the user keeps for quick access. Only its name and address, because this is saved on disk. */
 export interface Pin {
@@ -24,7 +24,7 @@ export const without = (list: Pin[], pin: Pick<Pin, 'to' | 'row'>) => list.filte
 /** What stands below the name of a pin. */
 export function aboutPin({ name, to, note, row }: Pin): string {
   const product = itemOf(to[0]), group = groupOf(to[0]);
-  const kind = (!row && to.length > 1 && KIND[to[0]]) || (product?.label === name ? group.label : product?.label);
+  const kind = (!row && (zoneItemAt(to) ?? (to.length > 1 && KIND[to[0]]))) || (product?.label === name ? group.label : product?.label);
   return [kind === name ? undefined : kind, note].filter(Boolean).join(', ');
 }
 

@@ -31,7 +31,20 @@ export interface DnsRecord {
   comment?: string | null;
   modified_on?: string;
   locked?: boolean;
-  meta?: { read_only?: boolean } | null;
+  meta?: {
+    read_only?: boolean;
+    /** NS records that hand the name to other nameservers, so that this record is not used. */
+    shadowed_by?: string[];
+    /** It is used all the same, as the address of such a nameserver. `dead_glue` says that it is not. */
+    is_glue?: boolean;
+    dead_glue?: boolean;
+    /** How many records an NS record hides. */
+    shadowed_records_count?: number;
+  } | null;
+  /** Written as name:value. */
+  tags?: string[] | null;
+  settings?: { flatten_cname?: boolean; ipv4_only?: boolean; ipv6_only?: boolean } | null;
+  private_routing?: boolean;
 }
 
 export interface WorkerScript {

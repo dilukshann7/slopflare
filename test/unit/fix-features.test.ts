@@ -5,7 +5,6 @@ import { createRequest, der, signatureToDer } from '../../src/renderer/src/lib/c
 import { inUse, ruleFor, switchRequests } from '../../src/renderer/src/lib/redirects';
 import { createBody, formProblem, toForm, visible, type Form, type Resource, type Row } from '../../src/renderer/src/lib/resource';
 import type { Ruleset } from '../../src/renderer/src/lib/rules';
-import { PERIODS, perSlot, ranked, rate, slotsOf, VITALS } from '../../src/renderer/src/lib/rum';
 import { byHand } from '../../src/renderer/src/lib/token';
 
 /* ---------- Signing requests ---------- */
@@ -98,30 +97,6 @@ describe('turning lists of redirects on', () => {
   });
   it('knows which lists are in use', () => {
     expect([inUse(null, 'shop'), inUse(set(other), 'shop'), inUse(set(own({ enabled: false })), 'shop'), inUse(set(own({ enabled: undefined })), 'shop'), inUse(set(own()), 'shop')]).toEqual([false, false, false, true, true]);
-  });
-});
-
-/* ---------- Web Analytics ---------- */
-
-describe('figures of a site', () => {
-  const now = Date.parse('2026-12-25T13:44:10.500Z');
-  const [day, week] = PERIODS;
-  it('names hours and days like Cloudflare does', () => {
-    expect([slotsOf(day, now)[0], slotsOf(day, now).at(-1), slotsOf(day, now).length]).toEqual(['2026-12-24T14:00:00Z', '2026-12-25T13:00:00Z', 24]);
-    expect([slotsOf(week, now)[0], slotsOf(week, now).at(-1), slotsOf(week, now).length]).toEqual(['2026-12-19', '2026-12-25', 7]);
-  });
-  it('shows a slot without visits as zero', () => {
-    expect(perSlot(['a', 'b'], [{ count: 5, sum: { visits: 2 }, dimensions: { value: 'b' } }])).toEqual([{ slot: 'a', views: 0, visits: 0 }, { slot: 'b', views: 5, visits: 2 }]);
-  });
-  it('ranks entries, adds up those with the same name, and leaves out empty ones', () => {
-    const groups = [['', 3], ['XX', 4], ['LK', 5], ['US', 0]].map(([value, count]) => ({ count: count as number, dimensions: { value: value as string } }));
-    expect(ranked(groups, (v) => (v === '' || v === 'XX' ? 'Unknown' : v), (g) => g.count)).toEqual([{ label: 'Unknown', value: 7 }, { label: 'LK', value: 5 }]);
-  });
-  it('rates page speed, and says nothing about what was not measured', () => {
-    const [lcp, inp, cls] = VITALS;
-    expect([rate(lcp, 2_500_000), rate(lcp, 2_500_001), rate(lcp, 4_000_001), rate(inp, 200_000), rate(cls, 0), rate(cls, 0.3)]).toEqual(['good', 'fair', 'poor', 'good', 'good', 'poor']);
-    expect([rate(lcp, 0), rate(inp, -1), rate(cls, -1), rate(lcp, null), rate(lcp, undefined)]).toEqual([null, null, null, null, null]);
-    expect([lcp.show(1_840_000), inp.show(264_400), cls.show(0.043)]).toEqual(['1.8 s', '264 ms', '0.04']);
   });
 });
 

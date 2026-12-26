@@ -38,7 +38,7 @@ describe('permissions to add by hand', () => {
     for (const name of ['Zero Trust', 'Cloudflare Images', 'Stream', 'Queues', 'Firewall Services', 'SSL and Certificates', 'Access: Users']) expect(names('edit')).not.toContain(name);
   });
   it('covers every permission that a product names, by the link or by hand', () => {
-    const LINKED = ['Account Settings', 'DNS', 'Turnstile Sites', 'Notifications', 'Billing', 'Logs', 'Account API Tokens', 'Workers Scripts', 'Queues', 'Images', 'Stream', 'Access: Apps and Policies', 'Access: Organizations, Identity Providers, and Groups', 'Access: Users', 'Access: Service Tokens', 'Access: Custom Pages', 'Access: Audit Logs', 'Zero Trust', 'SSL and Certificates', 'Firewall Services', 'Zone Settings', 'Page Shield'];
+    const LINKED = ['Account Settings', 'DNS', 'Turnstile Sites', 'Notifications', 'Billing', 'Logs', 'Account API Tokens', 'Workers Scripts', 'Queues', 'Images', 'Stream', 'Access: Apps and Policies', 'Access: Organizations, Identity Providers, and Groups', 'Access: Users', 'Access: Service Tokens', 'Access: Custom Pages', 'Access: Audit Logs', 'Access: Mutual TLS Certificates', 'Access: SSH Auditing', 'Zero Trust', 'SSL and Certificates', 'Firewall Services', 'Zone Settings', 'Page Shield'];
     const needs = [...Object.values(SECTIONS), ...Object.values(ZONE), PHASES].flat().flatMap((r) => r.needs ?? []);
     expect(needs.filter((n) => !LINKED.includes(n) && !names('edit').includes(nameInForm(n)))).toEqual([]);
   });

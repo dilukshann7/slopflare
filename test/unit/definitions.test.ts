@@ -12,15 +12,14 @@ import { SEEDS } from '../mock/seeds.mjs';
  */
 const MERGES = ['logpush/logpush', 'logs/logpush'];
 /** Cloudflare documents these as deprecated, so the catalogue leaves them out. They still answer. */
-const DEPRECATED = ['POST /accounts/{}/devices/physical-devices/{}/revoke'];
+const DEPRECATED: string[] = [];
 
 interface Entry { id: string; def: Resource }
 const roots: Entry[] = [...Object.entries(SECTIONS), ...Object.entries(ZONE)].flatMap(([group, defs]) => defs.map((def) => ({ id: `${group}/${def.id}`, def })));
 /** Children depend on the item they belong to, so every kind of item is tried. */
 const children: Entry[] = roots.flatMap(({ id, def }) => {
   if (!def.child) return [];
-  const kinds = id === 'firewall/lists' ? ['ip', 'hostname', 'asn', 'redirect'] : [''];
-  return kinds.map((kind) => ({ id: `${id}/${def.child!({}).id}${kind && ` (${kind})`}`, def: { ...def.child!({ id: 'ITEM', name: 'ITEM', queue_id: 'ITEM', uid: 'ITEM', namespace_name: 'ITEM', kind }), scope: def.scope } }));
+  return [{ id: `${id}/${def.child({}).id}`, def: { ...def.child({ id: 'ITEM', name: 'ITEM', queue_id: 'ITEM', uid: 'ITEM', namespace_name: 'ITEM', ruleset: { id: 'ITEM' } }), scope: def.scope } }];
 });
 const all = [...roots, ...children];
 

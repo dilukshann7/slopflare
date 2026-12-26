@@ -67,6 +67,12 @@ async function load(def: Resource, path: string, query: ApiRequest['query']): Pr
   return { rows, more: true };
 }
 
+/** The question behind the list of an account, and its place in memory, for somebody who only needs the names. */
+export function listOf(def: Resource, account: string) {
+  const path = def.listPath ?? def.path, list = path.startsWith('/') ? path : `/accounts/${account}/${path}`;
+  return { key: ['resource', list, def.query ?? null], load: () => load(def, list, def.query) };
+}
+
 /** Everything that depends on where the resource lives. */
 export function useResource(def: Resource, zone?: Zone, enabled = true) {
   const account = useAccount();
@@ -80,7 +86,7 @@ export function useResource(def: Resource, zone?: Zone, enabled = true) {
   return { key, resolve, query: useApi(key, all, { enabled }), /** Asks Cloudflare again, also if the list has just been loaded. */ reload: () => client.fetchQuery({ queryKey: key, queryFn: all, staleTime: 0 }) };
 }
 
-const keyOf = (def: Resource, row: Row) => String(getPath(row, def.key) ?? '');
+export const keyOf = (def: Resource, row: Row) => String(getPath(row, def.key) ?? '');
 /** What the list shows as the name, so that dialogs say the same. */
 export function nameOf(def: Resource, row: Row): string {
   const column = def.columns.find((c) => c.path === def.name);
@@ -390,7 +396,7 @@ const editable = (def: Resource, row: Row) => !!def.edit && !!def.fields && (!de
 
 /** List of one product, with everything that can be done to its items. */
 /** A column whose values come from somewhere else than the list, such as figures. */
-export interface MoreColumn { label: string; cell: ComponentType<{ row: Row }> }
+export interface MoreColumn { label: string; cell: ComponentType<{ row: Row }>; /** Words instead of a number. */ text?: true }
 
 export function ResourceCard({ def, zone, parent, place, onOpen = place && ((id) => go(...place, id)), toolbar, more, refresh = [] }: { def: Resource; zone?: Zone; parent?: Row; /** The address of the page that each item has, without the item. */ place?: string[]; /** For items that open in another way. */ onOpen?: (key: string) => void; toolbar?: ReactNode; /** Numbers beside the columns of the definition. */ more?: MoreColumn[]; /** What else a change here makes old. */ refresh?: QueryKey[] }) {
   const account = useAccount();
@@ -516,7 +522,7 @@ export function ResourceCard({ def, zone, parent, place, onOpen = place && ((id)
                 <thead>
                   <tr>
                     {def.columns.map((c) => <th key={c.label} className={NUMERIC.has(c.as ?? '') ? 'num' : ''}>{c.label}</th>)}
-                    {more?.map((m) => <th key={m.label} className="num">{m.label}</th>)}
+                    {more?.map((m) => <th key={m.label} className={m.text ? undefined : 'num'}>{m.label}</th>)}
                     {def.toggle && <th>{def.toggle.label}</th>}
                     <th><span className="sr">Actions</span></th>
                   </tr>
@@ -538,7 +544,7 @@ export function ResourceCard({ def, zone, parent, place, onOpen = place && ((id)
                             </td>
                           );
                         })}
-                        {more?.map(({ label, cell: Cell }) => <td key={label} className="num"><Cell row={row} /></td>)}
+                        {more?.map(({ label, cell: Cell, text: words }) => <td key={label} className={words ? undefined : 'num'}><Cell row={row} /></td>)}
                         {def.toggle && <td>{def.toggle.when && !def.toggle.when(row) ? stateOf(def, row) : <Switch label={`${def.toggle.label}: ${name}`} checked={isOn(def, row)} disabled={run.isPending} onChange={(on) => toggle(row, on)} />}</td>}
                           <td className="end">
                             <RowPin pin={pinOf(row)} pins={pins} />

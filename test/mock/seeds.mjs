@@ -6,7 +6,9 @@ import { createHash } from 'node:crypto';
 import { PAGE, PAGES, TAGS } from './access.mjs';
 import * as shield from './api-shield.mjs';
 import { LISTS } from './email-security.mjs';
+import { MCP_PORTALS, MCP_SERVERS } from './mcp.mjs';
 import { MEMBERS, PEOPLE, PERMISSION_GROUPS, TEAMS } from './members.mjs';
+import { ACCOUNT_TOKENS } from './tokens.mjs';
 import { RARE } from './rare.mjs';
 import { start as zeroTrust } from './zerotrust.mjs';
 
@@ -103,7 +105,7 @@ const rule = (n, name, filters, action, traffic, extra = {}) => ({
 });
 const gatewayList = (name, type, count, description = '') => ({ id: uuid(`list ${name}`), name, type, count, description, ...dated(140, 6) });
 const location = (name, networks, extra = {}) => ({
-  id: hex(`location ${name}`), name, networks: networks.map((network) => ({ network, id: hex(network) })), client_default: false, ecs_support: false, dns64_enabled: false, doh_subdomain: hex(`doh ${name}`).slice(0, 10), ip: `2001:db8:53::${hex(name).slice(0, 4)}`,
+  id: hex(`location ${name}`), name, networks: networks.map((network) => ({ network, id: hex(network) })), client_default: false, ecs_support: false, dns64_enabled: false, doh_subdomain: hex(`doh ${name}`).slice(0, 10), ip: `2001:db8:53::${hex(name).slice(0, 4)}`, ipv4_destination: '192.0.2.36', ipv4_destination_backup: '192.0.2.46', dns_destination_ips_id: '0e4a32c6-6fb8-4858-9296-98f51631e8e6',
   endpoints: { doh: { enabled: true, networks: [], require_token: false }, dot: { enabled: false, networks: [] }, ipv4: { enabled: true }, ipv6: { enabled: false, networks: [] } }, ...dated(180, 20), ...extra,
 });
 const VNET = { main: uuid('vnet main'), lab: uuid('vnet lab') };
@@ -128,7 +130,7 @@ const insight = (n, subject, issue_class, issue_type, severity, days) => ({ id: 
 const MONITOR = { web: hex('monitor web'), api: hex('monitor api'), tcp: hex('monitor tcp'), ping: hex('monitor ping') };
 const monitor = (key, description, type, extra = {}) => ({ id: MONITOR[key], description, type, interval: 60, timeout: 5, retries: 2, consecutive_up: 0, consecutive_down: 0, ...on(220, 18), ...(type.startsWith('http') ? { method: 'GET', path: '/', expected_codes: '200', expected_body: '', follow_redirects: false, allow_insecure: false, header: {} } : {}), ...extra });
 const origin = (name, address, extra = {}) => ({ name, address, enabled: true, weight: 1, header: {}, ...extra });
-const POOL = { eu: hex('pool eu'), us: hex('pool us'), ap: hex('pool ap'), old: hex('pool old') };
+const POOL = { eu: hex('pool eu'), us: hex('pool us'), ap: hex('pool ap'), old: hex('pool old'), west: hex('pool west') };
 const pool = (key, name, origins, extra = {}) => ({ id: POOL[key], name, description: '', origins, enabled: true, minimum_origins: 1, monitor: MONITOR.web, notification_email: '', check_regions: ['WEU'], ...on(200, 8), ...extra });
 
 /* ---------- Account ---------- */
@@ -137,17 +139,16 @@ const pool = (key, name, origins, extra = {}) => ({ id: POOL[key], name, descrip
 export const ROLES = PERMISSION_GROUPS.map(({ id, name, meta }) => ({ id, name, description: meta.description }));
 const HOOK = { chat: hex('hook chat'), pager: hex('hook pager') };
 const alert = (n, name, alert_type, description, extra = {}) => ({ id: hex(`alert ${n}`), name, alert_type, description, enabled: true, mechanisms: { email: [{ id: 'ops@example.com' }] }, filters: {}, created: ago(200 - n), modified: ago(n * 6), ...extra });
-const sent = (n, name, alert_type, description, mechanism, mechanism_type, days) => ({ id: hex(`sent ${n}`), name, alert_type, description, mechanism, mechanism_type, sent: ago(days), policy_id: hex('alert 1'), alert_body: `{"message":"${name}"}` });
-const apiToken = (name, status, used, expires, issued) => ({ id: hex(`token ${name}`), name, status, last_used_on: used === null ? null : ago(used), expires_on: expires === null ? null : ahead(expires), issued_on: ago(issued), modified_on: ago(issued), policies: [{ id: hex(`grant ${name}`), effect: 'allow', permission_groups: [{ id: hex('zone read'), name: 'Zone Read' }], resources: { 'com.cloudflare.api.account.zone.*': '*' } }] });
-const plan = (n, id, public_name, state, price, frequency, days, zone) => ({ id: hex(`plan ${n}`), rate_plan: { id, public_name, currency: 'USD', scope: zone ? 'zone' : 'account', externally_managed: false, is_contract: false }, state, price, currency: 'USD', frequency, current_period_start: ago(20), current_period_end: ahead(days), ...(zone ? { zone } : {}) });
-const charge = (ServiceName, ChargeDescription, ConsumedQuantity, ConsumedUnit, BilledCost, days) => ({ ServiceName, ChargeDescription, ConsumedQuantity, ConsumedUnit, BilledCost, BillingCurrency: 'USD', ChargeCategory: 'Usage', ChargePeriodStart: ago(days), ChargePeriodEnd: ago(days - 1), BillingPeriodStart: ago(24) });
-const bill = (n, description, type, amount, status, days) => ({ id: hex(`bill ${n}`), action: 'subscription', type, description, amount, currency: 'USD', status, occurred_at: ago(days), invoice_id: `IN-${10_400 + n}`, ...(type === 'charge' ? { hosted_invoice_url: `https://invoices.example.com/IN-${10_400 + n}` } : {}) });
+const sent = (n, name, alert_type, description, mechanism, mechanism_type, days, policy, alert_body) => ({ id: hex(`sent ${n}`), name, alert_type, description, mechanism, mechanism_type, sent: ago(days), policy_id: hex(`alert ${policy}`), alert_body });
+const plan = (n, id, public_name, state, price, frequency, days, zone, component_values = []) => ({ id: hex(`plan ${n}`), rate_plan: { id, public_name, currency: 'USD', scope: zone ? 'zone' : 'account', externally_managed: false, is_contract: false }, state, price, currency: 'USD', frequency, component_values, current_period_start: ago(20), current_period_end: ahead(days), ...(zone ? { zone } : {}) });
+const part = (name, display_name, kind, value, included, price) => ({ name, display_name, kind, value, default: included, price });
+const bill = (n, description, type, amount, status, days) => ({ id: hex(`bill ${n}`), action: 'subscription', type, description, amount, amount_to_pay: status === 'unpaid' ? amount : 0, currency: 'USD', status, occurred_at: ago(days), invoice_id: `IN-${10_400 + n}`, ...(status === 'paid' ? { receipt_id: hex(`receipt ${n}`) } : {}), ...(type === 'charge' ? { hosted_invoice_url: `https://invoices.example.com/IN-${10_400 + n}` } : {}) });
 const registration = (domain_name, status, expires, auto_renew = true, locked = true) => ({ domain_name, status, auto_renew, locked, privacy_mode: 'redaction', created_at: ago(800), expires_at: ahead(expires) });
-const site = (n, zone_name, auto_install, days, host) => ({ site_tag: hex(`site ${n}`), site_token: hex(`site token ${n}`), auto_install, created: ago(days), snippet: `<script defer src="https://static.example.com/beacon.min.js" data-cf-beacon='{"token": "${hex(`site token ${n}`)}"}'></script>`, rules: host ? [{ id: uuid(`site rule ${n}`), host, paths: ['*'], inclusive: true, is_paused: false }] : [], ...(zone_name ? { ruleset: { id: uuid(`ruleset ${n}`), zone_name, zone_tag: COM, enabled: true } } : {}) });
+const site = (n, zone_name, auto_install, days, host, zone_tag = COM) => ({ site_tag: hex(`site ${n}`), site_token: hex(`site token ${n}`), auto_install, created: ago(days), snippet: `<script defer src="https://static.example.com/beacon.min.js" data-cf-beacon='{"token": "${hex(`site token ${n}`)}"}'></script>`, rules: host ? [{ id: uuid(`site rule ${n}`), host, paths: ['*'], inclusive: true, is_paused: false }] : [], ...(zone_name ? { ruleset: { id: uuid(`ruleset ${n}`), zone_name, zone_tag, enabled: true } } : {}) });
 
 /* ---------- One domain ---------- */
 
-const pack = (n, hosts, type, status, certificate_authority, expires) => ({ id: uuid(`pack ${n}`), hosts, type, status, certificate_authority, validation_method: 'txt', validity_days: 90, cloudflare_branding: false, certificates: expires === null ? [] : [{ id: hex(`cert ${n}`), hosts, issuer: 'Example CA', status: 'active', expires_on: ahead(expires), uploaded_on: ago(90 - expires > 0 ? 90 - expires : 1) }] });
+const pack = (n, hosts, type, status, certificate_authority, expires) => ({ id: uuid(`pack ${n}`), hosts, type, status, certificate_authority, validation_method: 'txt', validity_days: 90, cloudflare_branding: false, ...(expires === null ? { validation_records: hosts.map((h, i) => ({ status: 'pending', txt_name: `_acme-challenge.${h.replace('*.', '')}`, txt_value: `${uuid(`proof ${n} ${i}`)}_made-up` })), dcv_delegation_records: hosts.map((h) => ({ cname: `_acme-challenge.${h}`, cname_target: `${h}.${hex('delegation').slice(0, 16)}.dcv.cloudflare.com` })), validation_errors: [{ message: 'SERVFAIL looking up CAA for internal-reporting-dashboard.eu-west.example.com' }] } : {}), certificates: expires === null ? [] : [{ id: hex(`cert ${n}`), hosts, issuer: 'Example CA', status: 'active', expires_on: ahead(expires), uploaded_on: ago(90 - expires > 0 ? 90 - expires : 1) }] });
 const originCert = (n, hostnames, request_type, expires) => ({ id: String(1000 + n) + '3'.repeat(20), hostnames, request_type, requested_validity: 5475, expires_on: ahead(expires), certificate: PEM, csr: '' });
 const custom = (n, hosts, issuer, status, expires, extra = {}) => ({ id: hex(`custom ${n}`), hosts, issuer, status, bundle_method: 'ubiquitous', signature: 'ECDSAWithSHA256', expires_on: ahead(expires), uploaded_on: ago(40), modified_on: ago(40), priority: n, zone_id: COM, ...extra });
 const client = (n, common_name, status, issued, expires) => ({ id: uuid(`client ${n}`), common_name, status, issued_on: ago(issued), expires_on: ahead(expires), validity_days: issued + expires, organization: 'Acme Test Lab', country: 'LK', fingerprint_sha256: hex(`print ${n}`) + hex(`print2 ${n}`), certificate: PEM, certificate_authority: { id: uuid('ca'), name: 'Managed CA for account' } });
@@ -157,7 +158,7 @@ const script = (n, url, first, last, bad = false) => ({ id: hex(`script ${n}`), 
 const balancer = (n, name, pools, steering_policy, extra = {}) => ({ id: hex(`balancer ${n}`), name, description: '', enabled: true, proxied: true, ttl: 30, default_pools: pools.map((p) => POOL[p]), fallback_pool: POOL[pools.at(-1)], steering_policy, session_affinity: 'none', region_pools: {}, pop_pools: {}, ...on(150, 11), ...extra });
 const health = (n, name, address, type, status, failure_reason, extra = {}) => ({ id: hex(`health ${n}`), name, address, type, status, failure_reason, description: '', interval: 60, retries: 2, timeout: 5, suspended: false, consecutive_fails: 1, consecutive_successes: 1, check_regions: ['WNAM'], ...(type === 'TCP' ? { tcp_config: { method: 'connection_established', port: 22 } } : { http_config: { method: 'GET', path: '/health', port: 443, expected_codes: ['200'], follow_redirects: false, allow_insecure: false } }), ...on(80, 4), ...extra });
 const room = (n, name, host, path, total, perMinute, extra = {}) => ({ id: hex(`room ${n}`), name, host, path, total_active_users: total, new_users_per_minute: perMinute, session_duration: 5, description: '', suspended: false, queue_all: false, queueing_method: 'fifo', default_template_language: 'en-US', custom_page_html: '', ...on(60, 5), ...extra });
-const hostname = (n, name, status, ssl, method, days, custom_origin_server) => ({ id: uuid(`hostname ${n}`), hostname: name, status, created_at: ago(days), ssl: { id: uuid(`ssl ${n}`), type: 'dv', method, status: ssl, wildcard: false, certificate_authority: 'google', bundle_method: 'ubiquitous', settings: { min_tls_version: '1.2' } }, ...(custom_origin_server ? { custom_origin_server } : {}), ...(status === 'pending' ? { ownership_verification: { type: 'txt', name: `_cf-custom-hostname.${name}`, value: uuid(`proof ${n}`) } } : {}) });
+const hostname = (n, name, status, ssl, method, days, custom_origin_server) => ({ id: uuid(`hostname ${n}`), hostname: name, status, created_at: ago(days), ssl: { id: uuid(`ssl ${n}`), type: 'dv', method, status: ssl, wildcard: false, certificate_authority: 'google', bundle_method: 'ubiquitous', settings: { min_tls_version: '1.2', http2: 'on' }, ...(ssl === 'active' ? { issuer: 'Example CA', expires_on: ahead(61), hosts: [name] } : ssl === 'pending_validation' ? { validation_records: [{ status: 'pending', txt_name: `_acme-challenge.${name}`, txt_value: `${uuid(`token ${n}`)}_made-up` }], dcv_delegation_records: [{ cname: `_acme-challenge.${name}`, cname_target: `${name}.${hex('delegation').slice(0, 16)}.dcv.cloudflare.com` }], validation_errors: [{ message: `no TXT record found for _acme-challenge.${name}` }] } : {}) }, ...(custom_origin_server ? { custom_origin_server } : {}), ...(status === 'pending' ? { ownership_verification: { type: 'txt', name: `_cf-custom-hostname.${name}`, value: uuid(`proof ${n}`) }, ownership_verification_http: { http_url: `http://${name}/.well-known/cf-custom-hostname-challenge/${uuid(`hostname ${n}`)}`, http_body: uuid(`proof ${n}`) }, verification_errors: ['custom hostname does not CNAME to this zone.'] } : {}) });
 const spectrum = (n, name, protocol, origin_direct, days) => ({ id: hex(`spectrum ${n}`), dns: { type: 'CNAME', name }, protocol, origin_direct, ip_firewall: true, proxy_protocol: 'off', tls: 'off', traffic_type: 'direct', argo_smart_routing: false, edge_ips: { type: 'dynamic', connectivity: 'all' }, ...on(days + 30, days) });
 const asset = (name, description, size_bytes, days) => ({ name, description, url: `https://example.com/errors/${name.replace(/_/g, '-')}.html`, size_bytes, last_updated: ago(days) });
 const snippet = (snippet_name, created, changed) => ({ snippet_name, ...on(created, changed) });
@@ -291,6 +292,7 @@ export const SEEDS = {
     gateway('batch-summaries', 3, { rate_limiting_interval: 3600, rate_limiting_limit: 25_000 }),
     gateway('default', 402),
   ],
+  'mcp/portals': MCP_PORTALS, 'mcp/servers': MCP_SERVERS,
   'ai-gateway/custom-providers': [
     { id: uuid('provider ours'), name: 'Our own models', slug: 'our-models', base_url: 'https://models.example.com/v1', description: 'Runs on our own machines', enable: true, beta: false, position: 1, headers: '{"X-Team":"made-up-key"}', logo: 'PHN2Zy8+', created_at: ago(31), modified_at: ago(6) },
     { id: uuid('provider regional'), name: 'Regional provider for customers in Europe', slug: 'europe', base_url: 'https://api.provider.example', description: '', enable: false, beta: false, position: 2, created_at: ago(8), modified_at: ago(8) },
@@ -356,7 +358,7 @@ export const SEEDS = {
   ],
   'access/policies': POLICIES,
   'access/tags': TAGS.map((t, i) => ({ ...t, app_count: [2, 1, 0, 0][i] })),
-  'access/block-pages': PAGES.map(({ custom_html, ...p }) => ({ ...p, app_count: p.uid === PAGE.country ? 0 : 1 })),
+  'access/block-pages': PAGES.map((p) => ({ ...p, app_count: p.uid === PAGE.country ? 0 : 1 })),
   'access/groups': [
     group('Employees', [{ email_domain: { domain: 'example.com' } }], { is_default: [{ everyone: {} }] }),
     group('On-call engineers', [{ email: { email: 'ana@example.com' } }, { email: { email: 'noor@example.com' } }], { exclude: [{ email: { email: 'former@example.com' } }] }),
@@ -369,6 +371,10 @@ export const SEEDS = {
     token('partner', 'Partner integration that sends orders from the old warehouse', -14, 15),
     token('forever', 'Backup job', null, 6, { duration: 'forever' }),
     token('unused', 'Never used', 364, null),
+  ],
+  'access/certificates': [
+    { id: uuid('ca devices'), name: 'Company devices', fingerprint: 'MD5 Fingerprint=1E:80:0F:7A:FD:31:55:96:DE:D5:CB:E2:F0:91:F6:91', associated_hostnames: ['api.example.com', 'warehouse.example.com'], expires_on: ahead(410), ...dated(320, 20) },
+    { id: uuid('ca scanners'), name: 'Scanners in the old warehouse', fingerprint: 'MD5 Fingerprint=3C:11:70:A2:9B:5E:42:01:77:6D:0F:C8:55:E9:1A:B4', associated_hostnames: [], expires_on: ago(9), ...dated(740, 60) },
   ],
   'access/login-methods': [
     { id: uuid('idp pin'), name: '', type: 'onetimepin', config: {}, scim_config: { enabled: false } },
@@ -496,10 +502,11 @@ export const SEEDS = {
     insight(6, 'example.net', 'bot_fight_mode_not_enabled', 'configuration_suggestion', 'Low', 400),
   ],
   'load-balancing/pools': [
-    pool('eu', 'europe', [origin('fra-1', '203.0.113.10', { weight: 0.7, header: { Host: ['origin.example.com'] } }), origin('fra-2', '203.0.113.11', { weight: 0.3 }), origin('ams-1', '203.0.113.12', { enabled: false })], { description: 'Main servers', minimum_origins: 2, notification_email: 'ops@example.com' }),
+    pool('eu', 'europe', [origin('fra-1', '203.0.113.10', { weight: 0.7, header: { Host: ['origin.example.com'] } }), origin('fra-2', '203.0.113.11', { weight: 0.3 }), origin('ams-1', '203.0.113.12', { enabled: false })], { description: 'Main servers', notification_email: 'ops@example.com', check_regions: ['WEU', 'EEU', 'ENAM'] }),
     pool('us', 'north-america', [origin('iad-1', 'iad.origin.example.com')], { monitor: MONITOR.api }),
     pool('ap', 'asia-pacific-including-the-new-colombo-location', [origin('cmb-1', '2001:db8::21'), origin('sin-1', '198.51.100.21')], { description: 'Opens to visitors next month', enabled: false }),
     pool('old', 'maintenance', [origin('static-page', 'acme-docs.pages.example.com')], { monitor: null }),
+    pool('west', 'oregon', [origin('pdx-1', '192.0.2.31', { port: 8443 }), origin('pdx-2', '192.0.2.32', { port: 8443, weight: 0.5 })], { monitor: MONITOR.api, minimum_origins: 1, check_regions: ['WNAM'], origin_steering: { policy: 'least_outstanding_requests' } }),
   ],
   'load-balancing/monitors': [
     monitor('web', 'Home page', 'https'),
@@ -522,44 +529,34 @@ export const SEEDS = {
     alert(3, 'Weekly summary of everything that changed on any of our production domains', 'weekly_account_overview', '', { alert_interval: '24h' }),
     alert(4, 'Attack alerts', 'dos_attack_l7', 'Paused during the load test', { enabled: false }),
     alert(5, 'Usage above budget', 'billing_usage_alert', '', { filters: { limit: ['100000000'], product: ['worker_requests'] } }),
+    alert(6, 'More than in a normal month', 'billing_budget_alert', 'Look at Workers first', { filters: { total_spend_dollars: ['50'] }, mechanisms: { email: [{ id: 'billing@example.com' }], webhooks: [{ id: HOOK.chat }] } }),
+    alert(7, 'Far too much', 'billing_budget_alert', '', { filters: { total_spend_dollars: ['200'] }, enabled: false }),
   ],
   'notifications/webhooks': [
     { id: HOOK.chat, name: 'Team chat', type: 'slack', url: 'https://hooks.example.com/services/T000/B000/made-up', created_at: ago(200), last_success: ago(0.4), last_failure: null },
-    { id: HOOK.pager, name: 'On-call pager', type: 'generic', url: 'https://pager.example.net/v2/enqueue?team=platform&severity=critical&source=cloudflare', created_at: ago(90), last_success: ago(12), last_failure: ago(3) },
+    { id: HOOK.pager, name: 'On-call pager', type: 'generic', url: 'https://pager.example.net/v2/enqueue?team=platform&severity=critical&source=cloudflare', created_at: ago(90), last_success: ago(12), last_failure: ago(3), headers: [{ name: 'X-Team', value: 'platform', secret: false }, { name: 'Authorization', secret: true }] },
     { id: hex('hook test'), name: 'Test receiver', type: 'generic', url: 'https://test.example.org/hook', created_at: ago(1), last_success: null, last_failure: ago(1) },
     { id: hex('hook discord'), name: 'Community server', type: 'discord', url: 'https://discord.example.com/api/webhooks/1', created_at: ago(300), last_success: ago(290), last_failure: null },
   ],
   'notifications/history': [
-    sent(1, 'Origin is unreachable', 'load_balancing_health_alert', 'Pool europe is unhealthy', HOOK.pager, 'webhook', 0.2),
-    sent(2, 'Certificate problems', 'universal_ssl_event_type', 'Certificate for example.net was renewed', 'ops@example.com', 'email', 3),
-    sent(3, 'Weekly summary of everything that changed on any of our production domains', 'weekly_account_overview', '', 'ops@example.com', 'email', 6),
-    sent(4, 'Attack alerts', 'dos_attack_l7', 'An attack of 41,000 requests per second was stopped', 'security@example.com', 'email', 40),
-    sent(5, 'Certificate problems', 'universal_ssl_event_type', '', 'Team chat', 'webhook', 61),
+    sent(1, 'Origin is unreachable', 'load_balancing_health_alert', '', HOOK.pager, 'webhook', 0.2, 2, '{"name":"Origin is unreachable","text":"Pool europe is unhealthy.\\nServer eu-1 answered with 503.","data":{"pool":"europe"},"ts":1766640000}'),
+    sent(6, 'Origin is unreachable', 'load_balancing_health_alert', '', HOOK.pager, 'webhook', 0.21, 2, '{"name":"Origin is unreachable","text":"Pool europe is healthy again.","ts":1766639000}'),
+    sent(2, 'Certificate problems', 'universal_ssl_event_type', 'Someone has to act before visitors see an error', 'ops@example.com', 'email', 3, 1, '<html><head><title>Mail</title><style>p { margin: 0 }</style></head><body><h1>Certificate renewed</h1><p>The certificate for example.net &amp; *.example.net was renewed. It is valid for 90 days.</p><p>Nobody has to do anything.</p></body></html>'),
+    sent(3, 'Weekly summary of everything that changed on any of our production domains', 'weekly_account_overview', '', 'ops@example.com', 'email', 6, 3, 'Your domains answered 2.1 million requests this week, 4% more than in the week before. 68% of them came from the cache, and 312 threats were stopped.'),
+    sent(4, 'Attack alerts', 'dos_attack_l7', 'Paused during the load test', 'security@example.com', 'email', 40, 4, 'An attack of 41,000 requests per second on example.com was stopped after 90 seconds.'),
+    sent(5, 'Certificate problems', 'universal_ssl_event_type', '', HOOK.chat, 'webhook', 61, 1, ''),
   ],
-  'tokens/tokens': [
-    apiToken('Terraform', 'active', 0.02, 80, 285),
-    apiToken('Deploy Workers from the continuous integration server of the web team', 'active', 1.5, null, 130),
-    apiToken('Old backup script', 'expired', 390, -30, 760),
-    apiToken('Read-only dashboard', 'disabled', 45, 320, 45),
-    apiToken('Just created', 'active', null, 7, 0.01),
-  ],
+  'tokens/tokens': ACCOUNT_TOKENS,
   'billing/subscriptions': [
-    plan(1, 'pro', 'Pro Website', 'Paid', 25, 'monthly', 11, { id: COM, name: 'example.com' }),
+    plan(1, 'pro', 'Pro Website', 'Paid', 25, 'monthly', 11, { id: COM, name: 'example.com' }, [part('page_rules', 'Page rules', 'sum', 25, 20, 1), part('wildcard_dns', 'Proxied wildcards', 'enum', 1, 1, 0), part('waf', 'Managed rules', 'enum', 1, 1, 0), part('argo', 'Argo Smart Routing', 'usage', 0, 0, 0.1), part('polish', 'Polish', 'enum', 0, 0, 0)]),
     plan(2, 'workers_paid', 'Workers Paid', 'Paid', 5, 'monthly', 6),
     plan(3, 'advanced_certificate_manager', 'Advanced Certificate Manager', 'Trial', 0, 'monthly', 14, { id: COM, name: 'example.com' }),
     plan(4, 'load_balancing', 'Load Balancing', 'AwaitingPayment', 15, 'monthly', -2, { id: NET, name: 'example.net' }),
     plan(5, 'free', '', 'Provisioned', 0, 'yearly', 200, { id: ORG, name: 'example.org' }),
     plan(6, 'teams_standard', 'Zero Trust Standard', 'Cancelled', 84, 'yearly', 41),
   ],
-  'billing/usage': [
-    charge('Workers', 'Workers Standard requests above the included 10 million', 42_800_120, 'requests', 9.84, 1),
-    charge('Workers', 'Workers CPU time', 8_120_400, 'ms', 0.16, 1),
-    charge('R2', 'R2 storage', 412.6, 'GB-month', 6.19, 1),
-    charge('Stream', 'Minutes delivered', 1840, 'minutes', 1.84, 2),
-    charge('Images', 'Images delivered in every size, counted per unique transformation', 0, 'images', 0, 2),
-    charge('Argo Smart Routing', 'Data transfer', 91.2, 'GB', 9.12, 3),
-  ],
   'billing/bills': [
+    bill(7, 'Load Balancing for example.net', 'charge', 15, 'unpaid', 2),
     bill(6, 'Pro Website for example.com and Workers Paid', 'charge', 47.03, 'paid', 12),
     bill(5, 'Pro Website for example.com and Workers Paid', 'charge', 44.18, 'paid', 42),
     bill(4, 'Refund for Load Balancing, cancelled within the first week of the billing period', 'refund', -15, 'refunded', 55),
@@ -568,7 +565,8 @@ export const SEEDS = {
     bill(1, '', 'charge', 25, 'paid', 133),
   ],
   'registrar/registrar': [registration('example.com', 'active', 311), registration('example.net', 'active', 24, false), registration('example.org', 'transfer_pending', 140, true, false), registration('a-long-name-that-marketing-once-asked-for.example', 'expired', -9, false), registration('new-brand.example', 'registration_pending', 365), registration('lapsed.example', 'redemption_period', -38, false, false)],
-  'web-analytics/web-analytics': [site(1, 'example.com', true, 400), site(2, 'example.net', false, 120), site(3, '', false, 33, 'help.partner-with-a-long-name.example.org'), site(4, 'example.org', true, 2)],
+  'web-analytics/web-analytics': [site(1, 'example.com', true, 400), site(2, 'example.net', false, 120, undefined, NET), site(3, '', false, 33, 'help.partner-with-a-long-name.example.org'), site(4, 'example.org', true, 2, undefined, ORG)],
+  'web-analytics/web-analytics/child': [{ id: uuid('count rule 1'), host: 'example.com', paths: ['*'], inclusive: true, is_paused: false, priority: 1, created: ago(400) }, { id: uuid('count rule 2'), host: 'example.com', paths: ['/admin/*', '/internal/*'], inclusive: false, is_paused: false, priority: 2, created: ago(60) }, { id: uuid('count rule 3'), host: 'preview.example.com', paths: ['*'], inclusive: false, is_paused: true, priority: 3, created: ago(8) }],
   'logpush/logpush': [
     { id: 101, name: 'requests-to-r2', dataset: 'http_requests', enabled: true, destination_conf: 'r2://logs/http/{DATE}?account-id=made-up&access-key-id=made-up&secret-access-key=made-up-storage-key', destination_name: 'r2://logs/http/{DATE}', output_options: { field_names: ['ClientIP', 'ClientRequestHost', 'EdgeResponseStatus', 'EdgeStartTimestamp', 'RayID'], timestamp_format: 'rfc3339', sample_rate: 0.1, 'CVE-2021-44228': true, record_prefix: '{' }, max_upload_interval_seconds: 60, max_upload_bytes: 0, max_upload_records: null, last_complete: ago(0.003), last_error: null, error_message: null },
     { id: 102, name: '', dataset: 'firewall_events', enabled: false, destination_conf: 's3://example-logs/firewall?region=eu-west-1', destination_name: 's3://example-logs/firewall', last_complete: ago(60), last_error: ago(59), error_message: 'Access denied' },
@@ -624,6 +622,8 @@ export const SEEDS = {
     balancer(2, 'api.example.com', ['us', 'eu'], 'geo', { region_pools: { WEU: [POOL.eu], ENAM: [POOL.us] } }),
     balancer(3, 'uploads-for-large-files-from-partners.example.com', ['eu'], 'off', { proxied: false, enabled: false }),
     balancer(4, 'status.example.com', ['old'], 'random'),
+    balancer(5, 'shop.example.com', ['west', 'eu', 'us'], 'off', { description: 'Fails over from Oregon to Europe', fallback_pool: POOL.old, session_affinity: 'ip_cookie', session_affinity_ttl: 7200, session_affinity_attributes: { drain_duration: 600, samesite: 'Auto', secure: 'Auto', zero_downtime_failover: 'temporary' }, adaptive_routing: { failover_across_pools: true }, rules: [{ name: 'API to its own servers', condition: 'starts_with(http.request.uri.path, "/api/")', overrides: { default_pools: [POOL.us], session_affinity: 'none' }, priority: 0, disabled: false, terminates: true }, { name: 'Closed on public holidays', condition: 'http.request.uri.path eq "/orders"', fixed_response: { status_code: 503, content_type: 'text/plain', message_body: 'Orders are closed today.' }, priority: 1, disabled: true }] }),
+    balancer(6, 'app.example.com', ['eu', 'us'], 'random', { random_steering: { default_weight: 1, pool_weights: { [POOL.eu]: 0.75, [POOL.us]: 0.25 } } }),
   ],
   'balancing/health': [
     health(1, 'Web server', 'origin.example.com', 'HTTPS', 'healthy', ''),
@@ -643,6 +643,7 @@ export const SEEDS = {
     hostname(3, 'bookings.the-longest-hotel-name-in-the-region.example.org', 'active', 'pending_deployment', 'http', 1, 'eu.origin.example.com'),
     hostname(4, 'old.customer-three.example.net', 'moved', 'expired', 'email', 600),
     hostname(5, 'portal.customer-four.example.net', 'blocked', 'initializing', 'http', 9),
+    hostname(6, 'club.example.org', 'pending', 'pending_validation', 'txt', 0.1),
   ],
   'hostnames/spectrum': [spectrum(1, 'ssh.example.com', 'tcp/22', ['tcp://203.0.113.22:22'], 40), spectrum(2, 'game.example.com', 'udp/27015', ['udp://198.51.100.8:27015', 'udp://198.51.100.9:27015', 'udp://198.51.100.10:27015'], 3), spectrum(3, 'mqtt-devices-europe.example.com', 'tcp/8883', ['tcp://mqtt.example.net:8883'], 200), spectrum(4, 'mail.example.com', 'tcp/25-26', ['tcp://203.0.113.25:25-26'], 420)],
   'snippets/snippets': [snippet('add_security_headers', 200, 14), snippet('redirect_old_blog', 90, 90), snippet('ab_test_checkout_button_colour_for_returning_visitors', 12, 0.2), snippet('strip_tracking_parameters', 40, 33)],

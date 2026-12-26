@@ -83,7 +83,7 @@ export function Live({ name, deployment, actions }: { name: string; deployment?:
       if (id === undefined || m.id !== id) return;
       if (m.kind === 'open') setState('live');
       else if (m.kind === 'event') inbox.current = [...inbox.current, toEntry(m.event, nextId.current++)].slice(-MAX_EVENTS);
-      else {
+      else if (m.kind === 'closed') {
         setState(m.error ? 'failed' : 'stopped');
         setError(m.error ?? 'Cloudflare ended the session.');
       }

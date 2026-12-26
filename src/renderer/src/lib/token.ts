@@ -28,7 +28,7 @@ const LINK: [key: string, most: Access, covers: string[]][] = [
   ['access', 'edit', ['Access: Apps and Policies']],
   ['access_acct', 'edit', ['Access: Organizations, Identity Providers, and Groups']],
   ['access_custom_page', 'edit', ['Access: Custom Pages']],
-  ['teams', 'edit', ['Zero Trust', 'Access: Users', 'Access: Service Tokens', 'Access: Audit Logs']],
+  ['teams', 'edit', ['Zero Trust', 'Access: Users', 'Access: Service Tokens', 'Access: Audit Logs', 'Access: Mutual TLS Certificates', 'Access: SSH Auditing']],
   ['zone', 'edit', ['Zone']],
   ['zone_settings', 'edit', ['Zone Settings', 'Page Shield']],
   ['analytics', 'read', ['Analytics']],
@@ -91,7 +91,7 @@ export function permissionName(needs: string, level?: 'Read' | 'Edit'): string {
 }
 
 export interface ByHand {
-  scope: 'Account' | 'Zone';
+  scope: 'Account' | 'Zone' | 'User';
   name: string;
   access: 'Read' | 'Edit' | 'Admin' | 'Purge' | 'Edit and Run';
   uses: string[];
@@ -102,6 +102,8 @@ const OTHER: [ByHand['scope'], group: string, use: string, level?: Access][] = [
   ['Account', 'Workers AI', 'Workers AI'],
   ['Account', 'Workers Observability', 'Logs, traces and issues of Workers'],
   ['Account', 'Workers Observability', 'Logs of AI Gateway', 'read'],
+  ['Account', 'Workers Observability', 'Runs and conversations of AI agents'],
+  ['Account', 'MCP Portals', 'MCP portals'],
   ['Account', 'Workers Observability', 'Logs of containers', 'read'],
   ['Account', 'Secrets Store', 'Provider keys of AI Gateway'],
   ['Account', 'Workers AI', 'Names of models for AI Gateway', 'read'],
@@ -109,14 +111,19 @@ const OTHER: [ByHand['scope'], group: string, use: string, level?: Access][] = [
   ['Account', 'Workers R2 Data Catalog', 'Data catalog of R2 buckets'],
   ['Account', 'Connectivity Directory', 'Private services for Hyperdrive', 'read'],
   ['Account', 'Mass URL Redirects', 'Turning on lists of redirects'],
-  ['Account', 'Cloudflare Tunnel', 'Tunnels'],
+  ['Account', 'Cloudflare Tunnel', 'Tunnels, with their live logs, and private networks'],
   ['Account', 'Cloudflare One Connectors', 'Mesh nodes'],
+  ['Account', 'Access: Policy Test', 'Testing the policies of Access'],
   ['Account', 'Allow Request Tracer', 'Trace', 'read'],
   ['Account', 'URL Scanner', 'URL Scanner'],
   ['Account', 'Intel', 'Domain and IP lookup', 'read'],
   ['Account', 'Browser Run', 'Browser Run'],
   ['Account', 'Zero Trust: PII', 'Choosing Zero Trust logs in Logpush', 'read'],
+  ['Account', 'Zero Trust: PII', 'Names of people in the logs of Gateway', 'read'],
+  ['Account', 'Zero Trust Resilience', 'Disconnecting all devices in an emergency'],
   ['Account', 'Email Routing Addresses', 'Email routing'],
+  ['User', 'User Details', 'Your profile'],
+  ['User', 'Memberships', 'Your accounts and invitations'],
   ['Zone', 'Email Routing Rules', 'Email routing'],
   ['Zone', 'Bot Management', 'Bots'],
   ['Zone', 'Domain API Gateway', 'API Shield'],
@@ -125,7 +132,10 @@ const OTHER: [ByHand['scope'], group: string, use: string, level?: Access][] = [
   ['Zone', 'Managed headers', 'Managed headers'],
   ['Zone', 'Sanitize', 'URL normalization'],
   ['Zone', 'Zone WAF', 'Leaked passwords'],
+  ['Zone', 'Zone WAF', 'Blocking AI crawlers'],
   ['Zone', 'Zaraz', 'Zaraz'],
+  ['Zone', 'HTTP DDoS Managed Ruleset', 'DDoS protection'],
+  ['Zone', 'Cloud Connector', 'Cloud Connector rules'],
 ];
 
 const writes = (def: Resource) => !!(def.create || def.edit || def.remove || def.toggle || def.actions);
@@ -149,8 +159,8 @@ export function byHand(access: Access): ByHand[] {
   for (const def of Object.values(ZONE).flat()) product('Zone', def, def.title);
   // The link asks for these too, but with less access.
   add('Zone', 'Logs', access === 'edit' ? 'Logpush of a domain' : 'Logpush of a domain, which Cloudflare shows only with Edit', 'edit');
-  if (access === 'edit') add('Account', 'Billing', 'Only for spending limits here. With it, a token can also change what the account pays for, so leave it out if you do not need this.');
-  if (access === 'edit') add('Account', 'Account API Tokens', 'Only for revoking API tokens here. With it, a token can also create new tokens, so leave it out if you do not need this.');
+  if (access === 'edit') add('Account', 'Billing', 'Only for spending limits here, not for looking at costs. With it, a token can also change what the account pays for, so leave it out if you do not need this.');
+  if (access === 'edit') add('Account', 'Account API Tokens', 'Only for creating, changing and deleting API tokens here. Whoever has a token with it can make new ones, so leave it out if you do not need this.');
   else {
     add('Account', 'Logs', 'Logpush, which Cloudflare shows only with Edit', 'edit');
     add('Account', 'Workers Tail', 'Live logs of Workers');

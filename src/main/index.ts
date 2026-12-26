@@ -492,7 +492,7 @@ if (!app.requestSingleInstanceLock()) {
       const uploads = new Uploads({ client, send, token: () => token, tell: (upload) => tell('uploads:progress', upload) });
       return {
         client,
-        tails: new Tails(client, base === DEFAULT_BASE, (message) => tell('tail:message', message)),
+        tails: new Tails(client, base === DEFAULT_BASE, (message) => tell('tail:message', message), base === DEFAULT_BASE ? undefined : new URL(base).origin.replace(/^http/, 'ws')),
         uploads,
         downloads: new Downloads({ client, buckets: uploads.buckets, tell: (saving) => tell('downloads:progress', saving) }),
         moves: new Moves({ client, send, tell: (move) => tell('data:progress', move) }),

@@ -1,4 +1,4 @@
-import { Activity, AppWindow, AudioWaveform, BadgeCheck, BellRing, BookSearch, Boxes, BrainCircuit, Building2, Cable, CircuitBoard, Clapperboard, Container, CreditCard, Database, FileClock, FileText, Gauge, Globe, HardDrive, House, Image, Import, KeyRound, Laptop, Layers, Link2, ListChecks, ListTree, LockKeyhole, Mail, MailWarning, MonitorCheck, Network, PanelsTopLeft, Phone, Radar, RadioTower, ReceiptText, Route, Router, ScanSearch, ScrollText, SearchCheck, Server, ShieldAlert, ShieldCheck, SlidersHorizontal, Sparkles, Split, Terminal, UserCheck, Users, Vault, Waypoints, Workflow, type LucideIcon } from 'lucide-react';
+import { Activity, AppWindow, Bot, AudioWaveform, BadgeCheck, BellRing, BookSearch, Boxes, BrainCircuit, Building2, Cable, CircuitBoard, Clapperboard, Container, CreditCard, Database, FileClock, FileText, Gauge, Globe, HardDrive, House, Image, Import, KeyRound, Laptop, Layers, Link2, ListChecks, ListTree, LockKeyhole, Mail, MailWarning, MonitorCheck, Network, PanelsTopLeft, Phone, Radar, RadioTower, ReceiptText, Route, Router, ScanSearch, ScrollText, SearchCheck, Server, Settings2, ShieldAlert, ShieldCheck, ShieldEllipsis, SlidersHorizontal, Sparkles, Split, Terminal, UserCheck, Users, Vault, Waypoints, Workflow, Wrench, type LucideIcon } from 'lucide-react';
 
 /** Colour of the header artwork. Each area of Cloudflare has its own. */
 export type Tone = 'moss' | 'violet' | 'amber' | 'teal' | 'rose' | 'blue' | 'ember' | 'slate';
@@ -34,7 +34,7 @@ export const NAV: NavGroup[] = [
       { id: 'platforms', label: 'Platforms', icon: Building2, about: 'Workers that your own customers upload.' },
       { id: 'worker-domains', label: 'Custom domains', icon: Link2, about: 'Addresses that lead straight to a Worker.' },
       { id: 'email', label: 'Email sending', icon: Mail, about: 'Mail that your account sends.' },
-      { id: 'browser-run', label: 'Browser Run', icon: AppWindow },
+      { id: 'browser-run', label: 'Browser Run', icon: AppWindow, about: 'Browsers at Cloudflare that open pages, read websites and work for your programs.' },
     ],
   },
   {
@@ -54,6 +54,8 @@ export const NAV: NavGroup[] = [
     items: [
       { id: 'ai', label: 'Workers AI', icon: Sparkles },
       { id: 'ai-gateway', label: 'AI Gateway', icon: Split, about: 'Watch, cache and limit what your apps ask AI providers.' },
+      { id: 'agents', label: 'Agents', icon: Bot, about: 'What your AI agents did, what they said, and how many tokens they used.' },
+      { id: 'mcp', label: 'MCP portals', icon: Wrench, about: 'Tools for the AI programs of your people, behind one address and one sign-in.' },
       { id: 'vectorize', label: 'Vectorize', icon: BrainCircuit, about: 'Indexes that find similar things.' },
       { id: 'ai-search', label: 'AI Search', icon: SearchCheck, about: 'Answers from your own documents.' },
       { id: 'fine-tunes', label: 'Fine-tuned models', icon: SlidersHorizontal },
@@ -71,6 +73,7 @@ export const NAV: NavGroup[] = [
   {
     id: 'zero-trust', label: 'Zero Trust', tone: 'blue',
     items: [
+      { id: 'zero-trust', label: 'Overview', icon: ShieldEllipsis, about: 'Who came in, what was kept out, and what needs a look.' },
       { id: 'tunnels', label: 'Tunnels', icon: Cable },
       { id: 'mesh', label: 'Mesh nodes', icon: Server },
       { id: 'access', label: 'Access', icon: UserCheck, about: 'Who may open your apps.' },
@@ -103,6 +106,7 @@ export const NAV: NavGroup[] = [
       { id: 'notifications', label: 'Notifications', icon: BellRing, about: 'What Cloudflare tells you about, and where.' },
       { id: 'tokens', label: 'API tokens', icon: KeyRound, about: 'Keys that programs use instead of a password.' },
       { id: 'billing', label: 'Billing', icon: CreditCard, about: 'What you pay for, and how much of it you use.' },
+      { id: 'account', label: 'Account settings', icon: Settings2, about: 'The name and the safety of this account, and your own profile.' },
       { id: 'registrar', label: 'Registrar', icon: ReceiptText, about: 'Domains that you registered with Cloudflare.' },
       { id: 'network', label: 'Network', icon: Router, about: 'Connections and addresses of whole networks.' },
       { id: 'web-analytics', label: 'Web Analytics', icon: Activity, about: 'Visitors of your websites, measured without cookies.' },

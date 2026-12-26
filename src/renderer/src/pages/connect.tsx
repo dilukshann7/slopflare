@@ -146,7 +146,7 @@ function MorePermissions({ access, onClose }: { access: Access; onClose: () => v
         For these products, add the permission yourself: choose Add more in the token form. You can also edit a token later, and its value stays the same. A page that lacks a permission tells you its name.
       </p>
       <div className="perms">
-        {(['Account', 'Zone'] as const).map((scope) => (
+        {(['Account', 'Zone', 'User'] as const).map((scope) => (
           <section key={scope}>
             <h3>{scope}</h3>
             <dl>

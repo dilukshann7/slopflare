@@ -107,11 +107,11 @@ export function Tabs<T extends string>({ tabs, value, onChange }: { tabs: [T, st
   );
 }
 
-export function Segmented<T extends string>({ options, value, onChange, label }: { options: [T, string][]; value: T; onChange: (value: T) => void; label: string }) {
+export function Segmented<T extends string>({ options, value, onChange, label }: { options: [id: T, text: string, count?: number][]; value: T; onChange: (value: T) => void; label: string }) {
   return (
     <div className="segmented" role="group" aria-label={label}>
-      {options.map(([id, text]) => (
-        <button key={id} type="button" aria-pressed={id === value} onClick={() => onChange(id)}>
+      {options.map(([id, text, count]) => (
+        <button key={id} type="button" aria-pressed={id === value} aria-label={count ? text : undefined} title={count ? `${text}: ${count}` : undefined} data-count={count || undefined} onClick={() => onChange(id)}>
           {text}
         </button>
       ))}

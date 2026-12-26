@@ -1,5 +1,6 @@
 export type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
-export type Query = Record<string, string | number | boolean | undefined | null>;
+/** A list is sent as the same parameter several times. */
+export type Query = Record<string, string | number | boolean | undefined | null | string[]>;
 
 export interface ApiRequest {
   method?: Method;
@@ -344,10 +345,30 @@ export interface TailEvent {
   exceptions?: { name?: string; message?: string; stack?: string }[];
 }
 
-/** Whose live log is read: a Worker by its name, or the Functions of one deployment of a Pages project. */
-export type TailTarget = string | { project: string; deployment: string };
+/** One line that cloudflared writes into its log. */
+export interface TunnelLine {
+  time?: string;
+  level?: string;
+  message?: string;
+  /** What it is about: cloudflared itself, or requests of one kind. */
+  event?: string;
+  fields?: Record<string, unknown>;
+}
 
-export type TailMessage = { id: string } & ({ kind: 'event'; event: TailEvent } | { kind: 'open' } | { kind: 'closed'; error?: string });
+/** The live log of a tunnel, from one of the computers that run it. */
+export interface TunnelWatch {
+  tunnel: string;
+  connector?: string;
+  /** This level and everything more serious. */
+  level: 'debug' | 'info' | 'warn' | 'error';
+  /** Without it, everything. */
+  events?: ('cloudflared' | 'http' | 'tcp' | 'udp')[];
+}
+
+/** Whose live log is read: a Worker by its name, the Functions of one deployment of a Pages project, or a tunnel. */
+export type TailTarget = string | { project: string; deployment: string } | TunnelWatch;
+
+export type TailMessage = { id: string } & ({ kind: 'event'; event: TailEvent } | { kind: 'lines'; lines: TunnelLine[] } | { kind: 'open' } | { kind: 'closed'; error?: string });
 
 /** Where the app stands with its own new versions. */
 export interface UpdateState {
@@ -489,7 +510,7 @@ export interface Bridge {
   /** Asks where to save the text. Resolves to null if cancelled. */
   saveText(text: string, suggestedName: string): Promise<{ ok: boolean; path?: string; error?: string } | null>;
   tail: {
-    /** Starts streaming the live logs of a Worker or of a Pages deployment and resolves to an ID for `stop`. */
+    /** Starts streaming the live logs of a Worker, a Pages deployment or a tunnel and resolves to an ID for `stop`. */
     start(accountId: string, target: TailTarget): Promise<{ id?: string; /** Cloudflare sends nothing after this time, without closing the stream. */ expiresAt?: string; error?: string; status?: number }>;
     stop(id: string): Promise<void>;
     onMessage(cb: (m: TailMessage) => void): () => void;

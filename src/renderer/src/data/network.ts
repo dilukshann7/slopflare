@@ -1,6 +1,6 @@
 /** Products that few accounts have: whole networks and own IP addresses behind Cloudflare, and hostnames with special needs. */
 import { blockEntry, hostBody, routeBody, routeQuestion, siteBody, tunnelBody, tunnelQuestion } from '../lib/network.ts';
-import type { Field, Resource, Row } from '../lib/resource.ts';
+import type { Field, Form, Resource, Row } from '../lib/resource.ts';
 
 const MAGIC = 'Magic Transit';
 const BYOIP = 'IP Prefixes:';
@@ -132,10 +132,33 @@ const addressMaps: Resource = {
   child: mapAddresses,
 };
 
-const flow: Resource = {
-  id: 'flow', title: 'Flow rules', noun: 'rule', about: 'Network Flow reads data from your routers and warns you about attacks. It is free to set up in the dashboard.', path: 'mnm/rules', paging: 'none', key: 'id', name: 'name', needs: 'Magic Network Monitoring Config', offer: { title: 'Network Flow is not set up', text: 'Network Flow reads data from your routers and warns you about attacks. There is a free version for every account.' }, dashboard: 'networking-insights/analytics/network-analytics/flow-analytics',
-  columns: [{ label: 'Rule', path: 'name' }, { label: 'Networks', path: 'prefixes', as: 'list' }, { label: 'Warns about', path: 'type', labels: { threshold: 'A fixed limit', zscore: 'Unusual traffic', advanced_ddos: 'Known attacks' } }, { label: 'Bits/s', path: 'bandwidth_threshold', as: 'num' }, { label: 'Packets/s', path: 'packet_threshold', as: 'num' }, { label: 'Announces', path: 'automatic_advertisement', as: 'yesno' }],
+const flowBody = (body: Row, { row }: { row?: Row }): Row => {
+  if (body.name !== row?.name && !/^[\w.~-]{1,256}$/.test(body.name ?? '')) throw new Error('The name can have letters, numbers, dashes, dots and underscores, and no spaces.');
+  for (const [key, label] of [['bandwidth_threshold', 'Bits per second'], ['packet_threshold', 'Packets per second']]) if (body[key] !== undefined && !(body[key] >= 1)) throw new Error(`${label} must be 1 or more.`);
+  if (body.type === 'threshold' && body.bandwidth_threshold === undefined && body.packet_threshold === undefined) throw new Error('Enter a limit for bits or for packets.');
+  // Cloudflare wants an answer to this, also from accounts that cannot use it.
+  return { ...body, automatic_advertisement: body.automatic_advertisement ?? false };
 };
+const isType = (type: string) => (form: Form) => form.type === undefined || form.type === '' || form.type === type;
+const flow: Resource = {
+  id: 'flow', title: 'Flow rules', noun: 'rule', about: 'A rule warns you when your routers report too much or unusual traffic.', path: 'mnm/rules', paging: 'none', key: 'id', name: 'name', needs: 'Magic Network Monitoring Config', offer: { title: 'Network Flow is not set up', text: 'Network Flow reads data from your routers and warns you about attacks. There is a free version for every account.' }, dashboard: 'networking-insights/analytics/network-analytics/flow-analytics',
+  columns: [{ label: 'Rule', path: 'name' }, { label: 'Networks', path: 'prefixes', as: 'list' }, { label: 'Warns about', path: 'type', labels: { threshold: 'A fixed limit', zscore: 'Unusual traffic', advanced_ddos: 'Known attacks' } }, { label: 'Bits/s', path: 'bandwidth_threshold', as: 'num' }, { label: 'Packets/s', path: 'packet_threshold', as: 'num' }, { label: 'Announces', path: 'automatic_advertisement', as: 'yesno' }],
+  fields: [
+    { path: 'name', label: 'Name', placeholder: 'office-traffic', hint: 'Without spaces' },
+    { path: 'prefixes', label: 'Networks to watch', type: 'lines', placeholder: '203.0.113.0/24', hint: 'One per line' },
+    { path: 'type', label: 'Warn about', type: 'select', options: [['threshold', 'More than a fixed limit'], ['zscore', 'Unusual traffic'], ['advanced_ddos', 'Known attacks (needs Magic Transit)']], value: 'threshold', on: 'create' },
+    { path: 'bandwidth_threshold', label: 'Bits per second', type: 'number', optional: true, placeholder: '1000000000', when: isType('threshold') },
+    { path: 'packet_threshold', label: 'Packets per second', type: 'number', optional: true, placeholder: '50000', when: isType('threshold') },
+    { path: 'duration', label: 'For at least', type: 'select', options: [['1m', '1 minute'], ['5m', '5 minutes'], ['10m', '10 minutes'], ['15m', '15 minutes'], ['20m', '20 minutes'], ['30m', '30 minutes'], ['45m', '45 minutes'], ['60m', '1 hour']], value: '1m', optional: true, when: isType('threshold') },
+    { path: 'zscore_target', label: 'Look at', type: 'select', options: [['bits', 'Bits'], ['packets', 'Packets']], value: 'bits', optional: true, when: isType('zscore') },
+    { path: 'zscore_sensitivity', label: 'Sensitivity', type: 'select', options: [['low', 'Low'], ['medium', 'Medium'], ['high', 'High']], value: 'low', optional: true, when: isType('zscore') },
+    { path: 'automatic_advertisement', label: 'Announce these networks when the rule fires', type: 'switch', hint: 'Only with Magic Transit: Cloudflare then takes over the traffic and filters it.' },
+  ],
+  create: { prepare: flowBody, note: 'To hear about it, also add a notification for Network Flow.', confirm: (body) => announces(body) },
+  edit: { method: 'PATCH', keep: ['automatic_advertisement', 'bandwidth_threshold', 'duration', 'name', 'packet_threshold', 'prefix_match', 'prefixes', 'type', 'zscore_sensitivity', 'zscore_target'], prepare: flowBody, confirm: (body, row) => (row?.automatic_advertisement ? undefined : announces(body)) },
+  remove: { warning: 'You are no longer warned about these networks. The data of your routers is still collected.' },
+};
+const announces = (body: Row) => (body.automatic_advertisement ? `When this rule fires, Cloudflare announces ${(body.prefixes ?? []).join(', ')} to the whole internet by itself, and all traffic for these addresses comes to Cloudflare. Without working tunnels, everything behind them is offline then.` : undefined);
 
 export const network: Resource[] = [gre, ipsec, staticRoutes, sites, firewallRules, captures, prefixes, addressMaps, flow];
 
@@ -200,6 +223,6 @@ export const web3: Resource = {
 export const specialHostnames: Resource[] = [regional, web3];
 
 export const cloudConnector: Resource = {
-  id: 'cloud-connector', title: 'Cloud Connector rules', noun: 'rule', about: 'Cloud Connector rules send some requests to a storage service instead of your server. Add them in the dashboard.', path: 'cloud_connector/rules', scope: 'zone', paging: 'none', missing: true, key: 'id', name: 'description', needs: 'Cloud Connector', dashboard: 'rules/cloud-connector',
+  id: 'cloud-connector', title: 'Cloud Connector rules', noun: 'rule', about: 'Cloud Connector rules send some requests to a storage service instead of your server.', path: 'cloud_connector/rules', scope: 'zone', paging: 'none', missing: true, key: 'id', name: 'description', needs: 'Cloud Connector', dashboard: 'rules/cloud-connector',
   columns: [{ label: 'Rule', path: 'description', or: 'id' }, { label: 'Sends to', path: 'provider', labels: { aws_s3: 'Amazon S3', cloudflare_r2: 'Cloudflare R2', gcp_storage: 'Google Cloud Storage', azure_storage: 'Azure Blob Storage', oci_storage: 'Oracle Cloud' }, note: (r) => r.parameters?.host }, { label: 'For requests that match', path: 'expression', as: 'mono' }, { label: 'On', path: 'enabled', as: 'yesno' }],
 };

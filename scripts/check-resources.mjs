@@ -97,7 +97,7 @@ function check(r, scope, label = r.id) {
     for (const p of [f.from.value, f.from.label]) if (!f.from.grouped && has(choices, p) === 'no') bad(`choices of "${f.path}" have no "${p}"`);
   }
   if (r.child) for (const kind of r.id === 'lists' ? ['ip', 'hostname', 'asn', 'redirect'] : ['']) {
-    const child = r.child({ id: '{}', name: '{}', queue_id: '{}', uid: '{}', namespace_name: '{}', kind });
+    const child = r.child({ id: '{}', name: '{}', queue_id: '{}', uid: '{}', namespace_name: '{}', ruleset: { id: '{}' }, kind });
     check({ ...child, scope: r.scope }, scope, `${label} > ${child.id}${kind && ` (${kind})`}`);
   }
 }

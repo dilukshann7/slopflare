@@ -107,7 +107,12 @@ function result(s, daysAgo) {
     meta: { processors: { phishing: { data: s.malicious ? ['Credential Harvester'] : [] }, domainCategories: { data: s.failed ? [] : [{ name: 'Business', isPrimary: true }, { name: 'Shopping', isPrimary: false }] }, radarRank: { data: s.url === 'https://example.com/' ? [{ hostname: host, bucket: '50000', rank: 41_233 }] : [] }, wappa: { data: s.failed ? [] : [{ app: 'nginx', categories: [{ name: 'Web servers', priority: 8 }], confidenceTotal: 100 }, { app: 'React', categories: [{ name: 'JavaScript frameworks', priority: 8 }], confidenceTotal: 100 }, { app: 'HTTP/3', categories: [{ name: 'Miscellaneous', priority: 10 }], confidenceTotal: 100 }] } } },
     stats: { domainStats: names.map((domain) => { const own = requests.filter((r) => r.request.request.url.includes(`//${domain}/`)); return { domain, count: own.length, size: own.reduce((n, r) => n + r.response.size, 0), encodedSize: 1, countries: [...new Set(own.map((r) => r.response.geoip.country))], ips: [...new Set(own.map((r) => r.response.response.remoteIPAddress))], initiators: [], index: 0, redirects: 0 }; }) },
     lists: { domains: names, certificates: names.map((subjectName, i) => ({ subjectName, issuer: 'Example Trust CA', validFrom: at - 20 * 86_400, validTo: i === 1 ? at - 3 * 86_400 : at + 70 * 86_400 })), ips: [], urls: [] },
-    data: { requests, cookies: [{ name: 'sid', value: 'must-not-be-kept' }], console: [], links: [], globals: [], performance: [] },
+    data: {
+      requests, cookies: [{ name: 'sid', value: 'must-not-be-kept', domain: host, path: '/', session: true, secure: true, httpOnly: true, size: 41, expires: -1 }, { name: '_tracker_visitor', value: 'must-not-be-kept', domain: '.cdn.example.net', path: '/', session: false, secure: false, httpOnly: false, size: 64, expires: at + 400 * 86_400 }],
+      console: s.failed ? [] : [{ message: { level: 'error', source: 'network', text: 'Failed to load resource: the server responded with a status of 404 ()', url: 'https://cdn.example.net/library/part-7.js' } }, { message: { level: 'log', source: 'console-api', text: 'Shop ready', url: `https://${host}/assets/app.js` } }],
+      links: s.failed ? [] : [{ href: `https://${host}/`, text: 'Home' }, { href: 'https://partner.example.org/offer?from=shop', text: '' }, { href: `https://${host}/imprint`, text: 'Imprint' }], globals: s.failed ? [] : [{ prop: 'dataLayer', type: 'object' }, { prop: 'shop', type: 'object' }],
+      performance: s.failed ? [] : [{ name: 'first-paint', entryType: 'paint', startTime: 402, duration: 0 }, { name: 'first-contentful-paint', entryType: 'paint', startTime: 418.2, duration: 0 }],
+    },
     scanner: { colo: 'FRA', country: 'DE' },
   };
 }
@@ -198,6 +203,12 @@ export default async function ({ is, A, Z, q, body, db, ok, fail, bytes, send, h
       const found = db.scans.filter((s) => (query.includes('apikey:me') ? s.mine : s.mine || s.visibility === 'public') && (!query.includes('malicious:true') || s.malicious) && (!host || new URL(s.url).hostname.endsWith(host)) && (!url || s.url === url));
       send(200, { results: found.slice(0, Number(q.get('size') ?? 100)).map((s) => ({ _id: s.uuid, task: { uuid: s.uuid, url: s.url, time: s.time, visibility: s.visibility }, page: { url: s.final ?? s.url, country: s.failed ? '' : s.country, ip: '203.0.113.10', asn: 'AS64500' }, stats: { requests: s.failed ? 0 : 16, uniqIPs: 3, uniqCountries: 2, dataLength: 676_140 }, verdicts: { malicious: s.malicious }, result: `https://radar.cloudflare.com/scan/${s.uuid}` })) });
       return true;
+    }
+    if ((m = is(`GET ${A}/urlscanner/v2/(har|dom)/([\\w-]+)`))) {
+      const s = db.scans.find((x) => x.uuid === m[3]);
+      if (!s || s.failed) return problem(404, 'Scan not found.', 'There is nothing for this ID.');
+      if (m[2] === 'har') return send(200, { log: { version: '1.2', creator: { name: 'URL Scanner', version: '1' }, entries: [] } }), true;
+      return bytes(`<!DOCTYPE html>\n<html lang="en">\n<head><title>${s.title}</title></head>\n<body>\n  <h1>${s.title}</h1>\n  <script src="/assets/app.js"></script>\n</body>\n</html>\n`, 'text/plain'), true;
     }
     if ((m = is(`GET ${A}/urlscanner/v2/(result|screenshots)/([\\w-]+)(\\.png)?`))) {
       const s = db.scans.find((x) => x.uuid === m[3]);

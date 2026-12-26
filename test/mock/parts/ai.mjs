@@ -135,11 +135,6 @@ export default async function ({ is, A, q, body, raw, headers, db, ok, fail, pag
   }
   if (state.zeroTrust === false && is(`GET ${A}/access/organizations`)) { fail(403, 9999, 'access.api.error.not_enabled: Access is not enabled. Visit the Access dashboard at https://one.dash.cloudflare.com and click the \'Enable Access\' button.'); return true; }
   if (state.zeroTrust === false && is(`GET ${A}/access/.*`)) { fail(403, 9999, 'access.api.error.not_enabled: Access is not enabled.'); return true; }
-  if ((m = is(`PUT ${A}/security-center/insights/([\\w-]+)/dismiss`))) { const rows = db.products.get('security-center/insights') ?? [], at = rows.findIndex((r) => r.id === m[2]); if (at >= 0) rows.splice(at, 1); ok(null); return true; }
-  if (is(`GET ${A}/security-center/insights/severity`)) {
-    const open = db.products.get('security-center/insights') ?? SEEDS['insights/insights'] ?? [];
-    ok(['low', 'critical', 'moderate'].map((value) => ({ value, count: open.filter((i) => String(i.severity).toLowerCase() === value && !i.dismissed).length }))); return true;
-  }
   const scans = (state.scans ??= [{ scan_id: hex(50), started_at: daysAgo(0.6), status: 'completed' }]);
   if (is(`GET ${A}/security-center/insights/scans`)) { ok({ scans, quota: { used: scans.length, available: 5 - scans.length } }); return true; }
   if (is(`POST ${A}/security-center/insights/scans`)) { scans.unshift({ scan_id: hex(51), started_at: daysAgo(0), status: 'in_progress' }); ok({ scan_id: hex(51) }); return true; }
