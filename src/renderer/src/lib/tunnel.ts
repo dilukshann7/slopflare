@@ -154,8 +154,10 @@ export function removeRule(config: TunnelConfig | null | undefined, rule: Rule):
   return join(config, rules.toSpliced(find(rules, rule), 1));
 }
 
-export function changeFallback(config: TunnelConfig | null | undefined, service: string): TunnelConfig {
+/** `seen` is what the final rule did when somebody looked at it. */
+export function changeFallback(config: TunnelConfig | null | undefined, service: string, seen: string): TunnelConfig {
   const { rules, last } = split(config);
+  if ((last ?? FALLBACK).service !== seen) throw new ConfigChanged();
   return { ...config, ingress: [...rules, { ...last, service }] };
 }
 

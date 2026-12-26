@@ -397,12 +397,12 @@ const Console = ({ scan }: { scan: Scan }) => (
   </>
 );
 
-/** The page as the browser had it in the end. It is only text here, so nothing of it runs. */
+/** The page as the browser had it in the end. It is only text here and in a saved file, so nothing of it runs. */
 function Source({ scan, base }: { scan: Scan; base: string }) {
   const query = useApi(['url-scan-source', scan.id], async () => {
     const res = await bridge.request({ path: `${base}/dom/${enc(scan.id)}`, raw: true });
     if (!res.ok) throw new CfError(scanErrors(res), res.status);
     return res.text ?? '';
   });
-  return <Card title="Page source" pad><Async query={query} rows={6} needs={`${NEEDS} Read`}>{(text) => (text ? <LongText text={text} label="Page source" file={`scan-${scan.id.slice(0, 8)}`} ending=".html" /> : <p className="muted">Cloudflare has no source of this page.</p>)}</Async></Card>;
+  return <Card title="Page source" pad><Async query={query} rows={6} needs={`${NEEDS} Read`}>{(text) => (text ? <LongText text={text} label="Page source" file={`scan-${scan.id.slice(0, 8)}`} /> : <p className="muted">Cloudflare has no source of this page.</p>)}</Async></Card>;
 }

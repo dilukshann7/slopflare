@@ -4,6 +4,7 @@ import type { TailMessage } from '../../../shared/types';
 import { useAccount } from '../lib/account';
 import { bridge } from '../lib/api';
 import { num } from '../lib/format';
+import { lineTime } from '../lib/observability';
 import { permissionName } from '../lib/token';
 import { platform, type Connector, type TunnelInfo } from '../lib/tunnel';
 import { addEntries, helpFor, isBad, KINDS, kindName, LEVELS, matches, MOST, toEntry, toFile, type Kind, type Level, type LogEntry } from '../lib/tunnel-log';
@@ -147,7 +148,6 @@ export function TunnelLogs({ tunnel, connectors }: { tunnel: TunnelInfo; connect
   );
 }
 
-const time = (t: number) => new Date(t).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 const TONE: Record<string, [status: string, label: string]> = { debug: ['inactive', 'Debug'], info: ['inactive', 'Info'], warn: ['warning', 'Warning'], error: ['error', 'Error'], fatal: ['error', 'Fatal'] };
 
 const Row = memo(function Row({ entry: e }: { entry: LogEntry }) {
@@ -156,7 +156,7 @@ const Row = memo(function Row({ entry: e }: { entry: LogEntry }) {
     <div className="wk-log-item">
       <button className="wk-log-row" aria-expanded={open} onClick={() => setOpen(!open)}>
         <ChevronRight size={14} />
-        <time>{time(e.time)}</time>
+        <time>{lineTime(e.time)}</time>
         <span><Badge status={status} label={label} /></span>
         <span className="tag plain">{kindName(e.kind)}</span>
         <span className="what"><span>{e.text || 'No message'}</span>{e.problem && <small className={isBad(e) ? 'bad' : ''}>{e.problem}</small>}{e.from && <small>{e.from}</small>}</span>

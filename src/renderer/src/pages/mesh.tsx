@@ -2,6 +2,7 @@ import { ArrowUpRight, Copy, Eye, EyeOff, LoaderCircle, Pencil, Plus, Trash2, Tr
 import { useRef, useState } from 'react';
 import { useAccount } from '../lib/account';
 import { bridge, call, CfError, copy, enc, explain, get, getAll, useAction, useApi } from '../lib/api';
+import { patch } from '../lib/careful';
 import { ago, dash, dateTime, num } from '../lib/format';
 import { leave } from '../lib/leave';
 import { connectCommand, FORWARD, INSTALL, LINUXES, nodeProblem, readToken, ROLE, STATE, type Linux, type MeshHost, type MeshNode } from '../lib/mesh';
@@ -86,7 +87,7 @@ function NameDialog({ node: given, others, onClose }: { node?: MeshNode; others:
   const [attempt, setAttempt] = useState(0);
   const path = `/accounts/${account.id}/warp_connector`;
   const save = useAction(async () => {
-    if (node) await call({ method: 'PATCH', path: `${path}/${enc(node.id)}`, body: { name: name.trim() } });
+    if (node) await patch(`${path}/${enc(node.id)}`, node, { name: name.trim() }, 'node');
     else {
       made.current = (await call<MeshNode>({ method: 'POST', path, body: { name: name.trim(), ...(ha ? { ha } : {}) } })).result?.id;
     }

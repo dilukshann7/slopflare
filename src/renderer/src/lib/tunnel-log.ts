@@ -30,7 +30,8 @@ export function toEntry(line: TunnelLine, id: number, from?: string, now = Date.
   return {
     id, from, line,
     time: Date.parse(line.time ?? '') || now,
-    level: line.level || 'info',
+    // cloudflared leaves out what is zero in its own counting: the level debug, and its own events.
+    level: line.level || 'debug',
     kind: line.event || 'cloudflared',
     text: line.message || '',
     problem: error === undefined || error === null || error === '' ? undefined : inText(error),

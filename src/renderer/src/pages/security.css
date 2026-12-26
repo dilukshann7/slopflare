@@ -1,7 +1,7 @@
 /* Tunnels, Turnstile, lists of rules, insights and scans. */
 .tn-choose { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 14px 12px 20px; }
 .tn-choose select { width: auto; min-width: 170px; }
-.tn-log > .wk-log-head, .tn-log .wk-log-row { grid-template-columns: 18px 68px 92px 92px minmax(0, 1fr); }
+.tn-log > .wk-log-head, .tn-log .wk-log-row { grid-template-columns: 18px 84px 92px 92px minmax(0, 1fr); }
 .tn-settings { display: flex; flex-direction: column; gap: 14px; }
 .tn-field { display: grid; grid-template-columns: minmax(0, 1fr) 220px; align-items: center; gap: 4px 20px; padding-bottom: 14px; border-bottom: 1px solid var(--line); }
 .tn-field:last-child { padding-bottom: 0; border-bottom: 0; }

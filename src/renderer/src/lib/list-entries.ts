@@ -61,9 +61,10 @@ export function redirectProblem(r: Redirect): string | null {
   const from = sourceProblem(r.source_url);
   if (from) return from;
   if (!/^[a-z][a-z\d+.-]*:/i.test(r.target_url) || /\s/.test(r.target_url) || !URL.canParse(r.target_url)) return 'The address to redirect to has to be complete, such as https://example.com/new.';
-  if (r.preserve_query_string && r.target_url.includes('?')) return 'The query string of the visitor would replace the one in the new address. Keep only one of them.';
   return r.status_code === undefined || [301, 302, 307, 308].includes(r.status_code) ? null : 'The status code has to be 301, 302, 307 or 308.';
 }
+/** Cloudflare takes such a redirect, but a part of the new address does nothing. */
+export const losesQuery = (r: Redirect) => !!r.preserve_query_string && r.target_url.includes('?');
 export function entryProblem(kind: Kind, e: Entry): string | null {
   if (kind === 'ip') return addressProblem(e.ip ?? '');
   if (kind === 'asn') return Number.isInteger(e.asn) && e.asn! > 0 && e.asn! < 2 ** 32 ? null : 'This is no number of a network.';
@@ -127,6 +128,37 @@ export const writeMany = (kind: Kind, list: Entry[]): string => list.map((e) => 
   const r = e.redirect!, flag = (on?: boolean) => (on ? 'TRUE' : 'FALSE');
   return [r.source_url, r.target_url, String(r.status_code ?? 301), flag(r.preserve_query_string), flag(r.include_subdomains), flag(r.subpath_matching), flag(r.subpath_matching && r.preserve_path_suffix !== false)].map(quote).join(',');
 }).join('\r\n') + (list.length ? '\r\n' : '');
+
+/** Every digit, because 12,345 deleted entries are not 12.3K. */
+export const exact = (n: number) => n.toLocaleString('en-US');
+/** What a saved file has no place for, as a sentence, or null. */
+export function notInFile(kind: Kind, list: Entry[]): string | null {
+  const many = list.filter((e) => (kind === 'redirect' ? e.comment?.trim() : e.hostname?.exclude_exact_hostname === false)).length, one = many === 1;
+  if (!many) return null;
+  return kind === 'redirect' ? `The file has no place for comments, and ${one ? 'one redirect has' : `${exact(many)} redirects have`} one.` : `The file cannot say that ${one ? 'one wildcard counts' : `${exact(many)} wildcards count`} for the domain itself too.`;
+}
+
+const plain = (kind: Kind, e: Entry) => { const r = e.redirect; return JSON.stringify([keyOf(kind, e), e.comment?.trim() ?? '', e.hostname?.exclude_exact_hostname !== false, r && [r.target_url, r.status_code ?? 301, !!r.preserve_query_string, !!r.include_subdomains, !!r.subpath_matching, !!r.subpath_matching && r.preserve_path_suffix !== false]]); };
+export interface Merged { entries: Entry[]; /** How many of them are in the list already. */ known: number; /** How many of those get other values. */ changed: number; /** Entries of the list that the text does not have. */ gone: number }
+/** What was entered together with what is in the list. An entry that is there keeps what its line does not mention: a comment, and whether a wildcard counts for the domain itself too. */
+export function merge(kind: Kind, entries: Entry[], now: Entry[]): Merged {
+  const old = new Map(now.map((e) => [keyOf(kind, e), e])), out: Merged = { entries: [], known: 0, changed: 0, gone: 0 };
+  for (const e of entries) {
+    const before = old.get(keyOf(kind, e)), comment = e.comment ?? before?.comment, apex = before?.hostname?.exclude_exact_hostname;
+    const next = before ? { ...e, ...(comment && { comment }), ...(e.hostname && apex !== undefined && { hostname: { ...e.hostname, exclude_exact_hostname: apex } }) } : e;
+    if (before) out.known++;
+    if (before && plain(kind, before) !== plain(kind, next)) out.changed++;
+    out.entries.push(next);
+  }
+  return { ...out, gone: old.size - out.known };
+}
+/** What to ask before many entries are sent. Null if nothing that is there changes. */
+export function manyQuestion(how: 'add' | 'replace', kind: Kind, name: string, { entries, changed, gone }: Merged, used: boolean): { title: string; body: string; action: string; safe?: boolean } | null {
+  const n = (count: number, one: string, many: string) => `${exact(count)} ${count === 1 ? one : many}`;
+  const others = `What you entered replaces ${kind === 'redirect' ? `${changed === 1 ? 'its' : 'their'} old target and options` : `${changed === 1 ? 'its comment' : 'their comments'}`}.`;
+  if (how === 'add') return changed ? { title: `Change ${n(changed, 'entry that is', 'entries that are')} in the list already?`, body: others, action: 'Add and change', safe: true } : null;
+  return { title: `Replace everything in ${name}?`, body: `The list then has only the ${n(entries.length, 'entry', 'entries')} from your text. ${gone ? `${n(gone, 'other is', 'others are')} deleted` : 'None is lost'}.${changed ? ` ${n(changed, 'entry gets', 'entries get')} other values.` : ''}${used ? ' Rules that use the list follow at once.' : ''}${gone || changed ? ' Export the list first if you may need it again.' : ''}`, action: 'Replace list' };
+}
 
 /* ---------- Requests ---------- */
 

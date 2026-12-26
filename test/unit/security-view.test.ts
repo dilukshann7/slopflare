@@ -133,7 +133,7 @@ describe('Turnstile', () => {
 describe('insights and lists', () => {
   it('counts the insights of the account by severity and problem', async () => {
     const words = await clean('section', { page: 'insights' });
-    has(words, ['Mistakes in the setup of your domains', 'left today for the whole account', 'All 6 Critical 2 Moderate 2 Low 2', 'All problems', 'Dangling A record (1)', 'old-portal.example.net', 'All domains']);
+    has(words, ['Mistakes in the setup of your domains', 'left in 24 hours for the whole account', 'All 6 Critical 2 Moderate 2 Low 2', 'All problems', 'Dangling A record (1)', 'old-portal.example.net', 'All domains']);
     mock.db.security = { insights: 'none' };
     expect(await clean('section', { page: 'insights' })).toContain('It found none that is open');
   });

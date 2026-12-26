@@ -63,6 +63,8 @@ const LINES = [
   { level: 'debug', event: 'udp', message: 'New UDP session', fields: { dest: '10.0.0.53:53', sessionID: uuid('udp') } },
 ];
 const ORDER = ['debug', 'info', 'warn', 'error'];
+/** The program leaves out the level debug and the event cloudflared, because both are 0 inside it. */
+const sent = ({ level, event, ...line }) => ({ time: new Date().toISOString(), ...(level !== 'debug' && { level }), ...(event !== 'cloudflared' && { event }), ...line });
 
 export function upgrade(req, socket, db) {
   const url = new URL(req.url, 'http://x');
@@ -78,7 +80,7 @@ export function upgrade(req, socket, db) {
   const start = ({ filters = {} }) => {
     if (db.security?.log === 'busy') return close(4002);
     const wanted = LINES.filter((l) => ORDER.indexOf(l.level) >= ORDER.indexOf(filters.level ?? 'debug') && (!filters.events?.length || filters.events.includes(l.event)));
-    const next = () => { if (wanted.length && db.security?.log !== 'silent') socket.write(frame(Buffer.from(JSON.stringify({ type: 'logs', logs: [{ time: new Date().toISOString(), ...wanted[n++ % wanted.length] }] })))); };
+    const next = () => { if (wanted.length && db.security?.log !== 'silent') socket.write(frame(Buffer.from(JSON.stringify({ type: 'logs', logs: [sent(wanted[n++ % wanted.length])] })))); };
     for (let i = 0; i < wanted.length; i++) next();
     timer = setInterval(next, 1500);
   };
@@ -206,6 +208,10 @@ function lists({ is, A, q, body, method, db, ok, fail, send }) {
     if (op.run) { op.error = op.run(); op.run = undefined; }
     return ok({ id: m[2], status: op.error ? 'failed' : 'completed', completed: new Date().toISOString(), ...(op.error && { error: op.error }) }), true;
   }
+  if ((m = is(`GET ${A}/rules/lists/(\\w+)/items/(\\w+)`))) {
+    const list = rowsOf(db, 'rules/lists', 'firewall/lists').find((l) => l.id === m[2]), entry = list && entriesOf(db, list).find((e) => e.id === m[3]);
+    return entry ? ok(entry) : fail(404, 10_004, 'could not find item'), true;
+  }
   if (!(m = is(`\\w+ ${A}/rules/lists/(\\w+)/items`))) return false;
   const list = rowsOf(db, 'rules/lists', 'firewall/lists').find((l) => l.id === m[2]);
   if (!list) return fail(404, 10_001, 'could not find list'), true;
@@ -221,7 +227,7 @@ function lists({ is, A, q, body, method, db, ok, fail, send }) {
   const id = md5(`operation ${ops.size}`), stamp = new Date().toISOString();
   ops.set(id, { left: 2, run: () => {
     if (db.security?.lists === 'failed') return 'duplicate of an item in another list';
-    const fresh = (method === 'DELETE' ? [] : body).map((e, i) => ({ id: md5(`${id} ${i}`), created_on: stamp, modified_on: stamp, ...e, ...(e.redirect && { redirect: { status_code: 301, include_subdomains: false, preserve_path_suffix: true, preserve_query_string: false, subpath_matching: false, ...e.redirect } }) }));
+    const fresh = (method === 'DELETE' ? [] : body).map((e, i) => ({ id: md5(`${id} ${i}`), created_on: stamp, modified_on: stamp, ...e, ...(e.redirect && { redirect: { status_code: 301, include_subdomains: false, preserve_path_suffix: true, preserve_query_string: false, subpath_matching: false, ...e.redirect } }), ...(e.hostname?.url_hostname.startsWith('*.') && { hostname: { exclude_exact_hostname: true, ...e.hostname } }) }));
     const names = new Set(fresh.map(name)), gone = new Set((body.items ?? []).map((i) => i.id)), next = method === 'PUT' ? fresh : method === 'DELETE' ? now.filter((e) => !gone.has(e.id)) : [...fresh, ...now.filter((e) => !names.has(name(e)))];
     db.listEntries.set(list.id, next);
     Object.assign(list, { num_items: next.length, modified_on: stamp });

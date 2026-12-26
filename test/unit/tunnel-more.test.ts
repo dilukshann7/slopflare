@@ -86,7 +86,8 @@ describe('the log of cloudflared', () => {
   it('puts the reason beside the message, and the rest into a list', () => {
     const e = toEntry(line, 7, 'Linux');
     expect(e).toMatchObject({ id: 7, time: Date.parse(line.time), kind: 'http', text: 'Request failed', problem: line.fields.error, from: 'Linux', fields: [['dest', 'https://wiki.example.com'], ['connIndex', '1']] });
-    expect(toEntry({}, 1, undefined, 5)).toMatchObject({ time: 5, level: 'info', kind: 'cloudflared', text: '', problem: undefined, fields: [] });
+    // A line without a level is one for finding mistakes.
+    expect(toEntry({}, 1, undefined, 5)).toMatchObject({ time: 5, level: 'debug', kind: 'cloudflared', text: '', problem: undefined, fields: [] });
   });
   it('finds words in the message, the reason and the details', () => {
     const e = toEntry(line, 1);

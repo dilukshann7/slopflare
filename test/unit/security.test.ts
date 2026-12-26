@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { deliveryOf, monthsOf, reportBody, reportProblem, resultOf, weakness, type Message } from '../../src/renderer/src/lib/email-security';
 import { factsOf, saysChange } from '../../src/renderer/src/lib/insights';
-import { bodyOf, cells, entryProblem, exampleOf, keyOf, KINDS, kindOf, optionsOf, readMany, redirectProblem, writeMany, type Entry, type Kind } from '../../src/renderer/src/lib/list-entries';
+import { bodyOf, cells, entryProblem, exampleOf, keyOf, KINDS, kindOf, losesQuery, manyQuestion, merge, notInFile, optionsOf, readMany, redirectProblem, writeMany, type Entry, type Kind } from '../../src/renderer/src/lib/list-entries';
 import { meshName } from '../../src/renderer/src/lib/mesh';
 import { optionsBody, readScan, USUAL } from '../../src/renderer/src/lib/scan';
 import { actionProblem, checkedHosts, countOf, foreignHosts, formCode, hostsProblem, LANGUAGES, places, serverCode, widgetBody } from '../../src/renderer/src/lib/turnstile';
@@ -77,8 +77,11 @@ describe('entries of lists', () => {
     expect(read('redirect', 'example.com/a,https://example.com/b,yes\nexample.com/a,https://example.com/b,301,perhaps').problems).toHaveLength(2);
   });
   it.each(['example.com/a?b=1', 'example.com:8080/a', 'ftp://example.com', 'nothing', '', 'user@example.com/a', 'example.com/a#b'])('does not redirect from %j', (source_url) => expect(redirectProblem({ source_url, target_url: 'https://example.com/' })).toMatch(/from|only/));
-  it('does not lose a query string without a word', () => {
-    expect(redirectProblem({ source_url: 'example.com/a', target_url: 'https://example.com/b?x=1', preserve_query_string: true })).toContain('Keep only one');
+  it('takes a redirect whose own query string is dropped, but says so', () => {
+    const r = { source_url: 'example.com/a', target_url: 'https://example.com/b?x=1', preserve_query_string: true };
+    // Cloudflare documents this, so the dashboard makes such redirects and an exported file has them.
+    expect([redirectProblem(r), losesQuery(r), losesQuery({ ...r, preserve_query_string: false }), losesQuery({ ...r, target_url: 'https://example.com/b' })]).toEqual([null, true, false, false]);
+    expect(exampleOf(r)?.to).toBe('https://example.com/b?a=1');
     expect(redirectProblem({ source_url: 'example.com/a', target_url: '/b' })).toContain('complete');
     expect(redirectProblem({ source_url: 'example.com/a', target_url: 'magnet:?xt=urn:btih:2bd9' })).toBeNull();
   });
@@ -94,6 +97,29 @@ describe('entries of lists', () => {
       expect(read(kind, KINDS[kind].example).problems, kind).toEqual([]);
     }
     expect(writeMany('ip', [])).toBe('');
+  });
+  it('keeps what a line does not mention', () => {
+    const wild = { id: '1', hostname: { url_hostname: '*.example.com', exclude_exact_hostname: false }, comment: 'Bad, really' }, other = { id: '2', hostname: { url_hostname: 'shop.example.net' } };
+    // What the page writes, read in again, is the same list.
+    expect(merge('hostname', read('hostname', writeMany('hostname', [wild, other])).entries, [wild, other])).toEqual({ entries: [{ hostname: wild.hostname, comment: 'Bad, really' }, { hostname: other.hostname }], known: 2, changed: 0, gone: 0 });
+    expect(merge('hostname', read('hostname', '*.EXAMPLE.com\nnew.example.org').entries, [wild, other])).toEqual({ entries: [{ hostname: wild.hostname, comment: 'Bad, really' }, { hostname: { url_hostname: 'new.example.org' } }], known: 1, changed: 0, gone: 1 });
+    expect(merge('ip', read('ip', '10.0.0.1/32,New').entries, [{ id: '1', ip: '10.0.0.1', comment: 'Old' }])).toMatchObject({ entries: [{ comment: 'New' }], changed: 1 });
+    // Cloudflare fills in what a redirect leaves out. That is no change.
+    const long = { id: '1', comment: 'Moved', redirect: { source_url: 'example.com/a', target_url: 'https://example.com/b', status_code: 301, preserve_query_string: false, include_subdomains: false, subpath_matching: false, preserve_path_suffix: true } };
+    expect(merge('redirect', read('redirect', 'example.com/a,https://example.com/b').entries, [long])).toMatchObject({ entries: [{ comment: 'Moved' }], known: 1, changed: 0 });
+    expect(merge('redirect', read('redirect', 'example.com/a,https://example.com/c').entries, [long])).toMatchObject({ entries: [{ comment: 'Moved' }], changed: 1 });
+  });
+  it('asks before entries are changed or lost, in all kinds of lists', () => {
+    const now = Array.from({ length: 20_000 }, (_, i) => ({ id: String(i), ip: `10.${i >> 16}.${(i >> 8) & 255}.${i & 255}`, comment: 'x' })), question = (how: 'add' | 'replace', text: string) => manyQuestion(how, 'ip', 'blocked', merge('ip', read('ip', text).entries, now), true);
+    expect(question('add', '192.0.2.1\n10.0.0.1')).toBeNull();
+    expect(question('add', '192.0.2.1\n10.0.0.1,Changed')).toMatchObject({ title: 'Change 1 entry that is in the list already?', body: 'What you entered replaces its comment.' });
+    expect(question('replace', '10.0.0.1\n192.0.2.1')!.body).toBe('The list then has only the 2 entries from your text. 19,999 others are deleted. Rules that use the list follow at once. Export the list first if you may need it again.');
+    expect(manyQuestion('replace', 'ip', 'blocked', merge('ip', read('ip', '10.0.0.1').entries, []), false)!.body).toBe('The list then has only the 1 entry from your text. None is lost.');
+  });
+  it('says what a file has no place for', () => {
+    expect(notInFile('ip', [{ ip: '10.0.0.1', comment: 'x' }])).toBeNull();
+    expect(notInFile('hostname', [{ hostname: { url_hostname: '*.example.com', exclude_exact_hostname: false } }, { hostname: { url_hostname: '*.example.net', exclude_exact_hostname: true } }])).toBe('The file cannot say that one wildcard counts for the domain itself too.');
+    expect(notInFile('redirect', [{ comment: 'a', redirect: { source_url: 'a', target_url: 'b' } }, { comment: 'b', redirect: { source_url: 'a', target_url: 'b' } }])).toBe('The file has no place for comments, and 2 redirects have one.');
   });
   it('knows that two ways of writing are the same entry', () => {
     expect(keyOf('ip', { ip: '10.0.0.1' })).toBe(keyOf('ip', { ip: '10.0.0.1/32' }));

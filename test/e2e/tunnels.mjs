@@ -182,10 +182,28 @@ async function lists(ui) {
   await ui.input('Entries').fill('192.0.2.14,Moved\n10.1.0.0/16\n198.18.0.0/24,"Lab, second floor"');
   await ui.dialog().getByText('3 addresses, 1 of them is in the list already').waitFor();
   await press(ui, 'Add to the list');
+  // One of them gets another comment, so that is asked first.
+  await ui.dialog().getByText('Change 1 entry that is in the list already?').waitFor();
+  assert.equal(ui.last('POST', '/items'), undefined, 'nothing is sent before the answer');
+  await press(ui, 'Add and change');
   await said(ui, 'The entries are in the list');
   assert.deepEqual(ui.last('POST', '/items').body, [{ ip: '192.0.2.14', comment: 'Moved' }, { ip: '10.1.0.0/16' }, { ip: '198.18.0.0/24', comment: 'Lab, second floor' }]);
   await row(ui, 'Lab, second floor').waitFor();
   await closed(ui);
+  // A long list takes a while to read. Whoever closes the window in that time sends nothing.
+  const sent = mock.log.filter((r) => r.method === 'POST').length;
+  await ui.btn('Add many').click();
+  await ui.input('Entries').fill('203.0.113.77');
+  let read = () => {};
+  db.hold = (method, path) => (method === 'GET' && path.endsWith('/items') ? new Promise((go) => { read = go; }) : undefined);
+  await press(ui, 'Add to the list');
+  await ui.dialog().getByText('Reading what is in the list now').waitFor();
+  await press(ui, 'Cancel');
+  await closed(ui);
+  db.hold = undefined;
+  read();
+  await page.waitForTimeout(400);
+  assert.deepEqual([mock.log.filter((r) => r.method === 'POST').length, await page.locator('dialog[open]').count()], [sent, 0], 'a closed window sends nothing and asks nothing');
   // Another address is a new entry, and the old one goes afterwards.
   const old = db.listEntries.get(db.products.get('rules/lists')[0].id).find((e) => e.ip === '10.1.0.0/16');
   await ui.btn('Edit 10.1.0.0/16').click();
@@ -330,7 +348,26 @@ async function mail(ui) {
   await ui.shot('mail-reported');
 }
 
-export const steps = { tunnel, networks, turnstile, lists, insights, scanner, mesh, mail };
+export const steps = { tunnel, networks, turnstile, lists, insights, scanner, mesh, mail, inARow };
+
+/** Changes two servers of a pool right after each other, while the list takes its time. The second form must not begin with what was there before the first. */
+async function inARow(ui) {
+  const { page, mock: { db } } = ui, path = 'load-balancing/pools';
+  await ui.go(`/${path}`);
+  const pools = () => [...db.products].find(([key]) => key.endsWith('/pools'))?.[1];
+  await until('the pools', () => pools());
+  const [pool] = pools(), [first, second] = pool.origins;
+  await ui.go(`/${path}/${pool.id}`);
+  db.hold = (method, at) => (method === 'GET' && at.endsWith('/pools') ? new Promise((go) => { setTimeout(go, 500); }) : undefined);
+  for (const [server, weight] of [[first, '0.41'], [second, '0.91']]) {
+    await ui.btn(`Edit ${server.name}`, true).click();
+    await ui.dialog().getByLabel('Weight').fill(weight);
+    await press(ui, 'Save server');
+    await closed(ui);
+  }
+  db.hold = undefined;
+  assert.deepEqual([first.name, second.name].map((name) => pool.origins.find((o) => o.name === name).weight), [0.41, 0.91]);
+}
 
 export async function tunnels(open) {
   const ui = await open();

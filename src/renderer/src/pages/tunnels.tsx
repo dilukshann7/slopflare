@@ -3,6 +3,7 @@ import { Activity, Cable, Copy, ExternalLink, Eye, EyeOff, Globe, Info, LoaderCi
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useAccount, useZones } from '../lib/account';
 import { bridge, call, CfError, copy, enc, explain, get, getAll, useAction, useApi } from '../lib/api';
+import { patch } from '../lib/careful';
 import { ago, dash, dateTime, num } from '../lib/format';
 import { leave } from '../lib/leave';
 import { changed, toAccess, toOriginForm, type Request } from '../lib/origin';
@@ -12,6 +13,7 @@ import { go } from '../lib/route';
 import { permissionName } from '../lib/token';
 import { addRule, changeDefaults, changeFallback, changeRule, ConfigChanged, FALLBACK, formHostname, formProblem, hiddenBy, hiddenOptions, isAnyHost, isDeep, isLocal, isTls, isWeb, moveUp, newSecret, orphan, planRecord, platform, readService, recordFor, removeRule, RuleGone, runCommand, same, serviceProblem, SERVICES, split, targetOf, toForm, toRule, writeService, zoneFor, type Connector, type DnsEntry, type DnsPlan, type HostForm, type Rule, type ServiceType, type System, type TunnelConfig, type TunnelInfo } from '../lib/tunnel';
 import type { Zone } from '../lib/types';
+import { useWantedRow } from '../lib/wanted';
 import { RangePicker, useRange } from '../ui/figures';
 import { ask, Async, Badge, Button, Card, Dialog, Empty, ErrorBox, Field, FormError, IconButton, Page, SearchBox, Segmented, StaleNote, Switch, Tabs } from '../ui/kit';
 import { RowPin } from '../ui/pin';
@@ -110,7 +112,7 @@ function NameDialog({ tunnel: given, onClose }: { tunnel?: TunnelInfo; onClose: 
     if (tunnel && name.trim() === tunnel.name) return onClose();
     setBusy(true);
     try {
-      if (tunnel) await call({ method: 'PATCH', path: `${path}/${enc(tunnel.id)}`, body: { name: name.trim() } });
+      if (tunnel) await patch(`${path}/${enc(tunnel.id)}`, tunnel, { name: name.trim() }, 'tunnel');
       const made = tunnel ? undefined : (await call<TunnelInfo>({ method: 'POST', path, body: { name: name.trim(), config_src: 'cloudflare' } })).result!.id;
       toast.ok(tunnel ? 'Tunnel renamed' : 'Tunnel created');
       const here = close();
@@ -408,7 +410,7 @@ function TokenDialog({ tunnel, connected, onClose, onDone }: { tunnel: TunnelInf
 /* ---------- Public hostnames ---------- */
 
 type Editing = { kind: 'host'; rule?: Rule } | { kind: 'origin'; rule: Rule; /** The configuration that is on screen. */ seen?: number; defaults?: Request } | { kind: 'fallback'; rule: Rule } | { kind: 'remove'; rule: Rule };
-const address = (r: Rule) => (isAnyHost(r) ? 'Every hostname' : r.hostname!);
+const HOSTS = 'tunnel-hostnames', address = (r: Rule) => (isAnyHost(r) ? 'Every hostname' : r.hostname!);
 
 /** Changes the newest configuration rather than the one on screen, so that edits made elsewhere in the meantime survive. */
 function useConfig(tunnel: TunnelInfo) {
@@ -447,6 +449,9 @@ function Hostnames({ tunnel, saved, zones, records, locked }: { tunnel: TunnelIn
   const [editing, setEditing] = useState<Editing | null>(null);
   const target = targetOf(tunnel.id);
   const { rules, last } = split(saved.data?.config);
+  // Rules have no ID. A tunnel has only one for a hostname with the same path.
+  const pins = usePins(useAccount().id), idOf = (r: Rule) => `${address(r)}${r.path ? ` ${r.path}` : ''}`;
+  useWantedRow(HOSTS, { rows: saved.data && rules, loading: saved.isFetching, idOf, noun: 'hostname' }, (rule) => { if (!locked) setEditing({ kind: 'host', rule }); });
   const reorder = useAction((rule: Rule) => change((c) => moveUp(c, rule)), { success: 'Hostname moved up', refresh: [['tunnel', tunnel.id]], needs: NEEDS });
   const fix = useAction(async ({ zone, hostname }: { zone: Zone; hostname: string }) => {
     const plan = planRecord(hostname, await findRecords(zone, hostname), target);
@@ -489,6 +494,7 @@ function Hostnames({ tunnel, saved, zones, records, locked }: { tunnel: TunnelIn
                       <td>{dns(r)}</td>
                       {!locked && (
                         <td className="end">
+                          <RowPin pin={{ name: idOf(r), to: ['tunnels', tunnel.id, 'hostnames'], note: `Public hostname of ${tunnel.name}`, row: { list: HOSTS, id: idOf(r) } }} pins={pins} />
                           {isWeb(type) && !address(r).includes('*') && !isAnyHost(r) && <IconButton label={`Open ${r.hostname}`} onClick={() => bridge.openExternal(`https://${r.hostname}`)}><ExternalLink size={15} /></IconButton>}
                           {type !== 'http_status' && <IconButton label={`Settings of ${address(r)}`} title="How it is reached: certificate, times, sign-ins" onClick={() => setEditing({ kind: 'origin', rule: r, seen: saved.data?.version, defaults: saved.data?.config?.originRequest })}><SlidersHorizontal size={15} /></IconButton>}
                           <IconButton label={`Edit ${address(r)}`} onClick={() => setEditing({ kind: 'host', rule: r })}><Pencil size={15} /></IconButton>
@@ -689,13 +695,14 @@ function FallbackDialog({ rule, change, onClose, onSaved }: { rule: Rule; change
     if (problem) return setError(problem);
     setBusy(true);
     try {
-      if (!same(form, before)) await change((c) => changeFallback(c, writeService(form.type, form.address)));
+      if (!same(form, before)) await change((c) => changeFallback(c, writeService(form.type, form.address), rule.service));
       toast.ok('Changes saved');
       void onSaved();
       close();
     } catch (e) {
       setError(explain(e, NEEDS));
       setBusy(false);
+      if (e instanceof ConfigChanged) void onSaved();
     }
   };
   return (

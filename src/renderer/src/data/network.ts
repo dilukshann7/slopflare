@@ -155,9 +155,11 @@ const flow: Resource = {
     { path: 'automatic_advertisement', label: 'Announce these networks when the rule fires', type: 'switch', hint: 'Only with Magic Transit: Cloudflare then takes over the traffic and filters it.' },
   ],
   create: { prepare: flowBody, note: 'To hear about it, also add a notification for Network Flow.', confirm: (body) => announces(body) },
-  edit: { method: 'PATCH', keep: ['automatic_advertisement', 'bandwidth_threshold', 'duration', 'name', 'packet_threshold', 'prefix_match', 'prefixes', 'type', 'zscore_sensitivity', 'zscore_target'], prepare: flowBody, confirm: (body, row) => (row?.automatic_advertisement ? undefined : announces(body)) },
+  edit: { method: 'PATCH', keep: ['automatic_advertisement', 'bandwidth_threshold', 'duration', 'name', 'packet_threshold', 'prefix_match', 'prefixes', 'type', 'zscore_sensitivity', 'zscore_target'], prepare: flowBody, confirm: (body, row) => { const added = more(body, row); return row?.automatic_advertisement && !added.length ? undefined : announces(row?.automatic_advertisement ? { ...body, prefixes: added } : body); } },
   remove: { warning: 'You are no longer warned about these networks. The data of your routers is still collected.' },
 };
+/** Networks that the rule did not have before. */
+const more = (body: Row, row?: Row): string[] => ((body.prefixes ?? []) as string[]).filter((p) => !row?.prefixes?.includes(p));
 const announces = (body: Row) => (body.automatic_advertisement ? `When this rule fires, Cloudflare announces ${(body.prefixes ?? []).join(', ')} to the whole internet by itself, and all traffic for these addresses comes to Cloudflare. Without working tunnels, everything behind them is offline then.` : undefined);
 
 export const network: Resource[] = [gre, ipsec, staticRoutes, sites, firewallRules, captures, prefixes, addressMaps, flow];

@@ -42,7 +42,7 @@ describe('changing the configuration keeps everything else', () => {
     expect(before).toEqual(full());
   });
   it('when the final rule is changed', () => {
-    const before = full(), after = changeFallback(before, 'http_status:503');
+    const before = full(), after = changeFallback(before, 'http_status:503', before.ingress!.at(-1)!.service);
     expect(after).toEqual({ ...before, ingress: [...before.ingress!.slice(0, 3), { service: 'http_status:503', originRequest: { keepAliveTimeout: 5 } }] });
   });
   it('when the form is saved without a change', () => {
@@ -70,7 +70,9 @@ describe('configuration', () => {
   it('starts one for a new tunnel', () => {
     const rule = { hostname: 'a.example.com', service: 'http://localhost:1' };
     for (const empty of [null, undefined, {}, { ingress: null }, { ingress: [] }]) expect(addRule(empty, rule)).toEqual({ ingress: [rule, FALLBACK] });
-    expect(changeFallback(null, 'http_status:503')).toEqual({ ingress: [{ service: 'http_status:503' }] });
+    expect(changeFallback(null, 'http_status:503', FALLBACK.service)).toEqual({ ingress: [{ service: 'http_status:503' }] });
+    // Somebody else chose another answer after this one was shown.
+    expect(() => changeFallback({ ingress: [{ service: 'http://localhost:9000' }] }, 'http_status:503', FALLBACK.service)).toThrow('nothing was saved');
   });
   it('adds a missing final rule, and leaves one when the last hostname goes', () => {
     const rule = { hostname: 'a.example.com', service: 'http://localhost:1' };
