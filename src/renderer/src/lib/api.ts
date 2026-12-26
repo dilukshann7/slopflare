@@ -3,6 +3,7 @@ import { useEffect, useRef } from 'react';
 import type { ApiError, ApiRequest, ApiResponse, Bridge } from '../../../shared/types';
 import { toast } from '../ui/toast';
 import { CfError, explain, explainText } from './errors';
+import { keepFocus } from './focus';
 
 export { CfError, explain, explainText };
 
@@ -66,11 +67,17 @@ interface ActionOptions<V> {
   onDone?: (vars: V) => void;
   /** Permission for the change, as Cloudflare names it. */
   needs?: string;
-  /** The error is shown where the change was made, so no notice is needed as well. If that window is closed before the answer arrives, the error becomes a notice, and `onDone` is left out: it would close the next window. */
+  /** A form or a draft. It closes when its lists are loaded again, because the next one would open with what was there before the change, and be refused. The error is shown where the change was made, so no notice is needed as well. If that window is closed before the answer arrives, the error becomes a notice, and `onDone` is left out: it would close the next window. */
   inline?: boolean | ((vars: V) => boolean);
   /** What `useIsMutating` can look for. */
   tag?: QueryKey;
+  /** Waits for the lists as with `inline`, although the error becomes a notice. */
+  wait?: boolean;
 }
+
+/** Waits until lists are loaded again, so that the next form does not open with what was there before. A slow connection holds no form for longer than this. */
+const SETTLE = 3000;
+export const settled = (lists: Promise<unknown>) => Promise.race([lists, new Promise((done) => setTimeout(done, SETTLE))]);
 
 /** Runs a change, refreshes the affected lists, and reports the outcome. A missing permission is explained here, once for everybody who shows the error. */
 export function useAction<V = void>(fn: (vars: V) => Promise<unknown>, options: ActionOptions<V> = {}) {
@@ -82,7 +89,8 @@ export function useAction<V = void>(fn: (vars: V) => Promise<unknown>, options: 
   }, []);
   const inline = (vars: V) => !!(typeof options.inline === 'function' ? options.inline(vars) : options.inline);
   // What forms offer to choose from comes from lists all over the app, so every change can make it old.
-  const refresh = () => Promise.all([...(options.refresh ?? []), ['source']].map((queryKey) => client.invalidateQueries({ queryKey })));
+  const again = (queryKey: QueryKey) => client.invalidateQueries({ queryKey });
+  const refresh = () => { const lists = Promise.all((options.refresh ?? []).map(again)); return { lists, all: Promise.all([lists, again(['source'])]) }; };
   return useMutation<unknown, Error, V>({
     mutationKey: options.tag,
     mutationFn: async (vars) => {
@@ -94,14 +102,18 @@ export function useAction<V = void>(fn: (vars: V) => Promise<unknown>, options: 
       }
     },
     onSuccess: async (_result, vars) => {
+      const { lists, all } = refresh();
+      if (here.current && (options.wait || inline(vars))) await settled(lists);
       if (options.success) toast.ok(typeof options.success === 'string' ? options.success : options.success(vars));
       if (here.current || !inline(vars)) options.onDone?.(vars);
-      await refresh();
+      await all;
+      keepFocus();
     },
     onError: (error, vars) => {
       if (!here.current || !inline(vars)) toast.error(error.message);
       // A part of the change may have worked. Forms show the error without waiting for this.
-      void refresh();
+      void refresh().all;
+      keepFocus();
     },
   });
 }

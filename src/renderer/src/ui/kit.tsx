@@ -8,7 +8,7 @@ import { startOf } from '../lib/focus';
 import { dateTime } from '../lib/format';
 import { openLogins } from '../lib/logins';
 import { visited } from '../lib/pins';
-import { useRoute } from '../lib/route';
+import { useRoute, wayBack } from '../lib/route';
 import { permissionName } from '../lib/token';
 import { groupOf, itemOf } from '../nav';
 import { PinButton } from './pin';
@@ -65,7 +65,7 @@ export function Page({ title, name = typeof title === 'string' ? title.trim() : 
   const head = (
     <div className="page-head">
       <div className="grow">
-        {back ? <button className="crumb" onClick={back.onClick}><ChevronLeft size={14} /> <span className="truncate">{back.label}</span></button>
+        {back ? <button className="crumb" onClick={() => wayBack(back.onClick)}><ChevronLeft size={14} /> <span className="truncate">{back.label}</span></button>
           : <span className="crumb"><span className="truncate">{above ?? (group.items.length > 1 ? group.label : account.name)}</span></span>}
         <div className="page-title"><h1 className="truncate" onPointerEnter={inFull}>{title ?? '\u00a0'}</h1>{pin && <PinButton pin={pin} />}</div>
         <div className="sub" onPointerEnter={inFull}>{line}</div>
@@ -279,6 +279,30 @@ interface DialogProps {
 
 const InDialog = createContext(false);
 
+/**
+ * The button on the side of a mouse goes back in the history, and a window goes away with its page. Asks before that
+ * if something is lost. `leave` closes the window and goes on, if the person agrees. A page that opens another one by
+ * itself, for example after saving, is not asked.
+ */
+export function useBackGuard(drops: () => boolean, leave: (then: () => void) => void) {
+  const latest = useRef({ drops, leave });
+  latest.current = { drops, leave };
+  useEffect(() => {
+    const onNavigate = (e: NavigateEvent) => {
+      if (e.navigationType !== 'traverse' || !e.cancelable || e.defaultPrevented || !latest.current.drops()) return;
+      e.preventDefault();
+      const { key } = e.destination;
+      latest.current.leave(() => {
+        const { committed, finished } = navigation.traverseTo(key);
+        // Another page can still be asked, and stay.
+        for (const done of [committed, finished]) done?.catch(() => {});
+      });
+    };
+    navigation.addEventListener('navigate', onNavigate);
+    return () => navigation.removeEventListener('navigate', onNavigate);
+  }, []);
+}
+
 export function Dialog({ title, onClose, children, footer, wide, onSubmit, stay, loose }: DialogProps) {
   const inside = useContext(InDialog);
   const ref = useRef<HTMLDialogElement>(null);
@@ -297,19 +321,33 @@ export function Dialog({ title, onClose, children, footer, wide, onSubmit, stay,
       if (opener?.isConnected && document.activeElement === document.body) opener.focus();
     };
   }, []);
+  /** The button is disabled while the form is on its way, and loses the focus with that. After a refusal it gets it back. */
+  const sent = useRef(false);
+  useEffect(() => {
+    if (sent.current && !stay && [document.body, ref.current].includes(document.activeElement as HTMLElement)) ref.current!.querySelector<HTMLElement>('[type="submit"]')?.focus({ preventScroll: true });
+    sent.current = !!stay;
+  }, [stay]);
   /** Events of a dialog that this one has opened arrive here as well. */
   const own = (target: EventTarget) => (target as Element).closest('dialog') === ref.current;
-  /** Escape is often pressed by habit, for example to close a list. So it does not drop what was entered without a question. */
-  const escape = async () => {
-    if (stay || asking.current) return;
-    // While the form is on its way, closing it drops nothing. A button that only looks something up is not disabled.
-    if (loose || !onSubmit || !entered.any || ref.current!.querySelector('[type="submit"]:disabled .spin')) return onClose();
+  /** Whether something that was entered is lost. While the form is on its way, nothing is. A button that only looks something up is not disabled. */
+  const drops = () => !loose && !!onSubmit && entered.any && !ref.current!.querySelector('[type="submit"]:disabled .spin');
+  const discard = async (then?: () => void) => {
+    if (asking.current) return;
     asking.current = true;
     const yes = await ask({ title: 'Close without saving?', body: 'What you entered is lost.', action: 'Discard changes' });
     // The key press that closed the question can reach this window right after it.
     setTimeout(() => { asking.current = false; }, 300);
-    if (yes && ref.current) onClose();
+    if (!yes || !ref.current) return;
+    onClose();
+    then?.();
   };
+  /** Escape is often pressed by habit, for example to close a list. So it does not drop what was entered without a question. */
+  const escape = () => {
+    if (stay || asking.current) return;
+    if (drops()) void discard();
+    else onClose();
+  };
+  useBackGuard(drops, discard);
   const dialog = (
     <dialog
       ref={ref}
@@ -319,13 +357,13 @@ export function Dialog({ title, onClose, children, footer, wide, onSubmit, stay,
       onCancel={(e) => {
         if (e.target !== ref.current) return;
         e.preventDefault();
-        if (e.cancelable) void escape();
+        if (e.cancelable) escape();
       }}
       // The browser closes a dialog itself when Escape is pressed repeatedly. Whether it closes is not its decision.
       onClose={(e) => {
         if (e.target !== ref.current || ref.current.open) return;
         ref.current.showModal();
-        void escape();
+        escape();
       }}
     >
       <form

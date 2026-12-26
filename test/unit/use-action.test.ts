@@ -43,6 +43,25 @@ it('still finishes a change that has no window, such as one that leaves a delete
   options.onError(new Error('Refused'), 'x');
   expect(seen.error).toHaveBeenCalledOnce();
 });
+it.each([['a form', { inline: true }], ['a window that shows its error as a notice', { wait: true }]])('closes %s only when its list is there again, so that the next one opens with the new values', async (_what, how) => {
+  vi.useFakeTimers();
+  let arrived = () => {};
+  const onDone = vi.fn(), options = useAction(async () => {}, { refresh: [['list']], onDone, ...how }) as unknown as { onSuccess: (r: unknown, v: undefined) => Promise<void> };
+  const list = () => seen.refreshed.mockImplementationOnce(() => new Promise<void>((done) => { arrived = done; }));
+  list();
+  void options.onSuccess(undefined, undefined);
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(onDone).not.toHaveBeenCalled();
+  arrived();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(onDone).toHaveBeenCalledOnce();
+  // A very slow connection does not hold it for ever.
+  list();
+  void options.onSuccess(undefined, undefined);
+  await vi.advanceTimersByTimeAsync(3000);
+  expect(onDone).toHaveBeenCalledTimes(2);
+  vi.useRealTimers();
+});
 it('makes forms load their choices again, such as a tag that was just added', async () => {
   const { options } = action(true);
   await options.onSuccess(undefined, 'x');

@@ -6,7 +6,7 @@ import { dropSecondClick } from '../../src/renderer/src/lib/dialog';
 
 /** The real dialog without a window: the parts of React that it needs, and a way to read the question that it asks. */
 interface Asked { title: string; answer: (yes: boolean) => void }
-const seen = vi.hoisted(() => ({ refs: [] as { current: unknown }[], asked: [] as Asked[] }));
+const seen = vi.hoisted(() => ({ refs: [] as { current: unknown }[], asked: [] as Asked[], guards: [] as ((e: object) => void)[], went: [] as string[] }));
 vi.mock('react', async (original) => ({
   ...(await original<object>()),
   useRef: (current: unknown) => { const ref = { current }; seen.refs.push(ref); return ref; },
@@ -17,11 +17,12 @@ vi.mock('react', async (original) => ({
 let kit: typeof import('../../src/renderer/src/ui/kit'), steps: typeof import('../../src/renderer/src/ui/steps');
 beforeAll(async () => {
   (globalThis as { window?: unknown }).window = { slopflare: {} };
+  vi.stubGlobal('navigation', { addEventListener: (_: string, run: (e: object) => void) => { seen.guards.push(run); }, removeEventListener: () => {}, traverseTo: (key: string) => { seen.went.push(key); return { committed: Promise.resolve(), finished: Promise.resolve() }; } });
   kit = await import('../../src/renderer/src/ui/kit');
   steps = await import('../../src/renderer/src/ui/steps');
   kit.ConfirmHost();
 });
-beforeEach(() => { vi.useFakeTimers(); seen.asked = []; });
+beforeEach(() => { vi.useFakeTimers(); seen.asked = []; seen.went = []; seen.guards = []; });
 afterEach(() => { vi.useRealTimers(); });
 
 function drawn(more: Partial<ComponentProps<typeof kit.Dialog>> = {}) {
@@ -115,6 +116,49 @@ describe('Escape', () => {
     dialog.force();
     expect(seen.asked).toHaveLength(2);
     expect(dialog.onClose).not.toHaveBeenCalled();
+  });
+});
+
+describe('the way back in the history', () => {
+  /** Tells all open windows, as the browser does, and says whether one of them has stopped it. */
+  const travel = (more: object = {}) => {
+    const e = { navigationType: 'traverse', cancelable: true, defaultPrevented: false, destination: { key: 'before' }, preventDefault() { e.defaultPrevented = true; }, ...more };
+    for (const guard of seen.guards) guard(e);
+    return e.defaultPrevented;
+  };
+  it('asks before it drops what was entered, once, and then goes on', async () => {
+    const dialog = drawn();
+    dialog.type(dialog.field(''), 'abc');
+    expect([travel(), travel()]).toEqual([true, true]);
+    expect(seen.asked.map((q) => q.title)).toEqual(['Close without saving?']);
+    await answer(false);
+    expect([dialog.onClose.mock.calls.length, seen.went]).toEqual([0, []]);
+    vi.advanceTimersByTime(1000);
+    travel();
+    await answer(true);
+    expect([dialog.onClose.mock.calls.length, seen.went]).toEqual([1, ['before']]);
+  });
+  it('never stops a page that is opened after saving, and nothing where nothing is lost', () => {
+    const dialog = drawn();
+    dialog.type(dialog.field(''), 'abc');
+    expect([travel({ navigationType: 'push' }), travel({ navigationType: 'replace' }), travel({ cancelable: false })]).toEqual([false, false, false]);
+    dialog.box.busy = true;
+    expect(travel()).toBe(false);
+    seen.guards = [];
+    drawn();
+    const view = drawn({ onSubmit: undefined });
+    view.type(view.field(''), 'abc');
+    expect([travel(), seen.asked.length]).toEqual([false, 0]);
+  });
+  it('is asked about by a window with steps too', async () => {
+    const onClose = vi.fn(), open = (more: object) => steps.StepDialog({ title: 'Send logs', steps: ['Where'], step: 0, onBack: () => {}, onNext: () => {}, next: 'Next', unsaved: true, onClose, children: null, ...more });
+    open({ unsaved: false });
+    open({ busy: true });
+    expect(travel()).toBe(false);
+    open({});
+    expect([travel(), seen.asked.map((q) => q.title)]).toEqual([true, ['Close without finishing?']]);
+    await answer(true);
+    expect([onClose.mock.calls.length, seen.went]).toEqual([1, ['before']]);
   });
 });
 

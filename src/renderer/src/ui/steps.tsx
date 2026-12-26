@@ -1,6 +1,6 @@
 import { Check } from 'lucide-react';
 import { useEffect, useId, useRef, type ReactNode } from 'react';
-import { ask, Button, Dialog, FormError } from './kit';
+import { ask, Button, Dialog, FormError, useBackGuard } from './kit';
 import '../pages/moving.css';
 
 /** A long form in steps. The caller checks a step before it moves on. */
@@ -28,10 +28,13 @@ export function StepDialog({ title, steps, step, onBack, onNext, next, busy, err
     body.current?.closest('.dialog-body')?.scrollTo(0, 0);
     (body.current?.querySelector<HTMLElement>(':is(input, select, textarea):not(:disabled)') ?? body.current)?.focus();
   }, [step]);
-  const close = async () => {
-    if (busy) return;
-    if (!unsaved || (await ask({ title: 'Close without finishing?', body: 'What you entered is lost.', action: 'Close' }))) onClose();
+  const leave = async (then?: () => void) => {
+    if (busy || (unsaved && !(await ask({ title: 'Close without finishing?', body: 'What you entered is lost.', action: 'Close' })))) return;
+    onClose();
+    then?.();
   };
+  const close = () => void leave();
+  useBackGuard(() => unsaved && !busy, leave);
   return (
     <Dialog wide loose title={title} onClose={close} onSubmit={() => !busy && onNext()} footer={<>{step > 0 && <Button className="left" disabled={busy} onClick={onBack}>Back</Button>}<Button disabled={busy} onClick={close}>Cancel</Button><Button type="submit" kind="primary" busy={busy}>{next}</Button></>}>
       <ol className="mv-steps" aria-label="Steps">

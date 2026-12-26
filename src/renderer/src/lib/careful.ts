@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { call, get } from './api';
 import { changedSince, type Row } from './resource';
 
@@ -7,6 +7,16 @@ import { changedSince, type Row } from './resource';
  * be compared with the newer item: then a change made elsewhere would look like one of the person at the form.
  */
 export const useOpened = <T,>(item: T): T => useState(item)[0];
+
+/** False once the window is closed, so that nothing is asked or sent afterwards. */
+export function useHere() {
+  const here = useRef(true);
+  useEffect(() => {
+    here.current = true;
+    return () => { here.current = false; };
+  }, []);
+  return here;
+}
 
 /** What an item is at Cloudflare now. Stops if somebody else changed one of the same properties after `seen` was loaded. */
 export async function fresh<T extends object>(path: string, seen: T, change: object, what: string): Promise<T> {

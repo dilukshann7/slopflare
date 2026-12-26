@@ -1,7 +1,7 @@
 import { createElement as h, type ComponentProps, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { beforeAll, describe, expect, it } from 'vitest';
-import { startOf } from '../../src/renderer/src/lib/focus';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { keepFocus, startOf, watchFocus } from '../../src/renderer/src/lib/focus';
 
 /** Draws the real dialog without a window, and understands as much of selectors as the code uses. */
 interface Element { tag: string; attributes: Record<string, string>; parents: Element[]; text: string }
@@ -56,5 +56,33 @@ describe('a dialog starts', () => {
   it('on Cancel if Enter would take something away', () => {
     expect(start([box], cancel(), remove())).toBe('Cancel');
     expect(start([box, text], cancel(), remove())).toBe('text');
+  });
+});
+
+describe('after a change', () => {
+  const page = { body: {}, activeElement: {} as unknown, addEventListener: (_: string, run: (e: object) => void) => { tell = run; } };
+  let tell: (e: object) => void = () => {};
+  const element = (more: object = {}) => { const e = { isConnected: true, disabled: false, focus: () => { if (!e.disabled) page.activeElement = e; }, closest: () => null as unknown, ...more }; return e; };
+  const title = element(), card = { isConnected: true, querySelector: () => title };
+  const button = (dialog = false) => element({ closest: (css: string) => (css === 'dialog' ? dialog : css === '.card' ? card : null) });
+  beforeAll(() => { vi.stubGlobal('document', page); watchFocus(); });
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterAll(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
+  const after = (used: ReturnType<typeof button>, now: unknown = page.body) => { tell({ target: used }); page.activeElement = now; keepFocus(); vi.runAllTimers(); return page.activeElement; };
+  it('gives the focus back to a button that was disabled meanwhile', () => { const used = button(); expect(after(used)).toBe(used); });
+  it('goes to the title of the card if the button is gone with its row, or stays disabled', () => {
+    const used = button();
+    used.isConnected = false;
+    expect(after(used)).toBe(title);
+    expect(after(Object.assign(button(), { disabled: true }))).toBe(title);
+  });
+  it('takes the focus from nobody, and never goes into a window that is closed', () => {
+    const other = button(), used = button();
+    expect(after(used, other)).toBe(other);
+    tell({ target: button(true) });
+    page.activeElement = page.body;
+    keepFocus();
+    vi.runAllTimers();
+    expect(page.activeElement).toBe(used);
   });
 });

@@ -6,6 +6,7 @@ import { focusManager, QueryClient, QueryClientProvider } from '@tanstack/react-
 import { createRoot } from 'react-dom/client';
 import { App } from './App';
 import { CfError } from './lib/api';
+import { watchFocus } from './lib/focus';
 import { movePages } from './lib/motion';
 import { watchTheme } from './lib/theme';
 import { ConfirmHost } from './ui/kit';
@@ -36,6 +37,7 @@ focusManager.setEventListener((check) => {
 });
 
 watchTheme();
+watchFocus();
 movePages();
 
 createRoot(document.getElementById('root')!).render(
