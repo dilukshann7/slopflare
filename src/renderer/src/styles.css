@@ -266,19 +266,20 @@ h3 { font-size: 14.5px; }
 .hero[data-tone='slate'] { background: linear-gradient(100deg, #101318, #3b434e 55%, #161a20); }
 .hero-art { position: absolute; inset: 0; z-index: -1; width: 100%; height: 100%; opacity: 0; transition: opacity 260ms ease; }
 .hero-art[data-ready] { opacity: 1; }
-.hero :focus-visible { outline-color: #fff; }
+.hero :focus-visible:where(:not(dialog *)) { outline-color: #fff; }
 .hero-bar { display: flex; align-items: center; gap: 8px; height: 52px; padding: 0 calc(100vw - env(titlebar-area-width, 100vw) + 14px) 0 26px; -webkit-app-region: drag; }
 .hero-bar :is(button, select) { -webkit-app-region: no-drag; }
 .brand { display: flex; align-items: center; gap: 9px; font-size: 13px; color: rgb(255 255 255 / 0.88); }
 .brand b { font-weight: 600; color: #fff; }
-.hero .glass, .hero .icon-btn, .hero .btn, .hero select { border: 0; border-radius: 99px; background: rgb(255 255 255 / 0.17); color: #fff; backdrop-filter: blur(10px) brightness(0.72); transition: background var(--ease); }
-.hero :is(.icon-btn, .btn, select):hover:not(:disabled) { background: rgb(255 255 255 / 0.3); color: #fff; }
-.hero .icon-btn { width: 34px; height: 34px; }
-.hero select { height: 34px; min-height: 34px; padding: 0 12px; max-width: 220px; font-size: 13px; }
+/* A window that is opened from here lies on the page, and not on the artwork. */
+.hero :is(.glass, .icon-btn, .btn, select):where(:not(dialog *)) { border: 0; border-radius: 99px; background: rgb(255 255 255 / 0.17); color: #fff; backdrop-filter: blur(10px) brightness(0.72); transition: background var(--ease); }
+.hero :is(.icon-btn, .btn, select):where(:not(dialog *)):hover:not(:disabled) { background: rgb(255 255 255 / 0.3); color: #fff; }
+.hero .icon-btn:where(:not(dialog *)) { width: 34px; height: 34px; }
+.hero select:where(:not(dialog *)) { height: 34px; min-height: 34px; padding: 0 12px; max-width: 220px; font-size: 13px; }
 .hero select option { background: var(--float); color: var(--ink); }
-.hero .btn { min-height: 36px; padding: 0 16px; }
-.hero .btn.primary { background: var(--paper); color: var(--paper-ink); backdrop-filter: none; }
-.hero .btn.primary:hover:not(:disabled) { background: var(--paper-hover); color: var(--paper-ink); }
+.hero .btn:where(:not(dialog *)) { min-height: 36px; padding: 0 16px; }
+.hero .btn.primary:where(:not(dialog *)) { background: var(--paper); color: var(--paper-ink); backdrop-filter: none; }
+.hero .btn.primary:where(:not(dialog *)):hover:not(:disabled) { background: var(--paper-hover); color: var(--paper-ink); }
 
 /* New versions of the app itself. */
 .update-btn.btn, .hero .update-btn.btn { min-height: 34px; padding: 0 14px; border: 0; border-radius: 99px; background: var(--paper); color: var(--paper-ink); font-size: 13px; backdrop-filter: none; font-variant-numeric: tabular-nums; }
@@ -392,9 +393,9 @@ kbd { font: 11px var(--mono); padding: 1px 5px; border: 1px solid var(--line-str
 .segmented button { height: 28px; padding: 0 13px; border: 0; border-radius: 99px; background: none; color: var(--ink-2); font-size: 13px; font-weight: 500; cursor: pointer; transition: background var(--ease), color var(--ease); }
 .segmented button:hover { color: var(--ink); }
 .segmented button[aria-pressed='true'] { color: var(--ink); }
-.hero .segmented { background: rgb(255 255 255 / 0.17); backdrop-filter: blur(10px) brightness(0.72); }
-.hero .segmented button { color: #fff; }
-.hero .segmented button[aria-pressed='true'] { color: var(--paper-ink); }
+.hero .segmented:where(:not(dialog *)) { background: rgb(255 255 255 / 0.17); backdrop-filter: blur(10px) brightness(0.72); }
+.hero .segmented button:where(:not(dialog *)) { color: #fff; }
+.hero .segmented button[aria-pressed='true']:where(:not(dialog *)) { color: var(--paper-ink); }
 
 /* ---------- Controls ---------- */
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 34px; padding: 0 15px; border: 1px solid var(--line-strong); border-radius: 99px; background: var(--control); color: var(--ink); font-weight: 500; font-size: 13px; white-space: nowrap; cursor: pointer; transition: background var(--ease), border-color var(--ease), transform 90ms ease; }
