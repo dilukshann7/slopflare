@@ -73,6 +73,12 @@ export function branchPatch(now: PagesDetail, before: BranchForm, after: BranchF
   return { ...(keys.includes('branch') ? { production_branch: next.branch.trim() } : {}), source: { type: now.source!.type, config } };
 }
 
+/** Whether Cloudflare has what was changed here. What somebody else changed at the same time does not count. */
+export function branchKept(now: PagesDetail, before: BranchForm, after: BranchForm): boolean {
+  const is = branchForm(now), wrong = touched(is, { ...after, paths: joined(splitLines(after.paths)) || '*', ...(after.previews === 'custom' ? {} : { includes: is.includes, excludes: is.excludes }) });
+  return !touched(before, after).some((k) => wrong.includes(k));
+}
+
 /* ---------- How Functions run ---------- */
 
 export interface RuntimeForm {
@@ -103,8 +109,11 @@ export function runtimePatch(now: PagesDetail, env: PagesEnv, before: PagesConfi
   const next: Partial<PagesConfig> = Object.assign({}, dated && { compatibility_date: compatibility.date, compatibility_flags: compatibility.flags }, ...keys.map((k) => write[k]()));
   return { next, body: { deployment_configs: { [env]: { ...next, ...(config?.wrangler_config_hash ? { wrangler_config_hash: config.wrangler_config_hash } : {}) } } } };
 }
-/** Whether Cloudflare has what was sent. */
-export const runtimeKept = (config: PagesConfig | null | undefined, form: RuntimeForm, compatibility: Compatibility) => !touched(runtimeForm(config), form).length && compatibilityOf(config).date === compatibility.date && compatibilityOf(config).flags.join() === compatibility.flags.join();
+/** Whether Cloudflare has what was changed here. */
+export function runtimeKept(config: PagesConfig | null | undefined, before: PagesConfig | null | undefined, form: RuntimeForm, compatibility: Compatibility): boolean {
+  const wrong = touched(runtimeForm(config), form), has = (c?: PagesConfig | null) => compatibilityOf(c).date === compatibility.date && compatibilityOf(c).flags.join() === compatibility.flags.join();
+  return !touched(runtimeForm(before), form).some((k) => wrong.includes(k)) && (has(before) || has(config));
+}
 
 export const cpuLimit = (c?: PagesConfig | null) => (c?.limits?.cpu_ms ? `${cpuText(c.limits.cpu_ms)} per request` : 'The usual one of your plan');
 

@@ -305,7 +305,7 @@ function Variables({ open: { path, name: projectName, refresh }, project }: { op
   const account = useAccount();
   const [env, setEnv] = useState<PagesEnv>('production');
   const [form, setForm] = useState<{ name: string; type: EnvVar['type']; value: string; old?: EnvVar } | null>(null);
-  const [file, setFile] = useState<{ text: string; type: EnvVar['type'] } | null>(null);
+  const [file, setFile] = useState<{ text: string; type: EnvVar['type']; /** The variables when the window opened. */ seen: Record<string, EnvVar | null> } | null>(null);
   const [dialog, setDialog] = useState<{ old?: Binding } | null>(null);
   const config = project.deployment_configs?.[env];
   const vars = Object.entries(config?.env_vars ?? {}).filter((e): e is [string, EnvVar] => !!e[1]).sort(([a], [b]) => a.localeCompare(b));
@@ -322,11 +322,11 @@ function Variables({ open: { path, name: projectName, refresh }, project }: { op
     await call({ method: 'PATCH', path, body: varsPatch(now, env, changes) });
   };
   // Values are taken from the form and not passed along, since the library remembers what is passed.
-  const save = useAction(() => send({ [target]: { type: form!.type, value } }, { [target]: form!.old }), { success: 'Variable saved. The next deployment uses it', ...options, onDone: () => setForm(null) });
+  const save = useAction(() => send({ [target]: { type: form!.type, value } }, { [target]: form!.old }), { success: 'Variable saved. The next deployment uses it', ...options, wait: true, onDone: () => setForm(null) });
   const parsed = parseEnv(file?.text ?? '');
   const names = Object.keys(parsed.vars);
   const empty = file?.type === 'secret_text' ? names.filter((n) => !parsed.vars[n]) : [];
-  const paste = useAction(() => send(Object.fromEntries(names.map((n) => [n, { type: file!.type, value: parsed.vars[n] }])), config?.env_vars ?? {}), { success: 'Variables saved. The next deployment uses them', ...options, onDone: () => setFile(null) });
+  const paste = useAction(() => send(Object.fromEntries(names.map((n) => [n, { type: file!.type, value: parsed.vars[n] }])), file!.seen), { success: 'Variables saved. The next deployment uses them', ...options, wait: true, onDone: () => setFile(null) });
   const remove = useAction((name: string) => send({ [name]: null }, config?.env_vars ?? {}), { success: 'Variable deleted. The next deployment runs without it', ...options });
   const change = useAction(async ({ old, save }: { old?: Binding; save?: Binding }) => {
     const now = await get<PagesDetail>(path), current = now.deployment_configs?.[env];
@@ -358,7 +358,7 @@ function Variables({ open: { path, name: projectName, refresh }, project }: { op
     <div className="stack">
       <Card
         title={<Segmented label="Environment" value={env} onChange={setEnv} options={ENVS} />}
-        actions={<><Button onClick={() => setFile({ text: '', type: 'plain_text' })}>Paste .env</Button><Button onClick={() => setForm({ name: '', type: 'plain_text', value: '' })}><Plus size={14} /> Add variable</Button></>}
+        actions={<><Button onClick={() => setFile({ text: '', type: 'plain_text', seen: config?.env_vars ?? {} })}>Paste .env</Button><Button onClick={() => setForm({ name: '', type: 'plain_text', value: '' })}><Plus size={14} /> Add variable</Button></>}
       >
         {config?.wrangler_config_hash && <p className="muted s-none">This project is set up by a Wrangler file. Change plain variables there, because the next deployment may replace what you set here.</p>}
         {!vars.length ? <Empty title={`No variables for ${env}`}>Builds and Functions can read variables. Secrets are hidden after you save them.</Empty> : (

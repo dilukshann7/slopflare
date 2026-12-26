@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { useAccount } from '../lib/account';
 import { call, explain, get, getAll, useAction } from '../lib/api';
 import { dash } from '../lib/format';
-import { analyticsPatch, branchForm, branchPatch, branchProblem, compatibilityOf, cpuLimit, formChanged, patternProblem, pushDoes, runtimeForm, runtimeKept, runtimePatch, runtimeProblem, type BranchForm, type PreviewSetting, type RuntimeForm } from '../lib/pages-settings';
+import { analyticsPatch, branchForm, branchPatch, branchProblem, compatibilityOf, branchKept, cpuLimit, formChanged, patternProblem, pushDoes, runtimeForm, runtimeKept, runtimePatch, runtimeProblem, type BranchForm, type PreviewSetting, type RuntimeForm } from '../lib/pages-settings';
 import { go } from '../lib/route';
 import type { PagesConfig, PagesDetail, PagesEnv } from '../lib/storage';
 import { splitLines } from '../lib/worker-settings';
@@ -51,7 +51,7 @@ function BranchDialog({ path, project, refresh, onClose }: Props & { onClose: ()
   const save = useAction(async () => {
     await call({ method: 'PATCH', path, body: branchPatch(await get<PagesDetail>(path), start, form) });
     // Cloudflare ignores what it does not know, so the result is checked.
-    if (formChanged(branchForm(await get<PagesDetail>(path)), form)) throw new Error('Cloudflare did not keep all of these settings. Close this window to see what applies now.');
+    if (!branchKept(await get<PagesDetail>(path), start, form)) throw new Error('Cloudflare did not keep all of these settings. Close this window to see what applies now.');
   }, { success: 'Branches saved', refresh, needs: NEEDS, inline: true, onDone: onClose });
   const set = <K extends keyof BranchForm>(key: K) => (value: BranchForm[K]) => setForm({ ...form, [key]: value });
   const list = (key: 'includes' | 'excludes' | 'paths' | 'notPaths', label: string, hint: string, placeholder: string) => (
@@ -117,7 +117,7 @@ function RuntimeDialog({ part, env, path, project, refresh, onClose }: Props & {
   const save = useAction(async () => {
     const { body } = runtimePatch(await get<PagesDetail>(path), env, seen, form, compatibility.value);
     await call({ method: 'PATCH', path, body });
-    if (!runtimeKept((await get<PagesDetail>(path)).deployment_configs?.[env], form, compatibility.value)) throw new Error('Cloudflare did not keep this setting. Close this window to see what applies now.');
+    if (!runtimeKept((await get<PagesDetail>(path)).deployment_configs?.[env], seen, form, compatibility.value)) throw new Error('Cloudflare did not keep this setting. Close this window to see what applies now.');
   }, { success: 'Saved. The next deployment uses it', refresh, needs: NEEDS, inline: true, onDone: onClose });
   const where = env === 'production' ? 'the live site' : 'previews';
   return (

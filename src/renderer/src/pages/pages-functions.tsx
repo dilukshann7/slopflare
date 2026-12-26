@@ -2,7 +2,7 @@ import { Activity, Cpu, Info, TriangleAlert } from 'lucide-react';
 import { useState } from 'react';
 import { useAccount } from '../lib/account';
 import { call, graphql, useApi } from '../lib/api';
-import { ago, dash, num } from '../lib/format';
+import { ago, dash, num, plural } from '../lib/format';
 import { OUTCOMES } from '../lib/pages-settings';
 import { course, finest, pct, pointNames, pointNote, rangeOf, share, type RangeId } from '../lib/ranges';
 import { deploymentState, type PagesDetail, type PagesEnv } from '../lib/storage';
@@ -67,7 +67,7 @@ function Figures({ script, env, range: id }: { script?: string; env: PagesEnv; r
             <StaleNote query={query} bare />
             <div className="trends">
               <Trend title={`Requests, last ${range.label}`} icon={Activity} value={num(sum.requests)} delta={change(sum.requests, before?.requests)} note={before?.requests ? `${num(before.requests)} in the ${range.label} before` : 'Requests that ran a Function'} bars points={points} lines={[{ name: 'Requests', values: requests }]} />
-              <Trend title="Error rate" icon={TriangleAlert} value={pct(share(sum.errors, sum.requests))} note={`${num(sum.errors)} requests failed`} format={pct} points={points} lines={[{ name: 'Failed', values: requests.map((n, i) => share(errors[i], n)), color: 'var(--series-2)' }]} />
+              <Trend title="Error rate" icon={TriangleAlert} value={pct(share(sum.errors, sum.requests))} note={`${plural(sum.errors, 'request')} failed`} format={pct} points={points} lines={[{ name: 'Failed', values: requests.map((n, i) => share(errors[i], n)), color: 'var(--series-2)' }]} />
               <Trend title="CPU time" icon={Cpu} value={cpu(q.cpuTimeP50)} note={`Median. The slowest 1% took ${cpu(q.cpuTimeP99)} or more`} format={cpu} points={pointNames(each)} lines={[{ name: 'Median', values: line('cpuTimeP50') }, { name: 'Slowest 1%', values: line('cpuTimeP99') }]} />
             </div>
             <div className="wk-half even">

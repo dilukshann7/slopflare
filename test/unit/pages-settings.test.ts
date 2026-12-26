@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  analyticsPatch, branchForm, branchPatch, branchProblem, buildTook, compatibilityOf, cpuLimit, duration, formChanged, patternProblem, pushDoes, runtimeForm, runtimeKept, runtimePatch, runtimeProblem, skipReason, startedBy, steps,
+  analyticsPatch, branchForm, branchKept, branchPatch, branchProblem, buildTook, compatibilityOf, cpuLimit, duration, formChanged, patternProblem, pushDoes, runtimeForm, runtimeKept, runtimePatch, runtimeProblem, skipReason, startedBy, steps,
 } from '../../src/renderer/src/lib/pages-settings';
 import type { PagesDetail } from '../../src/renderer/src/lib/storage';
 import type { PagesDeployment } from '../../src/renderer/src/lib/types';
@@ -28,6 +28,13 @@ describe('which branches are built', () => {
     const moved = project({ source: { ...now.source, config: { ...now.source!.config, pr_comments_enabled: false } } });
     expect(() => branchPatch(moved, start, { ...start, comments: false })).toThrow(/changed elsewhere/);
     expect(branchPatch(moved, start, { ...start, paths: 'src/*' }).source.config).toMatchObject({ pr_comments_enabled: false, path_includes: ['src/*'] });
+  });
+  it('notices only what this person changed and Cloudflare did not keep', () => {
+    const other = project({ source: { ...now.source, config: { ...now.source!.config, production_branch: 'release', path_includes: ['src/*'] } }, production_branch: 'release' });
+    expect(branchKept(other, start, { ...start, branch: ' release ' })).toBe(true);
+    expect(branchKept(now, start, { ...start, branch: 'release' })).toBe(false);
+    // No path means all of them, and lists of branches are not sent without their setting.
+    expect(branchKept(now, { ...start, paths: 'src/*' }, { ...start, paths: '', includes: 'left over' })).toBe(true);
   });
   it('watches every file again if no path is left', () => expect(branchPatch(now, { ...start }, { ...start, paths: '', notPaths: 'docs/*' }).source.config).toMatchObject({ path_includes: ['*'], path_excludes: ['docs/*'] }));
   it('checks rules', () => {
@@ -64,9 +71,12 @@ describe('how Functions run', () => {
     expect([cpuLimit(null), cpuLimit({ limits: { cpu_ms: 50 } } as never)]).toEqual(['The usual one of your plan', '50 ms per request']);
   });
   it('notices what Cloudflare did not keep', () => {
-    expect(runtimeKept(config, start, dated)).toBe(true);
-    expect(runtimeKept(config, { ...start, smart: true }, dated)).toBe(false);
-    expect(runtimeKept({ ...config, placement: { mode: 'smart' } }, { ...start, smart: true }, dated)).toBe(true);
+    expect(runtimeKept(config, config, start, dated)).toBe(true);
+    expect(runtimeKept(config, config, { ...start, smart: true }, dated)).toBe(false);
+    expect(runtimeKept(config, config, start, { ...dated, date: '2026-06-01' })).toBe(false);
+    // Somebody else changed other settings at the same time.
+    const other = { ...config, placement: { mode: 'smart' as const }, fail_open: false, compatibility_date: '2026-03-01' };
+    expect(runtimeKept(other, config, { ...start, smart: true }, dated)).toBe(true);
   });
 });
 

@@ -211,7 +211,7 @@ export function graphql(query, variables, db) {
   if (query.includes('query PagesFunctions')) {
     // Previews are used only now and then.
     const live = variables.script?.endsWith('-production'), hours = Array.from({ length: count }, (_, i) => i).filter((i) => live || i % 9 === 4).map((i) => ({
-      dimensions: { datetimeHour: iso(start + i * 3_600_000) }, sum: { requests: wave(i, live ? 420 : 9, 3), errors: i % 7 === 3 ? (live ? 9 : 1) : 0, subrequests: wave(i, live ? 910 : 20, 2) }, quantiles: { cpuTimeP50: 1200 + wave(i, 300, 5), cpuTimeP99: 7400 + wave(i, 2900, 7) },
+      dimensions: { slot: iso(start + i * 3_600_000) }, sum: { requests: wave(i, live ? 420 : 9, 3), errors: i % 7 === 3 ? (live ? 9 : 1) : 0, subrequests: wave(i, live ? 910 : 20, 2) }, quantiles: { cpuTimeP50: 1200 + wave(i, 300, 5), cpuTimeP99: 7400 + wave(i, 2900, 7) },
     }));
     const add = (key) => hours.reduce((n, h) => n + h.sum[key], 0), requests = add('requests'), errors = add('errors');
     return account({
