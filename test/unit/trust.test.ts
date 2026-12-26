@@ -22,7 +22,7 @@ vi.mock('react', async (load) => {
     if (!old || !deps || deps.some((d, n) => !Object.is(d, old[n]))) run.effects.push(() => { expect([undefined, 'function']).toContain(typeof effect() === 'function' ? 'function' : undefined); });
     run.cells[i] = deps ?? [];
   };
-  return { ...(await load<object>()), useState, useEffect, useRef: (first: unknown) => run.cells[cell(() => ({ current: first }))], useContext: () => run.account, useId: () => 'id', useSyncExternalStore: (_watch: unknown, now: () => unknown) => now() };
+  return { ...(await load<object>()), useState, useEffect, useMemo: (make: () => unknown) => make(), useRef: (first: unknown) => run.cells[cell(() => ({ current: first }))], useContext: () => run.account, useId: () => 'id', useSyncExternalStore: (_watch: unknown, now: () => unknown) => now() };
 });
 vi.mock('@tanstack/react-query', async (load) => ({
   ...(await load<object>()),
@@ -34,8 +34,8 @@ vi.mock('@tanstack/react-query', async (load) => ({
     return { data: client.getQueryData(queryKey), error: run.failed.get(JSON.stringify(queryKey)) ?? null, refetch: () => {} };
   },
   useInfiniteQuery: ({ queryKey }: { queryKey: QueryKey }) => ({ data: (run.client as QueryClient).getQueryData(queryKey), error: null }),
-  useMutation: ({ mutationFn, onSuccess, onError }: { mutationFn: (v: unknown) => Promise<unknown>; onSuccess: (r: unknown, v: unknown) => void; onError: (e: Error, v: unknown) => void }) => {
-    const mutateAsync = async (v: unknown) => { try { onSuccess(await mutationFn(v), v); run.ended.push('done'); } catch (e) { onError(e as Error, v); run.ended.push((e as Error).message); throw e; } };
+  useMutation: ({ mutationFn, onSuccess, onError }: { mutationFn: (v: unknown) => Promise<unknown>; onSuccess: (r: unknown, v: unknown) => unknown; onError: (e: Error, v: unknown) => void }) => {
+    const mutateAsync = async (v: unknown) => { try { await onSuccess(await mutationFn(v), v); run.ended.push('done'); } catch (e) { onError(e as Error, v); run.ended.push((e as Error).message); throw e; } };
     return { isPending: false, error: null, reset: () => {}, mutateAsync, mutate: (v: unknown) => { void mutateAsync(v).catch(() => {}); } };
   },
 }));
@@ -51,6 +51,7 @@ beforeAll(async () => {
   mock = await startMock();
   cloudflare = new CloudflareClient(() => TOKEN, mock.base);
   run.account = mock.db.accounts[0];
+  (globalThis as Row).localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
   (globalThis as Row).window = { slopflare: { request: (req: Parameters<CloudflareClient['request']>[0]) => cloudflare.request(req), onUpload: () => () => {}, onDownload: () => () => {}, data: { onMove: () => () => {} } } };
 });
 afterAll(() => mock.close());
@@ -226,6 +227,69 @@ describe('a window whose page loads its data again', () => {
     await vi.waitFor(() => expect(run.ended).toEqual(['done']));
     expect(organization.login_design).toMatchObject({ header_text: 'Welcome', logo_path: 'http://example.com/logo.png' });
     organization.login_design = before;
+  });
+});
+
+describe('a draft on a page whose item somebody else changes', () => {
+  const account = () => `/accounts/${mock.db.accounts[0].id}`;
+  const press = (page: { all: () => Element[]; redraw: () => void }, label: string) => { (page.all().find((e) => e.props.label === label && 'onClick' in e.props)!.props.onClick as unknown as () => void)(); page.redraw(); };
+  it('does not decide again who gets into an application, however often it is saved', async () => {
+    run.yes = true;
+    const { result } = await cloudflare.request<Row[]>({ path: `${account()}/access/apps` }), { id } = result!.find((a) => a.name === 'Admin panel')!, path = `${account()}/access/apps/${id}`;
+    const get = async () => (await cloudflare.request<Row>({ path })).result!, before = await get(), names = (a: Row) => a.policies.map((p: Row) => p.name);
+    const page = await windowOf(answered(await open(await element('access-app', 'AppPage', { id, tab: 'policies' }))), 'Policies'), [first, second] = names(before);
+    press(page, `Move ${first} down`);
+    expect(page.button('Save policies')).toBeDefined();
+    // A colleague takes one policy out. The page loads the application again before anybody saves.
+    await cloudflare.request({ method: 'PUT', path, body: { ...before, policies: before.policies.slice(1).map((p: Row, i: number) => ({ id: p.id, precedence: i + 1 })) } });
+    page.meanwhile({ app: await get() });
+    mock.log.length = 0;
+    page.button('Save policies').onClick();
+    await vi.waitFor(() => expect(run.ended).toEqual([expect.stringContaining('changed elsewhere')]));
+    page.redraw();
+    // The draft is gone, so there is nothing to save a second time.
+    expect(page.all().some((e) => text(e) === 'Save policies')).toBe(false);
+    expect(writes()).toEqual([]);
+    expect(names(await get())).toEqual([second]);
+    await cloudflare.request({ method: 'PUT', path, body: { ...before, policies: before.policies.map((p: Row, i: number) => ({ id: p.id, precedence: i + 1 })) } });
+  });
+  it('does not change a list of a profile that is no longer the one on the page', async () => {
+    run.yes = true;
+    const path = `${account()}/devices/policy`, lists = async () => (await cloudflare.request<Row[]>({ path: `${path}/exclude` })).result!, before = await lists();
+    const tab = await open(await element('device-profile', 'ProfilePage', { id: 'default', tab: 'split-tunnels' })), tunnels = await open(named(answered(tab), 'SplitTunnels'));
+    const page = await windowOf(answered(tunnels), 'Tunnels');
+    page.button('Switch').onClick();
+    page.redraw();
+    const dialog = named(page.root(), 'SwitchDialog'), theirs = [...before, { address: '192.0.2.0/24', description: 'Added elsewhere' }];
+    const send = (seen: Row[]) => (dialog.props as unknown as { send: (from: string, seen: Row[], to: string, next: Row[]) => Promise<void> }).send('exclude', seen, 'include', [{ host: 'example.com', description: '' }]);
+    await cloudflare.request({ method: 'PUT', path: `${path}/exclude`, body: theirs });
+    for (let i = 0; i < 2; i++) await expect(send(before)).rejects.toThrow('Close this window and open it again.');
+    expect(await lists()).toEqual(theirs);
+    await cloudflare.request({ method: 'PUT', path: `${path}/exclude`, body: before });
+  });
+});
+
+describe('the codes of a device', () => {
+  it('belong to somebody who is signed in, also if the sign-ins are loaded after the window has opened', async () => {
+    const { result } = await cloudflare.request<Row[]>({ path: `/accounts/${mock.db.accounts[0].id}/devices/physical-devices` }), device = result![0], { CfError } = await import('../../src/renderer/src/lib/api');
+    const page = await open(await element('device-page', 'DevicePage', { id: device.id }));
+    page.button('Codes').onClick();
+    page.redraw();
+    const { query } = named(page.root(), 'CodesDialog').props as unknown as { query: { data: Row[] } }, dialog = await windowOf(page.root(), 'CodesDialog'), words = () => text(dialog.root()), shown = () => [...parts(dialog.root().props.footer)].some((e) => text(e) === 'Show the code');
+    dialog.meanwhile({ query: { data: undefined, error: null } });
+    expect([shown(), words().includes('Nobody is signed in')]).toEqual([false, false]);
+    dialog.meanwhile({ query: { data: undefined, error: new CfError([{ message: 'No answer' }], 503) } });
+    expect([shown(), words().includes('Nobody is signed in')]).toEqual([false, false]);
+    dialog.meanwhile({ query });
+    mock.log.length = 0;
+    ([...parts(dialog.root().props.footer)].find((e) => text(e) === 'Show the code')!.props.onClick as unknown as () => void)();
+    await vi.waitFor(() => expect(run.ended).toEqual(['done']));
+    expect(mock.log.map((l: Row) => l.path.split('/').slice(3).join('/').split('?')[0])).toEqual([`devices/registrations/${query.data[0].id}/override_codes`]);
+    // The codes stay with that person when the list comes in another order.
+    dialog.meanwhile({ query: { data: [{ id: 'other', user: { email: 'kit@example.net' } }, ...query.data] } });
+    expect(dialog.all().find((e) => e.type as unknown === 'select')!.props.value).toBe(query.data[0].id);
+    dialog.meanwhile({ query: { data: [], error: null } });
+    expect(words()).toContain('Nobody is signed in');
   });
 });
 

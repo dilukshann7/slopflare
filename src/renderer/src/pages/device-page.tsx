@@ -56,7 +56,7 @@ export function DevicePage({ id, tab: at }: ItemProps) {
       <Async query={query} bare needs={NEEDS} rows={6}>
         {(device) => tab === 'overview' ? <Overview device={device} system={system!} registrations={registrations.data} onTags={() => setTagging(true)} /> : tab === 'checks' ? <Checks id={id} /> : <SignIns query={registrations} refresh={[key, list]} />}
       </Async>
-      {codes && d && <CodesDialog device={d} registrations={registrations.data ?? []} onClose={() => setCodes(false)} />}
+      {codes && d && <CodesDialog device={d} query={registrations} onClose={() => setCodes(false)} />}
       {tagging && d && <TagsDialog device={d} path={path} refresh={[key, list]} onClose={() => setTagging(false)} />}
     </Page>
   );
@@ -155,12 +155,14 @@ function SignIns({ query, refresh }: { query: ReturnType<typeof useApi<Registrat
 
 type Kind = 'off' | 'uninstall';
 /** Codes that let somebody do what the profile forbids. They are shown on request, and not kept. */
-function CodesDialog({ device, registrations, onClose }: { device: Device; registrations: Registration[]; onClose: () => void }) {
-  const account = useAccount(), base = `/accounts/${account.id}/devices`, settings = useDeviceSettings().data, allowed = !settings || !!settings.disable_for_time, [kind, setKind] = useState<Kind>('off'), [who, setWho] = useState(registrations[0]?.id ?? ''), [hours, setHours] = useState('1'), [codes, setCodes] = useState<[string, string][]>([]), person = registrations.find((r) => r.id === who);
+function CodesDialog({ device, query, onClose }: { device: Device; query: ReturnType<typeof useApi<Registration[]>>; onClose: () => void }) {
+  const registrations = query.data ?? [], account = useAccount(), base = `/accounts/${account.id}/devices`, settings = useDeviceSettings().data, allowed = !settings || !!settings.disable_for_time, [kind, setKind] = useState<Kind>('off'), [chosen, setWho] = useState(''), who = chosen || registrations[0]?.id, [hours, setHours] = useState('1'), [codes, setCodes] = useState<[string, string][]>([]), person = registrations.find((r) => r.id === who);
   const load = useAction(async () => {
     setCodes([]);
     if (kind === 'uninstall') { const { result } = await call<{ code?: string }>({ method: 'POST', path: `${base}/override_codes`, body: { type: 'uninstall_protection', scope: 'device', device_id: device.id, duration_hours: Number(hours) } }); if (!result?.code) throw new Error('Cloudflare did not answer with a code. Try it again.'); return setCodes([[`Valid for ${span(Number(hours) * 3600)}`, result.code]]); }
-    const list = Object.entries((await get<{ disable_for_time?: Record<string, string> } | null>(`${base}/registrations/${enc(who)}/override_codes`))?.disable_for_time ?? {}).sort(([a], [b]) => Number(a) - Number(b));
+    const list = Object.entries((await get<{ disable_for_time?: Record<string, string> } | null>(`${base}/registrations/${enc(who!)}/override_codes`))?.disable_for_time ?? {}).sort(([a], [b]) => Number(a) - Number(b));
+    // The codes on the page stay with this person, also when the list comes again in another order.
+    setWho(who!);
     if (!list.length) throw new Error('Cloudflare has no code for this sign-in. Look whether codes are allowed under Devices, Settings.');
     setCodes(list.map(([h, code]) => [`Off for up to ${span(Number(h) * 3600)}`, code]));
   }, { needs: NEEDS, inline: true });
@@ -169,7 +171,7 @@ function CodesDialog({ device, registrations, onClose }: { device: Device; regis
     <Dialog title={`Codes for ${device.name}`} onClose={onClose} footer={<><Button onClick={onClose}>Close</Button>{(kind === 'uninstall' || (allowed && registrations.length > 0)) && <Button kind="primary" busy={load.isPending} onClick={() => load.mutate()}>Show {codes.length ? 'new codes' : 'the code'}</Button>}</>}>
       <Segmented<Kind> label="What the code is for" value={kind} onChange={change(setKind)} options={[['off', 'Turn the client off'], ['uninstall', 'Remove the client']]} />
       <p className="muted">{kind === 'off' ? 'If the profile locks the client, somebody can turn it off for a while with this code. No policy counts on the device during that time. Give it only to people whom you know.' : 'If the profile protects the client on Windows, it can only be removed or replaced with this code.'}</p>
-      {kind === 'off' ? (!allowed ? <div className="note-box"><div>Codes are not allowed now. <button type="button" className="link go" onClick={() => { onClose(); go('devices', 'settings'); }}>Allow them under Settings</button></div></div> : !registrations.length ? <p>Nobody is signed in to the client on this device, so there is no code.</p> : registrations.length > 1 && <Field label="Person"><select value={who} onChange={(e) => change(setWho)(e.target.value)}>{registrations.map((r) => <option key={r.id} value={r.id}>{r.user?.email ?? r.id}</option>)}</select></Field>) : <Field label="Valid for"><select value={hours} onChange={(e) => change(setHours)(e.target.value)}>{['1', '3', '8', '24'].map((h) => <option key={h} value={h}>{span(Number(h) * 3600)}</option>)}</select></Field>}
+      {kind === 'off' ? (!allowed ? <div className="note-box"><div>Codes are not allowed now. <button type="button" className="link go" onClick={() => { onClose(); go('devices', 'settings'); }}>Allow them under Settings</button></div></div> : !query.data ? <Async query={query} rows={1} bare needs={NEEDS}>{() => null}</Async> : !registrations.length ? <p>Nobody is signed in to the client on this device, so there is no code.</p> : registrations.length > 1 && <Field label="Person"><select value={who} onChange={(e) => change(setWho)(e.target.value)}>{registrations.map((r) => <option key={r.id} value={r.id}>{r.user?.email ?? r.id}</option>)}</select></Field>) : <Field label="Valid for"><select value={hours} onChange={(e) => change(setHours)(e.target.value)}>{['1', '3', '8', '24'].map((h) => <option key={h} value={h}>{span(Number(h) * 3600)}</option>)}</select></Field>}
       {codes.map(([label, code]) => <div key={label} className="field"><span>{label}</span><div className="row inset"><span className="mono grow" style={{ userSelect: 'text', fontSize: 18, letterSpacing: 2 }}>{code}</span><CopyButton secret text={code} label={`Copy the code: ${label}`} /></div></div>)}
       {codes.length > 0 && kind === 'off' && <p className="small muted">{person?.user?.email ? `Only for ${person.user.email} on this device. ` : ''}In the client: Settings, then Enter admin code. Cloudflare makes new codes every hour.</p>}
       <FormError error={load.error} attempt={load.submittedAt} />

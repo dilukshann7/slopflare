@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { block, holds, meet, tidy, toText, without } from '../../src/renderer/src/lib/cidr';
-import { changes, DEFAULT_DOMAINS, DEFAULT_ENTRIES, domainEffects, domainProblem, effects, entriesBody, entryOf, entryProblem, fallbackBody, openWay, pairs, readTags, sameList, span, tagsText, unreached, wayOf, type Entry } from '../../src/renderer/src/lib/device-profile';
+import { changes, DEFAULT_DOMAINS, DEFAULT_ENTRIES, domainEffects, domainProblem, effects, entriesBody, entryOf, entryProblem, fallbackBody, openWay, pairs, policiesIn, readTags, sameList, span, tagsText, unreached, wayOf, type Entry } from '../../src/renderer/src/lib/device-profile';
 
 const b = (text: string) => block(text)!, at = (...list: string[]): Entry[] => list.map((address) => ({ address }));
 
@@ -59,13 +59,19 @@ describe('split tunnels', () => {
   });
   it('find private networks that nobody reaches, and make a way', () => {
     const routes = ['10.0.0.0/16', '172.31.0.0/24', '203.0.113.0/24', 'odd'];
-    expect(unreached('exclude', DEFAULT_ENTRIES, routes)).toEqual([{ route: '10.0.0.0/16', by: '10.0.0.0/8' }, { route: '172.31.0.0/24', by: '172.16.0.0/12' }]);
+    expect(unreached('exclude', DEFAULT_ENTRIES, routes)).toEqual([{ route: '10.0.0.0/16', whole: true, outside: ['10.0.0.0/8'] }, { route: '172.31.0.0/24', whole: true, outside: ['172.16.0.0/12'] }]);
     const open = openWay('exclude', DEFAULT_ENTRIES, '10.0.0.0/16');
     expect(unreached('exclude', open, ['10.0.0.0/16'])).toEqual([]);
     expect(open.map((e) => e.address)).toContain('10.128.0.0/9');
     expect(open).toHaveLength(DEFAULT_ENTRIES.length + 7);
-    expect(unreached('include', at('10.0.0.0/24'), ['10.0.0.0/16'])).toEqual([{ route: '10.0.0.0/16' }]);
+    expect(unreached('include', at('192.0.2.0/24'), ['10.0.0.0/16'])).toEqual([{ route: '10.0.0.0/16', whole: true, outside: [] }]);
     expect(unreached('include', openWay('include', [], '10.0.0.0/16'), ['10.0.0.0/16'])).toEqual([]);
+  });
+  it('tell a part that somebody keeps outside on purpose from a network that nobody reaches', () => {
+    expect(unreached('exclude', at('10.0.4.0/24'), ['10.0.0.0/8'])).toEqual([{ route: '10.0.0.0/8', whole: false, outside: ['10.0.4.0/24'] }]);
+    expect(unreached('exclude', at('10.0.0.0/9', '10.128.0.0/9'), ['10.0.0.0/8'])).toEqual([{ route: '10.0.0.0/8', whole: true, outside: ['10.0.0.0/9', '10.128.0.0/9'] }]);
+    expect(unreached('include', at('10.0.0.0/9', '10.128.0.0/9'), ['10.0.0.0/8'])).toEqual([]);
+    expect(unreached('include', at('10.0.0.0/9'), ['10.0.0.0/8'])).toEqual([{ route: '10.0.0.0/8', whole: false, outside: ['10.128.0.0/9'] }]);
   });
 });
 
@@ -96,5 +102,6 @@ describe('devices', () => {
     expect(readTags('kiosk').problem).toContain('name=value');
     expect(readTags('a=1\na=2').problem).toContain('twice');
   });
+  it('are used by policies, each of which counts once', () => { expect(policiesIn({ wiki: ['p', 'q'], mail: ['p'], old: null })).toEqual(['p', 'q']); expect(policiesIn(undefined)).toEqual([]); });
   it('have times in words', () => expect([span(0), span(60), span(180), span(3600), span(86_400), span(90)]).toEqual(['Never', '1 minute', '3 minutes', '1 hour', '1 day', '90 seconds']));
 });

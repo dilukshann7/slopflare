@@ -8,11 +8,18 @@ import { dash, dateTime, num } from '../lib/format';
 import type { Row } from '../lib/resource';
 import { linesOf, PERIODS, rangeOf, timeOf, type Period } from '../lib/zerotrust';
 import { LineChart } from '../ui/chart';
-import { Figures, Tile } from '../ui/figures';
+import { Figures, Tile, useRange } from '../ui/figures';
 import { Async, Button, Card, Empty, Segmented } from '../ui/kit';
 import type { MoreColumn } from '../ui/resource';
 
 const NEEDS = deviceTests.needs!, pct = (n?: number | null) => (n === null || n === undefined ? dash : `${num(n)}%`);
+
+const RANGES = { hour: '1h', day: '24h', week: '7d' } as const;
+/** The period of these pages. It stays until the app is closed, as on the other pages. */
+export function usePeriod() {
+  const [range, setRange] = useRange('device-tests');
+  return [PERIODS.find(([p]) => RANGES[p] === range)?.[0] ?? 'day', (p: Period) => setRange(RANGES[p])] as const;
+}
 
 /* ---------- Beside the list of tests ---------- */
 
@@ -54,7 +61,7 @@ export function Slowest({ id, kind, period }: { id: string; kind: 'http' | 'trac
 interface Over { deviceStats?: { byStatus?: { timestamp: string; value: string; uniqueDevicesTotal: number }[] | null } }
 const STATES: [string, string][] = [['connected', 'Connected'], ['disconnected', 'Not connected'], ['paused', 'Paused']];
 export function FleetHistory() {
-  const account = useAccount(), [period, setPeriod] = useState<Period>('day'), query = useApi(['dex-over-time', account.id, period], async () => { const { from, to } = rangeOf(period); return (await get<Over | null>(`/accounts/${account.id}/dex/fleet-status/over-time`, { from, to }))?.deviceStats?.byStatus ?? []; }, { keep: true });
+  const account = useAccount(), [period, setPeriod] = usePeriod(), query = useApi(['dex-over-time', account.id, period], async () => { const { from, to } = rangeOf(period); return (await get<Over | null>(`/accounts/${account.id}/dex/fleet-status/over-time`, { from, to }))?.deviceStats?.byStatus ?? []; }, { keep: true });
   return (
     <div className="stack">
       <div className="row wrap between"><h2>Over time</h2><Segmented label="Period" value={period} onChange={setPeriod} options={PERIODS} /></div>

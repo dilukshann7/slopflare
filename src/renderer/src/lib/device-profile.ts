@@ -1,5 +1,5 @@
 /** What a device profile lets the Cloudflare client do, and which traffic goes through Cloudflare. */
-import { block, holds, meet, tidy, toText, without } from './cidr';
+import { block, meet, tidy, toText, without } from './cidr';
 import type { Row } from './resource';
 import { CHECKS, SERVICES } from './zerotrust';
 
@@ -76,7 +76,7 @@ export interface Change<T> { added: T[]; removed: T[] }
 export function changes<T>(before: T[], after: T[]): Change<T> { const key = (x: T) => JSON.stringify(x), a = new Set(before.map(key)), b = new Set(after.map(key)); return { added: after.filter((x) => !a.has(key(x))), removed: before.filter((x) => !b.has(key(x))) }; }
 
 export interface Effect { level: 'bad' | 'warn'; text: string }
-const names = (list: string[]) => (list.length > 3 ? `${list.slice(0, 3).join(', ')} and ${list.length - 3} more` : list.join(', ').replace(/, ([^,]*)$/, ' and $1'));
+export const names = (list: string[]) => (list.length > 3 ? `${list.slice(0, 3).join(', ')} and ${list.length - 3} more` : list.join(', ').replace(/, ([^,]*)$/, ' and $1'));
 /** What the second list has and the first one does not, whatever pieces they are cut into. */
 function gained(from: Entry[], to: Entry[]): string[] {
   const covers = from.flatMap((e) => (e.address && block(e.address)) || []), hosts = new Set(from.map((e) => e.host));
@@ -105,16 +105,16 @@ export function effects(way: Way, before: Entry[], after: Entry[]): Effect[] {
   return out;
 }
 
-interface Unreached { route: string; by?: string }
-/** Private networks behind tunnels that devices with this profile do not reach, and the entry that keeps them out. */
+interface Unreached { route: string; /** Nothing of it is reached. Otherwise somebody may keep a part outside on purpose. */ whole: boolean; /** The entries that keep it out, or the ranges that no entry holds. */ outside: string[] }
+/** Private networks behind tunnels that devices with this profile do not reach, or only in part. All entries count together. */
 export function unreached(way: Way, list: Entry[], routes: string[]): Unreached[] {
   const blocks = list.flatMap((e) => { const b = e.address && block(e.address); return b ? [{ text: e.address!, b }] : []; });
   return [...new Set(routes)].flatMap((route): Unreached[] => {
-    const r = block(route);
+    const r = block(route), met = r ? blocks.filter(({ b }) => meet(b, r)) : [];
     if (!r) return [];
-    if (way === 'include') return blocks.some(({ b }) => holds(b, r)) ? [] : [{ route }];
-    const by = blocks.find(({ b }) => meet(b, r));
-    return by ? [{ route, by: by.text }] : [];
+    const left = met.reduce((rest, { b }) => rest.flatMap((x) => without(x, b)), [r]);
+    if (way === 'include') return left.length ? [{ route, whole: !met.length, outside: met.length ? left.map(toText) : [] }] : [];
+    return met.length ? [{ route, whole: !left.length, outside: met.map((e) => e.text) }] : [];
   });
 }
 /** The list with a way for a private network: a range that holds it is cut into pieces around it. */
@@ -149,6 +149,9 @@ export function domainEffects(before: Fallback[], after: Fallback[]): Effect[] {
 
 /** What a kind of check is called. */
 export const checkLabel = (type: string) => CHECKS[type]?.label ?? SERVICES[type]?.label ?? type.replace(/_s2s$/, '').replaceAll('_', ' ').replace(/^./, (c) => c.toUpperCase());
+
+/** The Access policies that use a check. Cloudflare lists them for each application, and several can share one. */
+export const policiesIn = (apps?: Record<string, string[] | null> | null): string[] => [...new Set(Object.values(apps ?? {}).flatMap((ids) => ids ?? []))];
 
 /** What was wanted and what was found, side by side. Technical names become words. */
 const WORDS: Record<string, string> = { operating_system: 'System', os_version_extra: 'Update build', os_distro_name: 'Distribution', os_distro_revision: 'Version of the distribution', requireAll: 'All disks', checkDisks: 'Disks', sha256: 'SHA-256', cve_id: 'CVE', id: 'List', eid_last_seen: 'Last seen', exists: 'Is there', running: 'Is running', enabled: 'Is on', path: 'Path', version: 'Version', operator: 'Comparison', signed: 'Is signed' };

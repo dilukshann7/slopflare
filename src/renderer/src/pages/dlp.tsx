@@ -30,7 +30,7 @@ export function DataLossPrevention({ tab, id }: { tab?: string; id?: string }) {
   if (id && tab === datasets.id) return <Dataset key={id} id={id} />;
   const shown = tab === datasets.id || tab === 'settings' ? tab : dlpProfiles.id;
   return (
-    <Page title="Data loss prevention" actions={<OpenZeroTrust />}>
+    <Page title="Data loss prevention" part={shown === dlpProfiles.id ? undefined : shown === datasets.id ? datasets.title : 'Settings'} actions={<OpenZeroTrust />}>
       <Segmented label="Show" value={shown} onChange={(t) => go(PAGE, t)} options={[[dlpProfiles.id, dlpProfiles.title], [datasets.id, datasets.title], ['settings', 'Settings']]} />
       {shown === dlpProfiles.id && (
         <div className="note-box">

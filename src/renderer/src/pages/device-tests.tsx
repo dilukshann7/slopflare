@@ -13,7 +13,7 @@ import { Tile } from '../ui/figures';
 import { ask, Async, Badge, Button, Card, Empty, Page, SearchBox, Segmented, Switch } from '../ui/kit';
 import { FormDialog, ResourceCard, useResource } from '../ui/resource';
 import { OpenZeroTrust } from './dlp';
-import { FleetHistory, Slowest, TEST_COLUMNS, TestTotals } from './device-tests-more';
+import { FleetHistory, Slowest, TEST_COLUMNS, TestTotals, usePeriod } from './device-tests-more';
 import './zerotrust.css';
 
 const PAGE = 'device-tests';
@@ -29,7 +29,7 @@ export function DeviceTests({ tab, id }: { tab?: string; id?: string }) {
   if (id && tab === 'devices') return <Device key={id} id={id} />;
   const shown = tab === 'devices' || tab === testRules.id ? tab : deviceTests.id;
   return (
-    <Page title="Device tests" actions={<OpenZeroTrust />}>
+    <Page title="Device tests" part={shown === deviceTests.id ? undefined : shown === 'devices' ? 'Devices now' : testRules.title} actions={<OpenZeroTrust />}>
       <Segmented label="Show" value={shown} onChange={(t) => go(PAGE, t)} options={[[deviceTests.id, deviceTests.title], ['devices', 'Devices now'], [testRules.id, testRules.title]]} />
       {shown === 'devices' ? <Fleet /> : shown === testRules.id ? <ResourceCard key={shown} def={testRules} place={[PAGE, shown]} /> : <><TestTotals /><ResourceCard key={shown} def={deviceTests} place={[PAGE, shown]} more={TEST_COLUMNS} /></>}
     </Page>
@@ -70,7 +70,7 @@ function Test({ id }: { id: string }) {
   const [editing, setEditing] = useState<Row | null>(null);
   const showing = useRef(editing);
   showing.current = editing;
-  const [period, setPeriod] = useState<Period>('day');
+  const [period, setPeriod] = usePeriod();
   const refresh = [key, ['dex-results', account.id, id]];
   const fresh = async () => {
     const now = (await reload()).rows.find((r) => r.test_id === id);
@@ -302,7 +302,7 @@ function Device({ id }: { id: string }) {
   const account = useAccount();
   const place = usePlaces();
   const path = `/accounts/${account.id}/dex/devices/${enc(id)}/fleet-status`;
-  const [period, setPeriod] = useState<Period>('day');
+  const [period, setPeriod] = usePeriod();
   const list = useDevices();
   const known = list.data?.list.find((d) => d.deviceId === id);
   const live = useApi(['dex-device', account.id, id], () => get<Live | null>(`${path}/live`, { since_minutes: 60 }), { poll: 60_000 });

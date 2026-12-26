@@ -16,11 +16,11 @@ export function DeviceSettings() {
   return <div className="stack">{stopped && <Emergency />}<Async query={query} rows={6} needs={NEEDS}>{(s) => <Settings settings={s} />}</Async>{!stopped && <Emergency />}</div>;
 }
 
-function useSave(seen: Row) {
+function useSave(seen: Row, dialog = false) {
   const account = useAccount(), path = `/accounts/${account.id}/devices/settings`;
   return async (change: Row) => {
     const now = (await get<Row | null>(path)) ?? {};
-    if (Object.keys(change).some((k) => (now[k] ?? null) !== (seen[k] ?? null))) throw new Error('This was changed elsewhere after you opened it, so nothing was saved. It is loaded again, so look at it first.');
+    if (Object.keys(change).some((k) => (now[k] ?? null) !== (seen[k] ?? null))) throw new Error(`This was changed elsewhere after you opened it, so nothing was saved. ${dialog ? 'Close this window and open it again.' : 'It is loaded again, so look at it first.'}`);
     await call({ method: 'PATCH', path, body: change });
     const after = (await get<Row | null>(path)) ?? {};
     if (Object.entries(change).some(([k, v]) => !(!v && !after[k]) && after[k] !== v)) throw new Error('Cloudflare did not save this as you chose. Look at it in Cloudflare.');
@@ -48,7 +48,7 @@ function Settings({ settings: s }: { settings: Row }) {
 
 const TIMES = [3600, 10_800, 21_600, 43_200, 86_400];
 function CodesDialog({ settings, onClose }: { settings: Row; onClose: () => void }) {
-  const account = useAccount(), [s] = useState(settings), send = useSave(s), start = String(s.disable_for_time ?? 0), [value, setValue] = useState(start), options: [string, string][] = [['0', 'No codes'], ...TIMES.map((t): [string, string] => [String(t), span(t)])];
+  const account = useAccount(), [s] = useState(settings), send = useSave(s, true), start = String(s.disable_for_time ?? 0), [value, setValue] = useState(start), options: [string, string][] = [['0', 'No codes'], ...TIMES.map((t): [string, string] => [String(t), span(t)])];
   return <ChangeDialog title="Codes to turn the client off" action="Save" success="Changes saved" refresh={[deviceSettingsKey(account.id)]} needs={NEEDS} onClose={onClose} same={() => value === start} send={() => send({ disable_for_time: Number(value) })}><Field label="A code counts for" hint="Counted from the hour in which you look it up. Only needed if a profile locks the client."><select value={value} onChange={(e) => setValue(e.target.value)}>{(options.some(([v]) => v === start) ? options : [...options, [start, span(Number(start))] as [string, string]]).map(([v, label]) => <option key={v} value={v}>{label}</option>)}</select></Field></ChangeDialog>;
 }
 

@@ -1,8 +1,9 @@
 import { ChevronRight, Pencil, Plus, RotateCcw, Trash2, TriangleAlert } from 'lucide-react';
 import { useRef, useState, type ReactNode } from 'react';
 import { useAccount } from '../lib/account';
+import { useOpened } from '../lib/careful';
 import { call, CfError, enc, get, useAction, useApi } from '../lib/api';
-import { changes, DEFAULT_ENTRIES, domainEffects, domainProblem, effects, entriesBody, entryOf, entryProblem, fallbackBody, modeLabel, modeOf, MODES, nameOf, openWay, placeOf, PROTOCOLS, sameList, span, unreached, wayOf, type Effect, type Entry, type Fallback, type Profile, type Way } from '../lib/device-profile';
+import { changes, DEFAULT_ENTRIES, domainEffects, domainProblem, effects, entriesBody, entryOf, entryProblem, fallbackBody, modeLabel, modeOf, MODES, nameOf, names, openWay, placeOf, PROTOCOLS, sameList, span, unreached, wayOf, type Effect, type Entry, type Fallback, type Profile, type Way } from '../lib/device-profile';
 import { num } from '../lib/format';
 import { leave, useLeaveGuard } from '../lib/leave';
 import { useOrganization } from '../lib/organization';
@@ -27,7 +28,7 @@ function useSaveProfile(id: string, seen: Profile, success = 'Changes saved', op
   const account = useAccount(), path = pathOf(account.id, id), { key } = useResource(PROFILES);
   return useAction(async (change: Row) => {
     const now = await get<Profile>(path), text = (v: unknown) => JSON.stringify(v ?? null);
-    if (Object.keys(change).some((k) => text(now[k]) !== text(seen[k]))) throw new Error('This was changed elsewhere after you opened it, so nothing was saved. It is loaded again, so look at it first.');
+    if (Object.keys(change).some((k) => text(now[k]) !== text(seen[k]))) throw new Error(`This was changed elsewhere after you opened it, so nothing was saved. ${options.inline ? 'Close this window and open it again.' : 'It is loaded again, so look at it first.'}`);
     await call({ method: 'PATCH', path, body: change });
     const after = await get<Profile>(path), odd = Object.entries(change).some(([k, v]) => typeof v !== 'object' && !(!v && !after[k]) && after[k] !== v);
     if (odd) throw new Error('Cloudflare did not save this as you chose. Your plan may leave it out. Look at it in Cloudflare.');
@@ -182,7 +183,7 @@ const RESTART = `Every device with this profile loses its connection for a momen
 interface Lists { exclude: Entry[]; include: Entry[] }
 const tunnelKey = (account: string, id: string) => ['device-profile', account, id, 'split-tunnels'];
 const loadLists = async (path: string): Promise<Lists> => { const [exclude, include] = await Promise.all(['exclude', 'include'].map((way) => get<Entry[] | null>(`${path}/${way}`))); return { exclude: exclude ?? [], include: include ?? [] }; };
-const STALE = 'Somebody else changed this list meanwhile, so nothing was saved. It is loaded again. Your changes are gone, so make them once more.';
+const STALE = 'Somebody else changed this list meanwhile, so nothing was saved.', AGAIN = 'It is loaded again. Your changes are gone, so make them once more.';
 
 function SplitTunnels({ id }: { id: string; profile: Profile }) {
   const account = useAccount(), path = pathOf(account.id, id), key = tunnelKey(account.id, id), query = useApi(key, () => loadLists(path));
@@ -191,21 +192,21 @@ function SplitTunnels({ id }: { id: string; profile: Profile }) {
 
 function Tunnels({ id, lists, reload }: { id: string; lists: Lists; reload: () => Promise<unknown> }) {
   const account = useAccount(), path = pathOf(account.id, id), way = wayOf(lists.exclude, lists.include), [draft, setOwn] = useState<{ list: Entry[]; seen: Entry[] } | null>(null), saved = draft?.seen ?? lists[way], list = draft?.list ?? saved, diff = changes(entriesBody(saved), entriesBody(list)), dirty = !!draft && (diff.added.length > 0 || diff.removed.length > 0);
-  const [text, setText] = useState(''), [open, setOpen] = useState<{ old?: Entry } | null>(null), [switching, setSwitching] = useState(false), latest = useRef(dirty);
+  const [text, setText] = useState(''), [open, setOpen] = useState<{ old?: Entry; list: Entry[]; seen: Entry[] } | null>(null), [switching, setSwitching] = useState(false), latest = useRef(dirty);
   latest.current = dirty;
   useLeaveGuard(() => latest.current, { title: 'Leave without saving the list?', body: 'Your changes are lost.', action: 'Leave' });
   /** The changes belong to the list as it was when they began. It may be loaded again meanwhile. */
-  const setDraft = (next: Entry[] | null) => setOwn(next && { list: next, seen: saved });
-  const refresh = [tunnelKey(account.id, id), profileKey(account.id, id)], routes = useRoutes(), missed = unreached(way, list, routes), means = effects(way, saved, list);
+  const setDraft = (next: Entry[] | null) => setOwn(next && { list: next, seen: saved }), start = (old?: Entry) => setOpen({ old, list, seen: saved });
+  const refresh = [tunnelKey(account.id, id), profileKey(account.id, id)], routes = useRoutes(), missing = unreached(way, list, routes.list), missed = missing.filter((m) => m.whole), parts = missing.filter((m) => !m.whole), means = effects(way, saved, list);
   /** PUT replaces the whole list, so it is read again right before, and looked at afterwards. */
-  const put = async (to: Way, next: Entry[]) => {
+  const put = async (from: Way, seen: Entry[], to: Way, next: Entry[]) => {
     const now = await loadLists(path);
-    if (!sameList(now[way], saved)) { setDraft(null); await reload(); throw new Error(STALE); }
+    if (!sameList(now[from], seen)) throw new Stale();
     await call({ method: 'PUT', path: `${path}/${to}`, body: entriesBody(next) });
     const after = await loadLists(path);
     if (!sameList(after[to].map(placeOf).map((address) => ({ address })), next.map(placeOf).map((address) => ({ address })))) throw new Error('Cloudflare saved another list than expected. Look at it now, so that nobody loses the connection.');
   };
-  const save = useAction(async () => { await put(way, list); }, { success: 'List saved', refresh, needs: NEEDS, inline: true, onDone: () => setDraft(null) });
+  const save = useAction(async () => { try { await put(way, saved, way, list); } catch (error) { if (!(error instanceof Stale)) throw error; setDraft(null); await reload(); throw new Error(`${STALE} ${AGAIN}`); } }, { success: 'List saved', refresh, needs: NEEDS, inline: true, onDone: () => setDraft(null) });
   const reset = useAction(async () => { await call({ method: 'DELETE', path: `${path}/exclude` }); }, { success: 'The list is as Cloudflare begins with it', refresh, needs: NEEDS, onDone: () => setDraft(null) });
   const submit = async () => { const bad = means.some((e) => e.level === 'bad'); if (await ask({ title: 'Save this list?', body: <div className="stack tight">{means.map((e) => <p key={e.text}>{e.text}</p>)}<p>{RESTART}</p></div>, action: 'Save list', safe: !bad, typeToConfirm: bad ? 'save' : undefined })) save.mutate(); };
   const words = text.trim().toLowerCase(), shown = words ? list.filter((e) => `${placeOf(e)} ${e.description ?? ''}`.toLowerCase().includes(words)) : list, isNew = (e: Entry) => !!draft && !saved.includes(e);
@@ -214,26 +215,34 @@ function Tunnels({ id, lists, reload }: { id: string; lists: Lists; reload: () =
     <div className="stack">
       <Card title="Which traffic goes through Cloudflare">
         <Line title={exclude ? 'Everything, except the list below' : 'Only the list below'} control={<Button disabled={dirty} title={dirty ? 'Save or discard your changes first' : undefined} onClick={() => setSwitching(true)}>Switch</Button>}>{exclude ? 'Policies count for all traffic that is not in the list. This is how Cloudflare begins.' : 'All other traffic goes straight to the internet, and no web or network policy counts for it.'} DNS lookups go through Cloudflare either way, except for the local domains.</Line>
-        {missed.length > 0 && <div className="zg-pad" style={{ paddingTop: 14 }}><div className="trust-warn"><TriangleAlert size={16} /><div><b>{missed.length === 1 ? 'A private network cannot be reached' : `${missed.length} private networks cannot be reached`}</b> with this profile, although a tunnel leads there: {missed.slice(0, 3).map((m) => `${m.route}${m.by ? ` (kept out by ${m.by})` : ''}`).join(', ')}{missed.length > 3 && ` and ${missed.length - 3} more`}. <button type="button" className="link" onClick={() => setDraft(missed.reduce((l, m) => openWay(way, l, m.route), list))}>Make a way</button></div></div></div>}
+        {missed.length > 0 && <div className="zg-pad" style={{ paddingTop: 14 }}><div className="trust-warn"><TriangleAlert size={16} /><div><b>{missed.length === 1 ? 'A private network cannot be reached' : `${missed.length} private networks cannot be reached`}</b> with this profile, although a tunnel leads there: {missed.slice(0, 3).map((m) => `${m.route}${m.outside.length ? ` (kept out by ${names(m.outside)})` : ''}`).join(', ')}{missed.length > 3 && ` and ${missed.length - 3} more`}. <button type="button" className="link" disabled={save.isPending} onClick={() => setDraft(missed.reduce((l, m) => openWay(way, l, m.route), list))}>Make a way</button></div></div></div>}
+        {parts.length > 0 && <p className="zg-pad small muted">{parts.slice(0, 3).map((m) => `Of the private network ${m.route}, a part goes past Cloudflare: ${names(m.outside)}.`).join(' ')}{parts.length > 3 && ` The same is true for ${parts.length - 3} more.`}</p>}
+        {(routes.failed || routes.more) && <p className="zg-pad small muted">{routes.failed ? 'Your private networks could not be read, so it is not known whether devices with this profile reach them.' : 'You have more private networks than were loaded, so not all of them were checked.'}</p>}
       </Card>
-      <Card title={<><h2>{exclude ? 'Goes past Cloudflare' : 'Goes through Cloudflare'}</h2>{list.length > 0 && <span className="count">{num(list.length)}</span>}</>} actions={<>{list.length > 8 && <SearchBox value={text} onChange={setText} placeholder="Filter entries" />}{exclude && !sameList(saved, DEFAULT_ENTRIES) && <Button busy={reset.isPending} onClick={async () => { const back = effects('exclude', saved, DEFAULT_ENTRIES); if (await ask({ title: 'Back to the list that Cloudflare begins with?', body: <div className="stack tight"><p>All of your own entries are lost.</p>{back.map((e) => <p key={e.text}>{e.text}</p>)}<p>{RESTART}</p></div>, action: 'Start over', typeToConfirm: 'start over' })) reset.mutate(); }}><RotateCcw size={14} /> Start over</Button>}<Button kind="primary" onClick={() => setOpen({})}><Plus size={15} /> Add entry</Button></>}>
+      <Card title={<><h2>{exclude ? 'Goes past Cloudflare' : 'Goes through Cloudflare'}</h2>{list.length > 0 && <span className="count">{num(list.length)}</span>}</>} actions={<>{list.length > 8 && <SearchBox value={text} onChange={setText} placeholder="Filter entries" />}{exclude && !sameList(saved, DEFAULT_ENTRIES) && <Button busy={reset.isPending} onClick={async () => { const back = effects('exclude', saved, DEFAULT_ENTRIES); if (await ask({ title: 'Back to the list that Cloudflare begins with?', body: <div className="stack tight"><p>All of your own entries are lost.</p>{back.map((e) => <p key={e.text}>{e.text}</p>)}<p>{RESTART}</p></div>, action: 'Start over', typeToConfirm: 'start over' })) reset.mutate(); }}><RotateCcw size={14} /> Start over</Button>}<Button kind="primary" disabled={save.isPending} onClick={() => start()}><Plus size={15} /> Add entry</Button></>}>
         {!list.length ? <Empty title={exclude ? 'Nothing goes past Cloudflare' : 'Nothing goes through Cloudflare'}>{exclude ? 'Devices need a few addresses to get into a network at all. Start over to get them back.' : 'Add the private networks and domains that people reach through Cloudflare.'}</Empty> : !shown.length ? <Empty title={`Nothing matches “${text}”`} action={<Button onClick={() => setText('')}>Clear filter</Button>} /> : (
           <div className="table-wrap"><table>
             <thead><tr><th>Address or domain</th><th>Description</th><th /></tr></thead>
-            <tbody>{shown.map((e) => <tr key={placeOf(e)} className={isNew(e) ? 'zg-changed' : undefined}><td className="mono"><div className="cell">{placeOf(e)}</div></td><td><div className="cell">{e.description}</div></td><td><div className="row" style={{ justifyContent: 'flex-end' }}><IconButton label={`Edit ${placeOf(e)}`} onClick={() => setOpen({ old: e })}><Pencil size={15} /></IconButton><IconButton danger label={`Take out ${placeOf(e)}`} onClick={() => setDraft(list.filter((x) => x !== e))}><Trash2 size={15} /></IconButton></div></td></tr>)}</tbody>
+            <tbody>{shown.map((e) => <tr key={placeOf(e)} className={isNew(e) ? 'zg-changed' : undefined}><td className="mono"><div className="cell">{placeOf(e)}</div></td><td><div className="cell">{e.description}</div></td><td><div className="row" style={{ justifyContent: 'flex-end' }}><IconButton label={`Edit ${placeOf(e)}`} disabled={save.isPending} onClick={() => start(e)}><Pencil size={15} /></IconButton><IconButton danger label={`Take out ${placeOf(e)}`} disabled={save.isPending} onClick={() => setDraft(list.filter((x) => x !== e))}><Trash2 size={15} /></IconButton></div></td></tr>)}</tbody>
           </table></div>
         )}
       </Card>
       {(dirty || save.error) && <SaveBar added={diff.added.length} removed={diff.removed.filter((r) => !diff.added.some((a) => placeOf(a) === placeOf(r))).length} effects={means} error={save.error} attempt={save.submittedAt} busy={save.isPending} onDiscard={() => { setDraft(null); save.reset(); }} onSave={submit} />}
-      {open && <EntryDialog old={open.old} list={list} way={way} onClose={() => setOpen(null)} onSave={(e) => { setDraft(open.old ? list.map((x) => (x === open.old ? e : x)) : [...list, e]); setOpen(null); }} />}
+      {open && <EntryDialog old={open.old} list={open.list} way={way} onClose={() => setOpen(null)} onSave={(e) => { setOwn({ list: open.old ? open.list.map((x) => (x === open.old ? e : x)) : [...open.list, e], seen: open.seen }); setOpen(null); }} />}
       {switching && <SwitchDialog way={way} saved={saved} routes={routes} refresh={refresh} send={put} onClose={() => setSwitching(false)} />}
     </div>
   );
 }
 
 const ROUTES = SECTIONS.networks.find((d) => d.id === 'routes')!;
-/** Private networks behind the tunnels of the account. */
-const useRoutes = () => (useResource(ROUTES).query.data?.rows ?? []).map((r) => String(r.network));
+interface Routes { list: string[]; loading: boolean; failed: boolean; /** Cloudflare has more. */ more: boolean }
+/** Private networks behind the tunnels of the account. The token may read devices and no tunnels, and then none is known. */
+function useRoutes(): Routes {
+  const { data, error } = useResource(ROUTES).query;
+  return { list: (data?.rows ?? []).map((r) => String(r.network)), loading: !data && !error, failed: !data && !!error, more: !!data?.more };
+}
+/** The list is not the one that the person has seen. */
+class Stale extends Error { constructor() { super(`${STALE} Close this window and open it again.`); } }
 
 function EntryDialog({ old, list, way, onSave, onClose }: { old?: Entry; list: Entry[]; way: Way; onSave: (e: Entry) => void; onClose: () => void }) {
   const [text, setText] = useState(old ? placeOf(old) : ''), [note, setNote] = useState(old?.description ?? '');
@@ -245,13 +254,15 @@ function EntryDialog({ old, list, way, onSave, onClose }: { old?: Entry; list: E
   );
 }
 
-function SwitchDialog({ way, saved, routes, refresh, send, onClose }: { way: Way; saved: Entry[]; routes: string[]; refresh: unknown[][]; send: (to: Way, next: Entry[]) => Promise<void>; onClose: () => void }) {
-  const team = useOrganization().data?.auth_domain, toInclude = way === 'exclude', [own, setText] = useState<string | null>(null), text = own ?? [...new Set([...routes, ...(team ? [team] : [])])].join('\n'), rows = [...new Set(text.split(/[\s,;]+/).filter(Boolean))], next = toInclude ? rows.map((r) => entryOf(r, '')) : DEFAULT_ENTRIES;
+function SwitchDialog({ way: now, saved: list, routes, refresh, send, onClose }: { way: Way; saved: Entry[]; routes: Routes; refresh: unknown[][]; send: (from: Way, seen: Entry[], to: Way, next: Entry[]) => Promise<void>; onClose: () => void }) {
+  const { way, saved } = useOpened({ way: now, saved: list });
+  const known = routes.loading ? 'Your private networks are still loading.' : routes.failed ? 'Your private networks could not be read, so enter them yourself.' : routes.more ? 'Only a part of your private networks is filled in, so add the others yourself.' : routes.list.length ? 'Your private networks are filled in.' : 'No tunnel leads to a private network.';
+  const team = useOrganization().data?.auth_domain, toInclude = way === 'exclude', [own, setText] = useState<string | null>(null), text = own ?? [...new Set([...routes.list, ...(team ? [team] : [])])].join('\n'), rows = [...new Set(text.split(/[\s,;]+/).filter(Boolean))], next = toInclude ? rows.map((r) => entryOf(r, '')) : DEFAULT_ENTRIES;
   return (
-    <ChangeDialog title={toInclude ? 'Send only a list through Cloudflare' : 'Send everything through Cloudflare'} action="Switch" success="Switched" refresh={refresh} needs={NEEDS} onClose={onClose} send={() => send(toInclude ? 'include' : 'exclude', next)}
-      problem={() => (!toInclude ? null : !rows.length ? 'Enter at least one address or domain. Otherwise nothing goes through Cloudflare.' : rows.map((r) => entryProblem(r, [])).find(Boolean) ?? null)}
+    <ChangeDialog title={toInclude ? 'Send only a list through Cloudflare' : 'Send everything through Cloudflare'} action="Switch" success="Switched" refresh={refresh} needs={NEEDS} onClose={onClose} send={() => send(way, saved, toInclude ? 'include' : 'exclude', next)}
+      problem={() => (!toInclude ? null : routes.loading ? `${known} Try it again in a moment.` : !rows.length ? 'Enter at least one address or domain. Otherwise nothing goes through Cloudflare.' : rows.map((r) => entryProblem(r, [])).find(Boolean) ?? null)}
       sure={() => ask({ title: toInclude ? 'Send only this list through Cloudflare?' : 'Send everything through Cloudflare?', typeToConfirm: 'switch', action: 'Switch', body: <div className="stack tight"><p>{toInclude ? `Everything else goes straight to the internet. No web or network policy counts for it any more, and nobody sees it in the log.` : 'All traffic of the devices goes through Cloudflare then, and your policies count for it. Private addresses stay outside, as Cloudflare begins with it.'}</p><p>The {num(saved.length)} entries that are there now are lost.</p><p>{RESTART}</p></div> })}>
-      {toInclude ? <Field label="Goes through Cloudflare" hint={`One IP range or domain per line. ${team ? 'Your private networks and your team domain are filled in.' : 'Add your team domain, such as example.cloudflareaccess.com.'} Also add the address of your login method, or people cannot sign in when a policy needs the client.`}><textarea rows={6} value={text} spellCheck={false} onChange={(e) => setText(e.target.value)} /></Field> : <p className="muted">The list then begins with the entries of Cloudflare, which keep private addresses and the basics of a network outside.</p>}
+      {toInclude ? <Field label="Goes through Cloudflare" hint={`One IP range or domain per line. ${known} ${team ? 'Your team domain is filled in too.' : 'Add your team domain, such as example.cloudflareaccess.com.'} Also add the address of your login method, or people cannot sign in when a policy needs the client.`}><textarea rows={6} value={text} spellCheck={false} onChange={(e) => setText(e.target.value)} /></Field> : <p className="muted">The list then begins with the entries of Cloudflare, which keep private addresses and the basics of a network outside.</p>}
       <p className="small muted">The present list is deleted. To keep it, copy it: <span className="mono break" style={{ userSelect: 'text' }}>{saved.map(placeOf).join(', ') || 'nothing'}</span></p>
     </ChangeDialog>
   );
@@ -266,14 +277,14 @@ function LocalDomains({ id }: { id: string; profile: Profile }) {
 }
 
 function Domains({ id, now, reload }: { id: string; now: Fallback[]; reload: () => Promise<unknown> }) {
-  const account = useAccount(), path = `${pathOf(account.id, id)}/fallback_domains`, [draft, setOwn] = useState<{ list: Fallback[]; seen: Fallback[] } | null>(null), saved = draft?.seen ?? now, list = draft?.list ?? saved, diff = changes(fallbackBody(saved), fallbackBody(list)), dirty = !!draft && (diff.added.length > 0 || diff.removed.length > 0), [open, setOpen] = useState<{ old?: Fallback } | null>(null), latest = useRef(dirty);
+  const account = useAccount(), path = `${pathOf(account.id, id)}/fallback_domains`, [draft, setOwn] = useState<{ list: Fallback[]; seen: Fallback[] } | null>(null), saved = draft?.seen ?? now, list = draft?.list ?? saved, diff = changes(fallbackBody(saved), fallbackBody(list)), dirty = !!draft && (diff.added.length > 0 || diff.removed.length > 0), [open, setOpen] = useState<{ old?: Fallback; list: Fallback[]; seen: Fallback[] } | null>(null), latest = useRef(dirty);
   latest.current = dirty;
   useLeaveGuard(() => latest.current, { title: 'Leave without saving the list?', body: 'Your changes are lost.', action: 'Leave' });
-  const setDraft = (next: Fallback[] | null) => setOwn(next && { list: next, seen: saved });
+  const setDraft = (next: Fallback[] | null) => setOwn(next && { list: next, seen: saved }), start = (old?: Fallback) => setOpen({ old, list, seen: saved });
   const refresh = [domainKey(account.id, id), profileKey(account.id, id)], means = domainEffects(saved, list);
   const save = useAction(async () => {
     const fresh = (await get<Fallback[] | null>(path)) ?? [];
-    if (!sameList(fallbackBody(fresh), fallbackBody(saved))) { setDraft(null); await reload(); throw new Error(STALE); }
+    if (!sameList(fallbackBody(fresh), fallbackBody(saved))) { setDraft(null); await reload(); throw new Error(`${STALE} ${AGAIN}`); }
     await call({ method: 'PUT', path, body: fallbackBody(list) });
   }, { success: 'List saved', refresh, needs: NEEDS, inline: true, onDone: () => setDraft(null) });
   const reset = useAction(() => call({ method: 'DELETE', path }), { success: 'The list is as Cloudflare begins with it', refresh, needs: NEEDS, onDone: () => setDraft(null) });
@@ -281,17 +292,17 @@ function Domains({ id, now, reload }: { id: string; now: Fallback[]; reload: () 
   const own = [...list].sort((a, b) => Number(!!b.dns_server?.length) - Number(!!a.dns_server?.length));
   return (
     <div className="stack">
-      <Card title={<><h2>Local domains</h2>{list.length > 0 && <span className="count">{num(list.length)}</span>}</>} actions={<><Button busy={reset.isPending} onClick={async () => { if (await ask({ title: 'Back to the list that Cloudflare begins with?', body: `All of your own domains and DNS servers are lost, so names inside your network no longer open. ${RESTART}`, action: 'Start over', typeToConfirm: 'start over' })) reset.mutate(); }}><RotateCcw size={14} /> Start over</Button><Button kind="primary" onClick={() => setOpen({})}><Plus size={15} /> Add domain</Button></>}>
+      <Card title={<><h2>Local domains</h2>{list.length > 0 && <span className="count">{num(list.length)}</span>}</>} actions={<><Button busy={reset.isPending} onClick={async () => { if (await ask({ title: 'Back to the list that Cloudflare begins with?', body: `All of your own domains and DNS servers are lost, so names inside your network no longer open. ${RESTART}`, action: 'Start over', typeToConfirm: 'start over' })) reset.mutate(); }}><RotateCcw size={14} /> Start over</Button><Button kind="primary" disabled={save.isPending} onClick={() => start()}><Plus size={15} /> Add domain</Button></>}>
         <p className="zg-pad muted">For these domains, the client asks a DNS server inside your network and not Gateway. So DNS policies and the log do not count for them. Each entry also counts for everything below it.</p>
         {!list.length ? <Empty title="No local domains">Gateway answers all names. Names that only your own DNS server knows do not open.</Empty> : (
           <div className="table-wrap"><table>
             <thead><tr><th>Domain</th><th>DNS servers</th><th>Description</th><th /></tr></thead>
-            <tbody>{own.map((f) => <tr key={f.suffix} className={draft && !saved.includes(f) ? 'zg-changed' : undefined}><td className="mono"><div className="cell">{f.suffix}</div></td><td className={f.dns_server?.length ? 'mono' : 'muted'}>{f.dns_server?.length ? f.dns_server.join(', ') : 'The one of the network'}</td><td><div className="cell">{f.description}</div></td><td><div className="row" style={{ justifyContent: 'flex-end' }}><IconButton label={`Edit ${f.suffix}`} onClick={() => setOpen({ old: f })}><Pencil size={15} /></IconButton><IconButton danger label={`Take out ${f.suffix}`} onClick={() => setDraft(list.filter((x) => x !== f))}><Trash2 size={15} /></IconButton></div></td></tr>)}</tbody>
+            <tbody>{own.map((f) => <tr key={f.suffix} className={draft && !saved.includes(f) ? 'zg-changed' : undefined}><td className="mono"><div className="cell">{f.suffix}</div></td><td className={f.dns_server?.length ? 'mono' : 'muted'}>{f.dns_server?.length ? f.dns_server.join(', ') : 'The one of the network'}</td><td><div className="cell">{f.description}</div></td><td><div className="row" style={{ justifyContent: 'flex-end' }}><IconButton label={`Edit ${f.suffix}`} disabled={save.isPending} onClick={() => start(f)}><Pencil size={15} /></IconButton><IconButton danger label={`Take out ${f.suffix}`} disabled={save.isPending} onClick={() => setDraft(list.filter((x) => x !== f))}><Trash2 size={15} /></IconButton></div></td></tr>)}</tbody>
           </table></div>
         )}
       </Card>
       {(dirty || save.error) && <SaveBar added={diff.added.length} removed={diff.removed.filter((r) => !diff.added.some((a) => a.suffix === r.suffix)).length} effects={means} error={save.error} attempt={save.submittedAt} busy={save.isPending} onDiscard={() => { setDraft(null); save.reset(); }} onSave={submit} />}
-      {open && <DomainDialog old={open.old} list={list} onClose={() => setOpen(null)} onSave={(f) => { setDraft(open.old ? list.map((x) => (x === open.old ? f : x)) : [...list, f]); setOpen(null); }} />}
+      {open && <DomainDialog old={open.old} list={open.list} onClose={() => setOpen(null)} onSave={(f) => { setOwn({ list: open.old ? open.list.map((x) => (x === open.old ? f : x)) : [...open.list, f], seen: open.seen }); setOpen(null); }} />}
     </div>
   );
 }

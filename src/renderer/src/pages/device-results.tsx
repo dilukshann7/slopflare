@@ -2,7 +2,7 @@ import { useInfiniteQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useAccount } from '../lib/account';
 import { get, type CfError } from '../lib/api';
-import { checkLabel } from '../lib/device-profile';
+import { checkLabel, policiesIn } from '../lib/device-profile';
 import type { Filter, FilterField } from '../lib/filters';
 import { dash, num } from '../lib/format';
 import { rangeOf, type RangeId } from '../lib/ranges';
@@ -60,4 +60,4 @@ export function CheckResults({ device }: { device?: string }) {
   );
 }
 /** The log and the page of a device say the same with other names. */
-const resultOf = (e: Entry): Row & Parameters<typeof ResultDialog>[0]['result'] => ({ rule_id: e.posture.id, rule_name: e.posture.name, type: e.posture.type, success: e.posture.success, check: e.posture.check, input: e.posture.input, timestamp: e.timestamp, user_email: e.user.email, gateway: e.posture.gateway_policies, access: Object.keys(e.posture.access_apps ?? {}) });
+const resultOf = (e: Entry): Row & Parameters<typeof ResultDialog>[0]['result'] => ({ rule_id: e.posture.id, rule_name: e.posture.name, type: e.posture.type, success: e.posture.success, check: e.posture.check, input: e.posture.input, timestamp: e.timestamp, user_email: e.user.email, gateway: e.posture.gateway_policies, access: policiesIn(e.posture.access_apps) });
