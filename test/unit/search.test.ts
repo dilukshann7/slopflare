@@ -82,7 +82,20 @@ describe('the search of the app', () => {
     ['nxdomain', 'zones/z/dns/analytics'], ['dns analytics', 'zones/z/dns/analytics'], ['example.com dns', 'zones/z/dns'], ['hotlink', 'zones/z/security/settings'], ['challenge passage', 'zones/z/security/settings'], ['owasp', 'zones/z/security/managed'], ['false positive', 'zones/z/security/managed'],
     ['invalidate cache', 'zones/z/caching'], ['purge cache', 'zones/z/caching'], ['set-cookie', 'zones/z/rules/cache-responses'], ['cache key', 'zones/z/rules/cache'], ['all rules', 'zones/z/rules/overview'], ['error page', 'zones/z/rules/errors'], ['blocked page', 'zones/z/rules/custom-pages'], ['received mail', 'zones/z/email/received'], ['dns tags', 'zones/z/dns'],
     ['export dns', 'zones/z/dns'], ['import zone file', 'zones/z/dns'], ['rollout', 'workers'], ['pin', 'home'], ['pinned', 'home'], ['favorites', 'home'], ['second token', 'logins'], ['another account', 'logins'], ['logout', 'logins'], ['log out', 'logins'],
+    ['mx', 'zones/z/dns'], ['mx record', 'zones/z/dns'], ['environment variables', 'workers'], ['dns policy', 'gateway/rules'], ['http policy', 'gateway/rules'], ['split tunneling', 'devices/profiles'], ['r2 cors', 'r2'], ['lifecycle', 'r2'], ['public bucket', 'r2'], ['s3 api', 'r2'], ['preview url', 'workers'], ['who logged in', 'access/sign-ins'], ['email alert', 'notifications'], ['zone id', 'zones/z/overview'],
+    ['rum', 'web-analytics'], ['table', 'd1'], ['dlp', 'dlp'], ['waf', 'zones/z/security/waf'], ['firewall rules', 'zones/z/security/waf'], ['minimum tls', 'zones/z/ssl/encryption'], ['tls version', 'zones/z/ssl/encryption'], ['transform rules', 'zones/z/rules/rewrites'],
+    ['namespaces', 'ai-search/ai-search'], ['sent messages', 'email/messages'], ['spam messages', 'email-security/messages'], ['dlp settings', 'dlp/settings'], ['devices now', 'device-tests/devices'],
   ])('finds "%s"', (text, to) => expect(look(text)[0]).toBe(to));
+  it('knows every list of a product by its name', async () => {
+    const { SECTIONS } = await import('../../src/renderer/src/data/resources'), { itemOf } = await import('../../src/renderer/src/nav');
+    const missing = Object.entries(SECTIONS).flatMap(([page, defs]) => defs.filter((d) => d.title !== itemOf(page)?.label && defs.length > 1 && !look(`${d.title} ${itemOf(page)?.label ?? ''}`).includes(`${page}/${d.id}`)).map((d) => `${page}/${d.id}`));
+    expect(missing).toEqual([]);
+  });
+  it('names every part of a domain as a page does, and not with a word of its address', async () => {
+    const { placeName } = await import('../../src/renderer/src/pages/palette'), { ZONE } = await import('../../src/renderer/src/data/resources');
+    expect([placeName('ssl', 'encryption'), placeName('analytics', 'security'), placeName('dns'), placeName('caching', 'tiered')]).toEqual(['Encryption', 'Security of all requests', 'DNS', 'Caching']);
+    for (const { id, title } of ZONE.ssl) expect(placeName('ssl', id)).toBe(title);
+  });
   it('offers streams of events for "create stream" too', () => expect(look('create stream')).toContain('pipelines/streams'));
   it('still finds nothing for what does not exist', () => expect(look('create nonsense')).toEqual([]));
 });
@@ -129,6 +142,15 @@ describe('recent entries', () => {
     remember('a', row('two'));
     remember('a', row('one'));
     expect(recent('a').map((e) => e.row?.id)).toEqual(['one', 'two']);
+  });
+  it('leaves out the value of a DNS record, also of one that an earlier version stored', () => {
+    const record: Entry = { label: '_dmarc.example.com', detail: 'TXT v=secret-value', group: 'DNS records', to: ['zones', '1', 'dns'], row: { list: 'dns-records', id: 'r1' } };
+    remember('a', record);
+    expect(store.get('recent:a')).not.toContain('secret-value');
+    expect(recent('a')[0]).toMatchObject({ label: '_dmarc.example.com', detail: 'TXT' });
+    store.set('recent:b', JSON.stringify([entries[0], record]));
+    expect(recent('b').map((e) => e.detail)).toEqual(['Compute', 'TXT']);
+    expect(store.get('recent:b')).not.toContain('secret-value');
   });
   it('survives damaged storage', () => {
     for (const bad of ['{', '{}', '[1,null,{"label":"x"}]']) {

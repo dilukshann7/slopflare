@@ -34,6 +34,8 @@ describe('pinned things', () => {
   });
   it('say what they are', () => {
     expect(aboutPin(zone)).toBe('Domain');
+    // The figures of all buckets are no bucket.
+    expect([aboutPin(bucket), aboutPin({ ...pin('R2 buckets', 'r2', '_metrics'), note: 'Metrics' })]).toEqual(['R2 bucket', expect.not.stringContaining('bucket')]);
     expect(aboutPin({ ...zone, note: 'DNS' })).toBe('Domain, DNS');
     expect(aboutPin({ ...pin('shop.example.com', 'zones', 'a1', 'balancing', 'balancers', 'b1'), note: 'Rules' })).toBe('Load balancer, Rules');
     expect(aboutPin({ ...pin('www', 'zones', 'a1', 'dns'), note: 'A record', row: { list: 'dns-records', id: 'r1' } })).toBe('Domains, A record');

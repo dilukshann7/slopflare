@@ -168,7 +168,7 @@ function Look({ look, wrong }: { look?: WatchLook; wrong?: string }) {
 }
 
 /** Opens the page that a notification leads to. `clear` closes what may stand over it. */
-export function useWantedPage(account: string | undefined, choose: (id: string) => void, clear: () => void) {
+export function useWantedPage(account: string | undefined, choose: (id: string) => void, clear: (page: boolean) => void) {
   const latest = useRef({ account, choose, clear });
   latest.current = { account, choose, clear };
   useEffect(() => {
@@ -176,10 +176,13 @@ export function useWantedPage(account: string | undefined, choose: (id: string) 
       const target = await bridge.background.wantedPage();
       if (!target) return;
       // The search and the settings hold nothing that could be lost.
-      const other = document.querySelector('dialog[open]:not(.palette, [aria-label="Settings"])');
+      const other = document.querySelector('dialog[open]:not(.palette, [aria-label="Settings"])'), sameAccount = target.account === latest.current.account;
+      // Already there. What somebody types on this page stays.
+      if (sameAccount && location.hash === `#/${target.page.map(encodeURIComponent).join('/')}`) return other ? undefined : latest.current.clear(false);
       if (other && !(await ask({ title: 'Open the page of the notification?', body: 'This closes the window that is open here, with what you entered.', action: 'Open page' }))) return;
-      if (target.account !== latest.current.account && !(await mayLeave())) return;
-      latest.current.clear();
+      if ((other || !sameAccount) && !(await mayLeave())) return;
+      // A window can belong to a page that stays when only its part changes, so the page is built anew.
+      latest.current.clear(!!other);
       if (target.account !== latest.current.account) latest.current.choose(target.account);
       go(...target.page);
     };

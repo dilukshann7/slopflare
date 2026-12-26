@@ -21,10 +21,13 @@ export const placeOf = ({ to, row }: Pick<Pin, 'to' | 'row'>) => to.map(encodeUR
 export const isPinned = (list: Pin[], pin: Pick<Pin, 'to' | 'row'>) => list.some((p) => placeOf(p) === placeOf(pin));
 export const without = (list: Pin[], pin: Pick<Pin, 'to' | 'row'>) => list.filter((p) => placeOf(p) !== placeOf(pin));
 
+/** The figures of all buckets stand where a bucket would. No name of a bucket can begin with this sign. */
+export const isFigures = (to: string[]) => to[0] === 'r2' && to[1] === '_metrics';
+
 /** What stands below the name of a pin. */
 export function aboutPin({ name, to, note, row }: Pin): string {
   const product = itemOf(to[0]), group = groupOf(to[0]);
-  const kind = (!row && (zoneItemAt(to) ?? (to.length > 1 && KIND[to[0]]))) || (product?.label === name ? group.label : product?.label);
+  const kind = (!row && (zoneItemAt(to) ?? (to.length > 1 && !isFigures(to) && KIND[to[0]]))) || (product?.label === name ? group.label : product?.label);
   return [kind === name ? undefined : kind, note].filter(Boolean).join(', ');
 }
 

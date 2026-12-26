@@ -1,13 +1,13 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { Info, RefreshCw, Search } from 'lucide-react';
-import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import type { AuthStatus } from '../../shared/types';
 import { SECTIONS } from './data/resources';
 import { AccountContext, AccountsContext, loadAccounts } from './lib/account';
 import { bridge, refreshAll, useApi } from './lib/api';
 import { nameFrom, openLogins, rememberFor } from './lib/logins';
 import { viewOf } from './lib/motion';
-import { go, useRoute } from './lib/route';
+import { go, useRoute, useScrollPlace } from './lib/route';
 import type { Account } from './lib/types';
 import { groupOf, NAV } from './nav';
 import { Agents } from './pages/agents';
@@ -88,6 +88,8 @@ function Shell({ auth, onAuth }: { auth: AuthStatus; onAuth: (status: AuthStatus
   const [palette, setPalette] = useState(false);
   /** The menu with the logins is drawn anew to close the windows that it has opened. */
   const [menus, setMenus] = useState(0);
+  /** The same for the page. */
+  const [resets, setResets] = useState(0);
   /** Where the focus was before the search opened. */
   const opener = useRef<{ element: Element | null; hash: string }>(null);
   const [slot, setSlot] = useState<HTMLElement | null>(null);
@@ -95,7 +97,7 @@ function Shell({ auth, onAuth }: { auth: AuthStatus; onAuth: (status: AuthStatus
   const listed = (id: string | null) => accounts.data?.find((a) => a.id === id);
   const account = used ? (listed(used.id) ?? used) : (listed(localStorage.getItem('account')) ?? accounts.data?.[0]);
   // An item opened from far down a list would otherwise start there, because both share one scrolling area.
-  useLayoutEffect(() => { document.querySelector('.main')?.scrollTo(0, 0); }, [account?.id, route.join('/')]);
+  useScrollPlace([account?.id, ...route].join('/'));
   const choices = accounts.data && account && !listed(account.id) ? [account, ...accounts.data] : (accounts.data ?? []);
   useEffect(() => {
     if (!used && account) setUsed(account);
@@ -104,10 +106,11 @@ function Shell({ auth, onAuth }: { auth: AuthStatus; onAuth: (status: AuthStatus
     localStorage.setItem('account', id);
     setUsed(listed(id));
   };
-  useWantedPage(account?.id, choose, () => {
+  useWantedPage(account?.id, choose, (page) => {
     closeSettings();
     setPalette(false);
     setMenus((n) => n + 1);
+    if (page) setResets((n) => n + 1);
   });
 
   const [turning, setTurning] = useState(0);
@@ -210,7 +213,7 @@ function Shell({ auth, onAuth }: { auth: AuthStatus; onAuth: (status: AuthStatus
               <AccountContext.Provider value={account}>
                 {accounts.data && !listed(account.id) && <div className="page account-gone"><div className="note-box" role="status"><Info size={16} /><div>Your API token no longer lists the account {account.name}. It may have lost access to it. {accounts.data.length > 0 && 'You can choose another account at the top.'}</div></div></div>}
                 <Boundary route={[account.id, page, ...rest].join('/')} onCrash={() => setPalette(false)} onReset={() => client.removeQueries({ type: 'inactive' })}>
-                  <Fragment key={`${account.id}/${viewOf(route)}`}><Content page={page} rest={rest} /></Fragment>
+                  <Fragment key={`${resets}/${account.id}/${viewOf(route)}`}><Content page={page} rest={rest} /></Fragment>
                   {palette && <Palette onClose={() => setPalette(false)} />}
                 </Boundary>
               </AccountContext.Provider>

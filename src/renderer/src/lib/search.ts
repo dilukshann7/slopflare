@@ -7,6 +7,8 @@ export interface Entry {
   to: string[];
   /** Other words that find it. */
   words?: string;
+  /** What others call exactly this. Typed as a whole, it means nothing else. */
+  known?: string[];
   /** For an item without a page of its own: its row in the list at that address. */
   row?: { list: string; id: string };
   /** It has the name of a domain, and the domain itself is meant more often. */
@@ -20,6 +22,7 @@ export interface Place {
   group: string;
   to: string[];
   words?: string;
+  known?: string[];
 }
 
 export interface Domain {
@@ -28,16 +31,18 @@ export interface Domain {
 }
 
 const PER_GROUP = 7;
+/** Of something that is known by what was typed. Only the whole name of an item comes before it. */
+const KNOWN = 0.5;
 
+const LETTER = /[a-z0-9]/;
 /** How well a word fits: 0 is the whole label, null is no match. */
 function fit(word: string, label: string, more = ''): number | null {
   const at = label.indexOf(word);
   if (at === 0) return label.length === word.length ? 0 : 1;
-  if (at > 0) return /[a-z0-9]/.test(label[at - 1]) ? 4 : 2;
-  if (!more.includes(word)) return null;
-  // A word that starts like this says more than one that has it somewhere: "dex" is no index.
-  for (let i = more.indexOf(word); i >= 0; i = more.indexOf(word, i + 1)) if (!/[a-z0-9]/.test(more[i - 1] ?? '')) return 5;
-  return 6;
+  if (at > 0 && !LETTER.test(label[at - 1])) return 2;
+  // A word that starts like this says more than one that has it somewhere: "dex" is no index, and "rum" no spectrum.
+  for (let i = more.indexOf(word); i >= 0; i = more.indexOf(word, i + 1)) if (!LETTER.test(more[i - 1] ?? '')) return 5;
+  return at > 0 ? 5.5 : more.includes(word) ? 6 : null;
 }
 
 function rate(words: string[], label: string, more?: string): number | null {
@@ -55,11 +60,11 @@ function rate(words: string[], label: string, more?: string): number | null {
  * with 40 places each stay cheap: only the best few pairs are ever put together.
  */
 export function search(text: string, entries: Entry[], domains: Domain[], places: Place[]): Entry[] {
-  const words = text.toLowerCase().split(/\s+/).filter(Boolean);
+  const words = text.toLowerCase().split(/\s+/).filter(Boolean), whole = words.join(' ');
   if (!words.length) return [];
   const found: { entry: Entry; score: number }[] = [];
   for (const entry of entries) {
-    const score = rate(words, entry.label.toLowerCase(), `${entry.detail ?? ''} ${entry.words ?? ''}`.toLowerCase());
+    const score = entry.known?.includes(whole) ? KNOWN : rate(words, entry.label.toLowerCase(), `${entry.detail ?? ''} ${entry.words ?? ''}`.toLowerCase());
     if (score !== null) found.push({ entry, score: entry.later ? score + 0.5 : score });
   }
 
@@ -82,7 +87,8 @@ export function search(text: string, entries: Entry[], domains: Domain[], places
         if (here === null || (there !== null && there < here)) byPlace = true;
         score += Math.min(here ?? 9, there ?? 9);
       }
-      if (score >= 0 && byPlace) pairs.push({ zone, place: spot.place, score: score + spot.order / 100 });
+      if (spot.place.known?.includes(whole)) pairs.push({ zone, place: spot.place, score: KNOWN + spot.order / 100 });
+      else if (score >= 0 && byPlace) pairs.push({ zone, place: spot.place, score: score + spot.order / 100 });
     }
   }
   const pair = (zone: Domain, place: Place): Entry => ({
@@ -114,10 +120,17 @@ function grouped(entries: Entry[]): Entry[] {
 const MAX_RECENT = 6;
 const key = (account: string) => `recent:${account}`;
 
+/** Of a DNS record only the type: its value can be a secret or a hidden address, and this list stays on the disk. */
+const kept = <T extends Omit<Entry, 'group'>>(e: T): T => (e.row?.list === 'dns-records' ? { ...e, detail: e.detail?.split(' ')[0] } : e);
+
 export function recent(account: string): Entry[] {
   try {
-    const list: unknown = JSON.parse(localStorage.getItem(key(account)) ?? '[]');
-    return Array.isArray(list) ? list.filter((e) => typeof e?.label === 'string' && Array.isArray(e.to) && e.to.every((p: unknown) => typeof p === 'string')) : [];
+    const text = localStorage.getItem(key(account)) ?? '[]', list: unknown = JSON.parse(text);
+    if (!Array.isArray(list)) return [];
+    const good: Entry[] = list.filter((e) => typeof e?.label === 'string' && Array.isArray(e.to) && e.to.every((p: unknown) => typeof p === 'string')).map(kept);
+    // Earlier versions kept the value as well.
+    if (good.some((e, i) => e.detail !== list[i]?.detail)) localStorage.setItem(key(account), JSON.stringify(good));
+    return good;
   } catch {
     return [];
   }
@@ -125,7 +138,7 @@ export function recent(account: string): Entry[] {
 
 const placeOf = ({ to, row }: Entry) => [...to, row?.id].join('/');
 export function remember(account: string, { label, detail, to, row }: Entry) {
-  const one: Omit<Entry, 'group'> = { label, detail, to, ...(row && { row }) };
+  const one = kept({ label, detail, to, ...(row && { row }) });
   const list = [one, ...recent(account).filter((e) => placeOf(e) !== placeOf(one as Entry))];
   localStorage.setItem(key(account), JSON.stringify(list.slice(0, MAX_RECENT)));
 }

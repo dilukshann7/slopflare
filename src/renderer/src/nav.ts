@@ -34,7 +34,7 @@ export const NAV: NavGroup[] = [
       { id: 'platforms', label: 'Platforms', icon: Building2, about: 'Workers that your own customers upload.' },
       { id: 'worker-domains', label: 'Custom domains', icon: Link2, about: 'Addresses that lead straight to a Worker.' },
       { id: 'email', label: 'Email sending', icon: Mail, about: 'Mail that your account sends.' },
-      { id: 'browser-run', label: 'Browser Run', icon: AppWindow, about: 'Browsers at Cloudflare that open pages, read websites and work for your programs.' },
+      { id: 'browser-run', label: 'Browser Run', icon: AppWindow, about: 'Browsers at Cloudflare that open and read websites for you.' },
     ],
   },
   {
@@ -54,7 +54,7 @@ export const NAV: NavGroup[] = [
     items: [
       { id: 'ai', label: 'Workers AI', icon: Sparkles },
       { id: 'ai-gateway', label: 'AI Gateway', icon: Split, about: 'Watch, cache and limit what your apps ask AI providers.' },
-      { id: 'agents', label: 'Agents', icon: Bot, about: 'What your AI agents did, what they said, and how many tokens they used.' },
+      { id: 'agents', label: 'Agents', icon: Bot, about: 'What your AI agents did and said, and the tokens they used.' },
       { id: 'mcp', label: 'MCP portals', icon: Wrench, about: 'Tools for the AI programs of your people, behind one address and one sign-in.' },
       { id: 'vectorize', label: 'Vectorize', icon: BrainCircuit, about: 'Indexes that find similar things.' },
       { id: 'ai-search', label: 'AI Search', icon: SearchCheck, about: 'Answers from your own documents.' },
