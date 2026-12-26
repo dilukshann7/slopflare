@@ -105,6 +105,13 @@ export class RuleGone extends Error {
   }
 }
 
+/** Several settings are saved together, so nothing is put into a configuration that nobody has looked at. */
+export class ConfigChanged extends Error {
+  constructor() {
+    super('Somebody changed this tunnel after you opened this window, so nothing was saved. Close the window and open it again. It then shows the current settings.');
+  }
+}
+
 function find(rules: Rule[], rule: Rule): number {
   const index = rules.findIndex((r) => same(r, rule));
   if (index < 0) throw new RuleGone();
@@ -151,6 +158,9 @@ export function changeFallback(config: TunnelConfig | null | undefined, service:
   const { rules, last } = split(config);
   return { ...config, ingress: [...rules, { ...last, service }] };
 }
+
+/** The settings for all hostnames that have none of their own. A tunnel without a configuration gets the final rule with them, which Cloudflare asks for. */
+export const changeDefaults = (config: TunnelConfig | null | undefined, originRequest: Record<string, unknown>): TunnelConfig => ({ ...join(config, split(config).rules), originRequest });
 
 /* ---------- Service ---------- */
 

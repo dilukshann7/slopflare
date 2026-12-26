@@ -1,18 +1,26 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { Activity, Cable, Copy, ExternalLink, Eye, EyeOff, Globe, Info, LoaderCircle, Pencil, Plus, Server, Trash2, Unplug } from 'lucide-react';
+import { Activity, Cable, Copy, ExternalLink, Eye, EyeOff, Globe, Info, LoaderCircle, Network, Pencil, Plus, Server, SlidersHorizontal, Trash2, Unplug } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useAccount, useZones } from '../lib/account';
 import { bridge, call, CfError, copy, enc, explain, get, getAll, useAction, useApi } from '../lib/api';
 import { ago, dash, dateTime, num } from '../lib/format';
 import { leave } from '../lib/leave';
+import { changed, toAccess, toOriginForm, type Request } from '../lib/origin';
 import { usePins } from '../lib/pins';
+import type { RangeId } from '../lib/ranges';
 import { go } from '../lib/route';
 import { permissionName } from '../lib/token';
-import { addRule, changeFallback, changeRule, FALLBACK, formHostname, formProblem, hiddenBy, hiddenOptions, isAnyHost, isDeep, isLocal, isTls, isWeb, moveUp, newSecret, orphan, planRecord, platform, readService, recordFor, removeRule, RuleGone, runCommand, same, serviceProblem, SERVICES, split, targetOf, toForm, toRule, writeService, zoneFor, type Connector, type DnsEntry, type DnsPlan, type HostForm, type Rule, type ServiceType, type System, type TunnelConfig, type TunnelInfo } from '../lib/tunnel';
+import { addRule, changeDefaults, changeFallback, changeRule, ConfigChanged, FALLBACK, formHostname, formProblem, hiddenBy, hiddenOptions, isAnyHost, isDeep, isLocal, isTls, isWeb, moveUp, newSecret, orphan, planRecord, platform, readService, recordFor, removeRule, RuleGone, runCommand, same, serviceProblem, SERVICES, split, targetOf, toForm, toRule, writeService, zoneFor, type Connector, type DnsEntry, type DnsPlan, type HostForm, type Rule, type ServiceType, type System, type TunnelConfig, type TunnelInfo } from '../lib/tunnel';
 import type { Zone } from '../lib/types';
-import { ask, Async, Badge, Button, Card, Dialog, Empty, ErrorBox, Field, FormError, IconButton, Page, SearchBox, Segmented, StaleNote, Switch } from '../ui/kit';
+import { RangePicker, useRange } from '../ui/figures';
+import { ask, Async, Badge, Button, Card, Dialog, Empty, ErrorBox, Field, FormError, IconButton, Page, SearchBox, Segmented, StaleNote, Switch, Tabs } from '../ui/kit';
 import { RowPin } from '../ui/pin';
 import { toast } from '../ui/toast';
+import { Setting } from './media-parts';
+import { TunnelLogs } from './tunnel-logs';
+import { PrivateTrend, TunnelNetworks, useHasRoutes } from './tunnel-networks';
+import { OriginDialog } from './tunnel-origin';
+import { PublicTraffic } from './tunnel-traffic';
 import './network.css';
 
 const NEEDS = 'Cloudflare Tunnel';
@@ -21,8 +29,8 @@ const unique = (items: (string | undefined)[]) => [...new Set(items.filter(Boole
 const places = (conns: { colo_name?: string }[] | null | undefined) => unique((conns ?? []).map((c) => c.colo_name)).join(', ') || dash;
 const count = (n: number, one: string, many = `${one}s`) => `${num(n)} ${n === 1 ? one : many}`;
 
-export function Tunnels({ id }: { id?: string }) {
-  return id ? <TunnelPage id={id} /> : <TunnelList />;
+export function Tunnels({ id, tab }: { id?: string; tab?: string }) {
+  return id ? <TunnelPage key={id} id={id} at={tab} /> : <TunnelList />;
 }
 
 /** Closes this dialog and says true, unless the user closed it while it was saving. Another one may be open by then. */
@@ -169,6 +177,8 @@ function useRemoveTunnel(onGone?: () => void) {
 interface Saved {
   config?: TunnelConfig | null;
   source?: string;
+  /** Goes up with every change. */
+  version?: number;
 }
 
 interface Records {
@@ -177,8 +187,12 @@ interface Records {
   failed: Record<string, string>;
 }
 
-function TunnelPage({ id }: { id: string }) {
-  const account = useAccount();
+type Tab = 'overview' | 'logs' | 'hostnames' | 'networks' | 'settings';
+const TABS: [Tab, string][] = [['overview', 'Overview'], ['logs', 'Live logs'], ['hostnames', 'Public hostnames'], ['networks', 'Private networks'], ['settings', 'Settings']];
+
+function TunnelPage({ id, at }: { id: string; at?: string }) {
+  const account = useAccount(), tab = TABS.find(([t]) => t === at)?.[0] ?? 'overview', open = (t: Tab) => go('tunnels', id, t);
+  const [range, setRange] = useRange('tunnel');
   const path = `/accounts/${account.id}/cfd_tunnel/${enc(id)}`;
   const tunnel = useApi(['tunnel', id], () => get<TunnelInfo>(path), { poll: 15_000 });
   const connectors = useApi(['tunnel', id, 'connections'], async () => (await get<Connector[] | null>(`${path}/connections`)) ?? [], { poll: 15_000 });
@@ -192,8 +206,6 @@ function TunnelPage({ id }: { id: string }) {
     answers.forEach((a, i) => { if (a.status === 'fulfilled') out.list.push(...a.value); else out.failed[needed[i]] = a.reason.denied ? 'Your API token cannot read the DNS records of this domain.' : a.reason.message; });
     return out;
   }, { enabled: !!saved.data && !!zones.data, keep: true });
-  const [renaming, setRenaming] = useState(false);
-  const { remove, dialog } = useRemoveTunnel(() => leave(['tunnels', id], 'tunnels'));
 
   const back = { label: 'Tunnels', onClick: () => go('tunnels') };
   const t = tunnel.data;
@@ -216,25 +228,72 @@ function TunnelPage({ id }: { id: string }) {
       back={back}
       title={t.name}
       sub={<span className="net-sub"><Badge status={t.status} /><span className="mono">{t.id}</span><button className="net-copy" aria-label="Copy tunnel ID" title="Copy tunnel ID" onClick={() => copy(t.id, 'Tunnel ID copied')}><Copy size={13} /></button></span>}
-      actions={<><Button onClick={() => setRenaming(true)}><Pencil size={14} /> Rename</Button><Button onClick={() => remove(t)}><Trash2 size={14} /> Delete</Button></>}
+      part={TABS.find(([name]) => name === at)?.[1]}
+      actions={tab === 'overview' && <RangePicker value={range} onChange={setRange} />}
     >
+      <Tabs value={tab} onChange={open} tabs={TABS} />
       <StaleNote query={tunnel.error ? tunnel : connectors} bare />
-      <div className="tiles">
+      {tab === 'overview' && <div className="tiles">
         <Tile icon={<Activity size={14} />} label="Status" value={cap(t.status)} note={t.conns_active_at ? `Connected ${ago(t.conns_active_at)}` : t.status === 'inactive' ? 'Never connected' : `Disconnected ${ago(t.conns_inactive_at)}`} />
         <Tile icon={<Server size={14} />} label="Connectors" value={connectors.data ? num(live.length) : dash} note={live.length ? `cloudflared ${unique(live.map((c) => c.version)).join(', ')}` : connectors.data ? 'None connected' : connectors.error ? 'Not readable' : 'Loading'} />
         <Tile icon={<Cable size={14} />} label="Connections" value={connectors.data ? num(conns.length) : dash} note={conns.length ? `Through ${places(conns)}` : connectors.data ? 'To no data center' : connectors.error ? 'Not readable' : 'Loading'} />
         <Tile icon={<Globe size={14} />} label="Public hostnames" value={saved.data ? num(rules.length) : dash} note={saved.data ? dnsNote() : saved.error ? 'Not readable' : 'Loading'} />
-      </div>
-      {local && <div className="note-box"><Info size={16} /><div>This tunnel is set up with a configuration file on the computer that runs it. Change its hostnames in that file: here they are read-only.{idle && <> To start it there, run <code>cloudflared tunnel run {/\s/.test(t.name) ? t.id : t.name}</code></>}</div></div>}
-      {idle && run}
-      <Hostnames tunnel={t} saved={saved} zones={zones.isPending ? undefined : zones.data ?? []} records={records.data} locked={local} />
-      {live.length > 0 && <Connectors tunnel={t} list={live} />}
-      {connectors.error && !connectors.data && <Card title="Connectors"><ErrorBox error={connectors.error} retry={() => connectors.refetch()} needs={NEEDS} /></Card>}
-      <Networks tunnel={t} />
-      {!idle && run}
-      {renaming && <NameDialog tunnel={t} onClose={() => setRenaming(false)} />}
-      {dialog}
+      </div>}
+      {local && (tab === 'overview' || tab === 'hostnames') && <div className="note-box"><Info size={16} /><div>This tunnel is set up with a configuration file on the computer that runs it. Change its hostnames in that file: here they are read-only.{idle && <> To start it there, run <code>cloudflared tunnel run {/\s/.test(t.name) ? t.id : t.name}</code></>}</div></div>}
+      {tab === 'overview' && (
+        <>
+          {idle && run}
+          <Traffic id={id} range={range} locked={local} rules={saved.data && rules} zones={zones.isPending ? undefined : zones.data ?? []} open={open} />
+          {live.length > 0 && <Connectors tunnel={t} list={live} />}
+          {connectors.error && !connectors.data && <Card title="Connectors"><ErrorBox error={connectors.error} retry={() => connectors.refetch()} needs={NEEDS} /></Card>}
+          {!idle && run}
+        </>
+      )}
+      {/* The connection to the log ends when another tab is opened. */}
+      {tab === 'logs' && (connectors.error && !connectors.data ? <Card title="Live logs"><ErrorBox error={connectors.error} retry={() => connectors.refetch()} needs={NEEDS} /></Card> : <TunnelLogs tunnel={t} connectors={connectors.data} />)}
+      {tab === 'hostnames' && <Hostnames tunnel={t} saved={saved} zones={zones.isPending ? undefined : zones.data ?? []} records={records.data} locked={local} />}
+      {tab === 'networks' && <TunnelNetworks id={id} />}
+      {tab === 'settings' && <TunnelSettings tunnel={t} saved={saved} locked={local} />}
     </Page>
+  );
+}
+
+/** What goes through the tunnel, or what to do first if nothing can. */
+function Traffic({ id, range, locked, rules, zones, open }: { id: string; range: RangeId; /** Its hostnames are in a file on the computer, and Cloudflare may not know them. */ locked: boolean; /** Undefined while they load. */ rules?: Rule[]; zones?: Zone[]; open: (tab: Tab) => void }) {
+  const networks = useHasRoutes(id);
+  if (!locked && rules && !rules.length && networks === false) {
+    return (
+      <Card>
+        <Empty title="Nothing uses this tunnel yet" action={<div className="row wrap" style={{ justifyContent: 'center' }}><Button kind="primary" onClick={() => open('hostnames')}><Globe size={14} /> Publish a hostname</Button><Button onClick={() => open('networks')}><Network size={14} /> Connect a private network</Button></div>}>
+          Give a program on this computer an address on the internet, or let the devices of your people reach the network behind it.
+        </Empty>
+      </Card>
+    );
+  }
+  return <PublicTraffic id={id} range={range} rules={rules ?? []} zones={zones ?? []}>{networks && <PrivateTrend id={id} range={range} />}</PublicTraffic>;
+}
+
+function TunnelSettings({ tunnel: t, saved, locked }: { tunnel: TunnelInfo; saved: ReturnType<typeof useApi<Saved>>; locked: boolean }) {
+  /** What the window for the services shows, and the number of the configuration that it comes from. */
+  const [open, setOpen] = useState<'name' | { own?: Request; seen?: number } | null>(null), { change } = useConfig(t);
+  const { remove, dialog } = useRemoveTunnel(() => leave(['tunnels', t.id], 'tunnels'));
+  const own = saved.data?.config?.originRequest, some = own && changed(toOriginForm(own), toOriginForm(undefined), toAccess(own), toAccess(undefined));
+  return (
+    <>
+      <Card>
+        <Setting title="Name" action={<Button onClick={() => setOpen('name')}><Pencil size={14} /> Rename</Button>}>{t.name}</Setting>
+        <Setting title="How services are reached" action={!locked && <Button disabled={!saved.data} onClick={() => setOpen({ own, seen: saved.data?.version })}><SlidersHorizontal size={14} /> Change settings</Button>}>
+          {locked ? 'Certificates, times and the check of sign-ins are set in the configuration file on the computer.' : `Certificates, times and the check of sign-ins, for all public hostnames that have no settings of their own.${saved.data ? (some ? ' Some of them are changed.' : ' Everything is as usual.') : ''}`}
+        </Setting>
+      </Card>
+      <Card>
+        <Setting title="Delete this tunnel" action={<Button kind="danger" onClick={() => remove(t)}><Trash2 size={14} /> Delete tunnel</Button>}>Everything that is published through it goes offline. Cloudflare allows this only while no computer is connected.</Setting>
+      </Card>
+      <p className="small muted">Created {ago(t.created_at)}.{saved.data?.version !== undefined && ` Its configuration has the version ${num(saved.data.version)}.`}</p>
+      {open === 'name' && <NameDialog tunnel={t} onClose={() => setOpen(null)} />}
+      {open && open !== 'name' && <OriginDialog title="How services are reached" own={open.own} needs={NEEDS} refresh={[['tunnel', t.id]]} onClose={() => setOpen(null)} save={(next) => change((c) => changeDefaults(c, next), open.seen)} />}
+      {dialog}
+    </>
   );
 }
 
@@ -273,32 +332,6 @@ function Connectors({ tunnel, list }: { tunnel: TunnelInfo; list: Connector[] })
           })}</tbody>
         </table>
       </div>
-    </Card>
-  );
-}
-
-interface NetworkRoute {
-  id: string;
-  network: string;
-  comment?: string;
-  virtual_network_name?: string;
-}
-
-function Networks({ tunnel }: { tunnel: TunnelInfo }) {
-  const account = useAccount();
-  const query = useApi(['tunnel', tunnel.id, 'routes'], () => getAll<NetworkRoute>(`/accounts/${account.id}/teamnet/routes`, { tunnel_id: tunnel.id, is_deleted: false }, 100));
-  return (
-    <Card title="Private networks" actions={<Button onClick={() => go('networks', 'routes')}>Manage private networks</Button>}>
-      <Async query={query} rows={2} needs={NEEDS}>
-        {(list) => !list.length ? <p className="net-quiet">No private network is reachable through this tunnel.</p> : (
-          <div className="table-wrap">
-            <table>
-              <thead><tr><th>Network</th><th>Virtual network</th><th>Comment</th></tr></thead>
-              <tbody>{list.map((r) => <tr key={r.id}><td className="mono">{r.network}</td><td>{r.virtual_network_name || dash}</td><td className="muted"><div className="cell">{r.comment || dash}</div></td></tr>)}</tbody>
-            </table>
-          </div>
-        )}
-      </Async>
     </Card>
   );
 }
@@ -374,7 +407,7 @@ function TokenDialog({ tunnel, connected, onClose, onDone }: { tunnel: TunnelInf
 
 /* ---------- Public hostnames ---------- */
 
-type Editing = { kind: 'host'; rule?: Rule } | { kind: 'fallback'; rule: Rule } | { kind: 'remove'; rule: Rule };
+type Editing = { kind: 'host'; rule?: Rule } | { kind: 'origin'; rule: Rule; /** The configuration that is on screen. */ seen?: number; defaults?: Request } | { kind: 'fallback'; rule: Rule } | { kind: 'remove'; rule: Rule };
 const address = (r: Rule) => (isAnyHost(r) ? 'Every hostname' : r.hostname!);
 
 /** Changes the newest configuration rather than the one on screen, so that edits made elsewhere in the meantime survive. */
@@ -384,8 +417,10 @@ function useConfig(tunnel: TunnelInfo) {
   const path = `/accounts/${account.id}/cfd_tunnel/${enc(tunnel.id)}/configurations`;
   return {
     refresh: () => client.invalidateQueries({ queryKey: ['tunnel', tunnel.id] }),
-    change: async (edit: (config: TunnelConfig | null | undefined) => TunnelConfig) => {
+    /** With `seen`, only the configuration of this number is replaced: settings that belong together must not be mixed with others. */
+    change: async (edit: (config: TunnelConfig | null | undefined) => TunnelConfig, seen?: number) => {
       const now = await get<Saved>(path);
+      if (seen !== undefined && now.version !== undefined && now.version !== seen) throw new ConfigChanged();
       await call({ method: 'PUT', path, body: { config: edit(now.config) } });
     },
   };
@@ -455,6 +490,7 @@ function Hostnames({ tunnel, saved, zones, records, locked }: { tunnel: TunnelIn
                       {!locked && (
                         <td className="end">
                           {isWeb(type) && !address(r).includes('*') && !isAnyHost(r) && <IconButton label={`Open ${r.hostname}`} onClick={() => bridge.openExternal(`https://${r.hostname}`)}><ExternalLink size={15} /></IconButton>}
+                          {type !== 'http_status' && <IconButton label={`Settings of ${address(r)}`} title="How it is reached: certificate, times, sign-ins" onClick={() => setEditing({ kind: 'origin', rule: r, seen: saved.data?.version, defaults: saved.data?.config?.originRequest })}><SlidersHorizontal size={15} /></IconButton>}
                           <IconButton label={`Edit ${address(r)}`} onClick={() => setEditing({ kind: 'host', rule: r })}><Pencil size={15} /></IconButton>
                           <IconButton label={`Remove ${address(r)}`} danger onClick={() => setEditing({ kind: 'remove', rule: r })}><Trash2 size={15} /></IconButton>
                         </td>
@@ -474,6 +510,12 @@ function Hostnames({ tunnel, saved, zones, records, locked }: { tunnel: TunnelIn
         )}
       </Async>
       {editing?.kind === 'host' && zones && <HostDialog tunnel={tunnel} config={saved.data?.config} rule={editing.rule} zones={zones} records={records?.list ?? []} onClose={() => setEditing(null)} />}
+      {editing?.kind === 'origin' && (
+        <OriginDialog
+          title={`Settings of ${address(editing.rule)}`} type={readService(editing.rule.service).type} own={editing.rule.originRequest} tunnel={editing.defaults} needs={NEEDS} refresh={[['tunnel', tunnel.id]]} onClose={() => setEditing(null)}
+          save={(originRequest) => change((c) => changeRule(c, editing.rule, { ...editing.rule, originRequest }), editing.seen)}
+        />
+      )}
       {editing?.kind === 'fallback' && <FallbackDialog rule={editing.rule} change={change} onClose={() => setEditing(null)} onSaved={refresh} />}
       {editing?.kind === 'remove' && zones && <RemoveDialog tunnel={tunnel} config={saved.data?.config} rule={editing.rule} zones={zones} records={records?.list ?? []} onClose={() => setEditing(null)} />}
     </Card>
@@ -622,7 +664,7 @@ function HostDialog({ tunnel, config, rule, zones, records, onClose }: { tunnel:
               </div>
             )}
             <Field label="Host header (optional)" hint="Sent to the service instead of the public hostname."><input className="mono" value={form.hostHeader} placeholder={String(config?.originRequest?.httpHostHeader ?? '')} spellCheck={false} autoComplete="off" onChange={(e) => set({ hostHeader: e.target.value })} /></Field>
-            {kept.length > 0 && <p className="small muted break">Other settings of this hostname stay as they are: {kept.join(', ')}.</p>}
+            {kept.length > 0 && <p className="small muted break">This hostname has {count(kept.length, 'more setting')}, which {kept.length === 1 ? 'stays' : 'stay'} as {kept.length === 1 ? 'it is' : 'they are'}. Change {kept.length === 1 ? 'it' : 'them'} with the button for its settings in the list.</p>}
           </div>
         </details>
       )}

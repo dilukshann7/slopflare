@@ -9,9 +9,12 @@ import { usePins } from '../lib/pins';
 import { go } from '../lib/route';
 import { permissionName } from '../lib/token';
 import { platform } from '../lib/tunnel';
-import { ask, Async, Badge, Button, Card, Dialog, Empty, ErrorBox, Field, FormError, IconButton, Page, SearchBox, Segmented, Switch } from '../ui/kit';
+import { ask, Async, Badge, Button, Card, Dialog, Empty, ErrorBox, Field, FormError, IconButton, Page, SearchBox, Segmented, Switch, Tabs } from '../ui/kit';
 import { RowPin } from '../ui/pin';
 import { toast } from '../ui/toast';
+import { Setting } from './media-parts';
+import { MeshNames, MeshSettings, TakeOver } from './mesh-more';
+import { OwnRoutes } from './tunnel-networks';
 import './network.css';
 import './trust.css';
 
@@ -23,8 +26,8 @@ const useNodes = () => {
   return useApi(['mesh', account.id], () => getAll<MeshNode>(`/accounts/${account.id}/warp_connector`, { is_deleted: false }, 100), { poll: 30_000 });
 };
 
-export function Mesh({ id }: { id?: string }) {
-  return id ? <NodePage id={id} /> : <NodeList />;
+export function Mesh({ id, tab }: { id?: string; tab?: string }) {
+  return id ? <NodePage key={id} id={id} at={tab} /> : <NodeList />;
 }
 
 /* ---------- All nodes ---------- */
@@ -126,14 +129,14 @@ function useRemoveNode(onGone?: () => void) {
 
 /* ---------- One node ---------- */
 
-function NodePage({ id }: { id: string }) {
-  const account = useAccount();
+type Tab = 'overview' | 'networks' | 'settings';
+const TABS: [Tab, string][] = [['overview', 'Overview'], ['networks', 'Private networks'], ['settings', 'Settings']];
+
+function NodePage({ id, at }: { id: string; at?: string }) {
+  const account = useAccount(), tab = TABS.find(([t]) => t === at)?.[0] ?? 'overview';
   const path = `/accounts/${account.id}/warp_connector/${enc(id)}`;
   const node = useApi(['mesh-node', account.id, id], () => get<MeshNode>(path), { poll: 15_000 });
   const hosts = useApi(['mesh-node', account.id, id, 'hosts'], async () => (await get<MeshHost[] | null>(`${path}/connections`)) ?? [], { poll: 15_000 });
-  const nodes = useNodes();
-  const [renaming, setRenaming] = useState(false);
-  const remove = useRemoveNode(() => leave(['mesh', id], 'mesh'));
   const back = { label: 'Mesh nodes', onClick: () => go('mesh') };
   const n = node.data;
   if (!n) return <Page title={node.error ? 'Mesh node' : '\u00a0'} back={back}>{node.error ? <ErrorBox error={node.error} retry={() => node.refetch()} bare needs={NEEDS} /> : <Card><Async query={node}>{() => null}</Async></Card>}</Page>;
@@ -144,15 +147,18 @@ function NodePage({ id }: { id: string }) {
       back={back}
       title={n.name}
       sub={<span className="net-sub"><Badge status={n.status} /><span className="mono">{n.id}</span><button className="net-copy" aria-label="Copy node ID" title="Copy node ID" onClick={() => copy(n.id, 'Node ID copied')}><Copy size={13} /></button></span>}
-      actions={<><Button onClick={() => setRenaming(true)}><Pencil size={14} /> Rename</Button><Button busy={remove.busy} onClick={() => remove.start(n)}><Trash2 size={14} /> Delete</Button></>}
+      part={TABS.find(([t]) => t === at)?.[1]}
     >
-      {idle && run}
-      <Card title={<><h2>Servers that run it</h2>{!!hosts.data?.length && <span className="count">{num(hosts.data.length)}</span>}</>}>
+      <Tabs value={tab} onChange={(t) => go('mesh', id, t)} tabs={TABS} />
+      {tab === 'networks' && <OwnRoutes id={id} node />}
+      {tab === 'settings' && <NodeSettings node={n} />}
+      {tab === 'overview' && idle && run}
+      {tab === 'overview' && <Card title={<><h2>Servers that run it</h2>{!!hosts.data?.length && <span className="count">{num(hosts.data.length)}</span>}</>}>
         <Async query={hosts} rows={2} needs={NEEDS}>
           {(list) => !list.length ? <p className="net-quiet">{STATE[n.status] === STATE.inactive ? 'No server has connected yet.' : `No server is connected. The last one left ${ago(n.conns_inactive_at ?? undefined)}.`}</p> : (
             <div className="table-wrap">
               <table>
-                <thead><tr><th>Server</th><th>Role</th><th>Version</th><th>Address</th><th>Data centers</th><th>Running since</th></tr></thead>
+                <thead><tr><th>Server</th><th>Role</th><th>Version</th><th>Address</th><th>Data centers</th><th>Running since</th>{list.some((h) => h.ha_status === 'passive') && <th><span className="sr">Actions</span></th>}</tr></thead>
                 <tbody>{list.map((h) => (
                   <tr key={h.id}>
                     <td><div>{platform(h.arch) || 'Linux'}</div><div className="mono faint cell" title={h.id}>{h.id}</div></td>
@@ -161,31 +167,29 @@ function NodePage({ id }: { id: string }) {
                     <td><div className="mono cell">{unique((h.conns ?? []).map((c) => c.origin_ip)).join(', ') || dash}</div></td>
                     <td className="mono">{unique((h.conns ?? []).map((c) => c.colo_name)).join(', ') || dash}</td>
                     <td className="muted" title={dateTime(h.run_at)}>{ago(h.run_at)}</td>
+                    {list.some((x) => x.ha_status === 'passive') && <td className="end">{h.ha_status === 'passive' && <TakeOver id={id} host={h} name={`${platform(h.arch) || 'Linux'} (${h.id.slice(0, 8)})`} />}</td>}
                   </tr>
                 ))}</tbody>
               </table>
             </div>
           )}
         </Async>
-      </Card>
-      <Networks id={id} />
-      {!idle && run}
-      {renaming && <NameDialog node={n} others={(nodes.data ?? []).filter((x) => x.id !== id)} onClose={() => setRenaming(false)} />}
+      </Card>}
+      {tab === 'overview' && !idle && run}
     </Page>
   );
 }
 
-function Networks({ id }: { id: string }) {
-  const account = useAccount();
-  const query = useApi(['mesh-node', account.id, id, 'routes'], () => getAll<{ id: string; network: string; comment?: string; virtual_network_name?: string }>(`/accounts/${account.id}/teamnet/routes`, { tunnel_id: id, is_deleted: false }, 100));
+function NodeSettings({ node: n }: { node: MeshNode }) {
+  const nodes = useNodes(), [renaming, setRenaming] = useState(false), remove = useRemoveNode(() => leave(['mesh', n.id], 'mesh'));
   return (
-    <Card title="Networks behind it" actions={<Button onClick={() => go('networks', 'routes')}>Manage private networks</Button>}>
-      <Async query={query} rows={1} needs="Cloudflare Tunnel">
-        {(list) => !list.length ? <p className="net-quiet">Only the server itself is reachable. Add a private route to reach other computers through it.</p> : (
-          <div className="table-wrap"><table><thead><tr><th>Network</th><th>Virtual network</th><th>Comment</th></tr></thead><tbody>{list.map((r) => <tr key={r.id}><td className="mono">{r.network}</td><td>{r.virtual_network_name || dash}</td><td className="muted"><div className="cell">{r.comment || dash}</div></td></tr>)}</tbody></table></div>
-        )}
-      </Async>
-    </Card>
+    <>
+      <MeshSettings id={n.id}><Setting title="Name in Cloudflare" action={<Button onClick={() => setRenaming(true)}><Pencil size={14} /> Rename</Button>}>{n.name}</Setting></MeshSettings>
+      <MeshNames id={n.id} />
+      <Card><Setting title="Delete this node" action={<Button kind="danger" busy={remove.busy} onClick={() => remove.start(n)}><Trash2 size={14} /> Delete node</Button>}>Your devices no longer reach this server and the networks behind it. The software on the server stays until you remove it there.</Setting></Card>
+      <p className="small muted">Created {ago(n.created_at)}.</p>
+      {renaming && <NameDialog node={n} others={(nodes.data ?? []).filter((x) => x.id !== n.id)} onClose={() => setRenaming(false)} />}
+    </>
   );
 }
 

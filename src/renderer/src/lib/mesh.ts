@@ -40,3 +40,24 @@ export const nodeProblem = (name: string, others: { name: string }[]) => (!name.
 /** What the state of a node means for the devices that want to reach it. */
 export const STATE: Record<MeshNode['status'], string> = { healthy: 'Connected', degraded: 'Connected, but not everything works', down: 'Not connected', inactive: 'Never connected' };
 export const ROLE: Record<string, string> = { active: 'Handles the traffic', passive: 'Ready to take over', offline: 'Not reachable' };
+
+export interface MeshConfig {
+  ha_mode: string;
+  nat_mode: boolean;
+  /** Addresses that move to the server that takes over. Only some modes have them. */
+  config?: Record<string, unknown> | null;
+  /** Goes up with every change. */
+  configuration_version?: number;
+}
+export const AVAILABILITY: Record<string, string> = {
+  none: 'Yes. If the server that handles the traffic fails, another one takes over by itself.',
+  disabled: 'No. The node runs on one server.',
+  aws: 'Yes, inside of AWS. A network card moves to the server that takes over.',
+  local: 'Yes. Addresses of your own network move to the server that takes over.',
+};
+
+/** Checks a name before it is sent. Cloudflare takes one word, as in the first part of a hostname. */
+export function meshName(body: Record<string, unknown>) {
+  if (body.hostname !== undefined && !/^[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?$/i.test(String(body.hostname))) throw new Error('Use one word of up to 63 letters, numbers and hyphens. A hyphen cannot be first or last.');
+  return body;
+}
