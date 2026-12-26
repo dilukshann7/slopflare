@@ -5,11 +5,13 @@ import { useAccount } from '../lib/account';
 import { bridge, CfError, copy, enc, saveAs, useAction, useApi } from '../lib/api';
 import { ago, bytes, country, dateTime, num, visible } from '../lib/format';
 import { go } from '../lib/route';
-import { cutNote, MOST_SCANS, readScan, readSearch, scanErrors, scanProgress, scanQuery, scanTarget, SCREENS, type FoundScan, type Scan, type ScanRequest, type Screen, type Visibility } from '../lib/scan';
+import { cutNote, FROM, MOST_SCANS, optionsBody, readScan, readSearch, scanErrors, scanProgress, scanQuery, scanTarget, SCREENS, USUAL, type FoundScan, type Scan, type ScanOptions, type ScanRequest, type Screen, type Visibility } from '../lib/scan';
 import { ask, Async, Badge, Button, Card, CopyButton, Empty, Field, FormError, Page, SearchBox, Segmented } from '../ui/kit';
 import { toast } from '../ui/toast';
-import { OpenInCloudflare, usePolling } from './compute-parts';
+import { LongText, OpenInCloudflare, usePolling } from './compute-parts';
 import { LookupLink } from './lookup';
+import './access.css';
+import './security.css';
 import './tools.css';
 
 const NEEDS = 'URL Scanner';
@@ -107,11 +109,12 @@ function NewScan({ base, onFind }: { base: string; onFind: (host: string) => voi
   const [text, setText] = useState('');
   const [visibility, setVisibility] = useState<Visibility>('Unlisted');
   const [screens, setScreens] = useState<Screen[]>(['desktop']);
+  const [more, setMore] = useState<ScanOptions>(USUAL), set = (next: Partial<ScanOptions>) => setMore((old) => ({ ...old, ...next }));
   const [problem, setProblem] = useState<string>();
   const [attempt, setAttempt] = useState(0);
   const made = useRef('');
   const scan = useAction(async (url: string) => {
-    const answer = await scanner<{ uuid: string; visibility?: string }>({ method: 'POST', path: `${base}/scan`, body: { url, visibility, screenshotsResolutions: screens } });
+    const answer = await scanner<{ uuid: string; visibility?: string }>({ method: 'POST', path: `${base}/scan`, body: { url, visibility, screenshotsResolutions: screens, ...optionsBody(more) } });
     if (visibility === 'Unlisted' && /^public$/i.test(answer.visibility ?? '')) toast.error('Cloudflare made this scan public, although you asked for an unlisted one.');
     made.current = answer.uuid;
   }, { refresh: [['url-scans', account.id]], needs: NEEDS, inline: true, onDone: () => go('url-scanner', made.current) });
@@ -123,6 +126,8 @@ function NewScan({ base, onFind }: { base: string; onFind: (host: string) => voi
     setAttempt(attempt + 1);
     if ('problem' in target) return setProblem(target.problem);
     if (!screens.length) return setProblem('Choose at least one picture.');
+    const options = optionsBody(more);
+    if ('problem' in options) return setProblem(options.problem as string);
     setProblem(undefined);
     const shown = <Address url={target.url} />;
     if (visibility === 'Public') {
@@ -145,6 +150,18 @@ function NewScan({ base, onFind }: { base: string; onFind: (host: string) => voi
             {SCREENS.map(([id, label]) => <label key={id} className="check"><input type="checkbox" checked={screens.includes(id)} onChange={(e) => setScreens(SCREENS.map(([s]) => s).filter((s) => (s === id ? e.target.checked : screens.includes(s))))} /> {label}</label>)}
           </fieldset>
         </div>
+        <details className="ac-more">
+          <summary>More options</summary>
+          <div className="stack">
+            <p className="muted">Some pages show something harmful only to certain visitors, for example to phones or to people of one country.</p>
+            <div className="ts-look">
+              <Field label="Open it from"><select value={more.country} onChange={(e) => set({ country: e.target.value })}><option value="">Cloudflare chooses</option>{FROM.map((c) => [c, country(c)]).sort((a, b) => a[1].localeCompare(b[1])).map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select></Field>
+              <Field label="Referring page (optional)" hint="The page that the visitor seems to come from."><input value={more.referer} placeholder="https://www.google.com/" spellCheck={false} autoComplete="off" onChange={(e) => set({ referer: e.target.value })} /></Field>
+            </div>
+            <Field label="User agent (optional)" hint="What the browser says that it is."><input className="mono" value={more.agent} placeholder="Mozilla/5.0 (iPhone; CPU iPhone OS 19_1 like Mac OS X)" spellCheck={false} autoComplete="off" onChange={(e) => set({ agent: e.target.value })} /></Field>
+            <Field label="More headers (optional)" hint="One per line. Leave out passwords and keys: everything that is sent can become part of the report."><textarea className="mono" rows={3} value={more.headers} placeholder="Accept-Language: de" spellCheck={false} onChange={(e) => set({ headers: e.target.value })} /></Field>
+          </div>
+        </details>
         <FormError error={problem ?? scan.error} attempt={attempt} />
         {!problem && recent && 'url' in target && <div><Button onClick={() => onFind(new URL(target.url).hostname)}>Look for the recent scan</Button></div>}
       </form>
@@ -174,7 +191,7 @@ function Report({ id }: { id: string }) {
     <Page
       title={scan ? visible(scan.title ?? scan.finalUrl ?? scan.url) : 'Scan report'} back={{ label: 'URL Scanner', onClick: () => go('url-scanner') }}
       sub={scan && <>Scanned {ago(scan.time)}{scan.facts.from && ` from ${placeName(scan.facts.from)}`}</>}
-      actions={scan?.report && <><Button onClick={() => copy(scan.report!, 'Link copied')}>Copy link to report</Button><Button onClick={() => bridge.openExternal(scan.report!)}><ExternalLink size={14} /> Open in Cloudflare Radar</Button></>}
+      actions={scan && <>{scan.report && <Button onClick={() => copy(scan.report!, 'Link copied')}>Copy link</Button>}{scan.report && <Button onClick={() => bridge.openExternal(scan.report!)}><ExternalLink size={14} /> Open in Cloudflare Radar</Button>}<SaveReport scan={scan} base={`/accounts/${account.id}/urlscanner/v2`} /></>}
     >
       <Async query={query} bare rows={8} needs={`${NEEDS} Read`}>
         {(data) => 'waiting' in data ? (
@@ -191,7 +208,18 @@ const VERDICTS: Record<Scan['verdict'], { icon: ReactNode; title: string; text: 
   none: { icon: <Info size={20} />, title: 'No finding', text: 'Cloudflare did not say whether this page is harmful.' },
 };
 
-type Part = 'requests' | 'domains' | 'certificates' | 'technologies';
+/** The whole report as Cloudflare gives it, for other programs. It has more in it than this page. */
+function SaveReport({ scan, base }: { scan: Scan; base: string }) {
+  const [busy, setBusy] = useState(false);
+  const save = async (kind: string) => {
+    if (!(await ask({ title: 'Save the report?', body: 'The file also has the values of cookies that the page set during the scan, and everything that was sent to it.', action: 'Save report', safe: true }))) return;
+    setBusy(true);
+    await saveAs({ path: `${base}/${kind}/${enc(scan.id)}` }, `scan-${scan.id.slice(0, 8)}.${kind === 'har' ? 'har' : 'json'}`, `${NEEDS} Read`).finally(() => setBusy(false));
+  };
+  return <select className="sc-save" aria-label="Save the report" value="" disabled={busy} onChange={(e) => void save(e.target.value)}><option value="">Save report</option><option value="result">Everything, as JSON</option><option value="har">Requests, as HAR</option></select>;
+}
+
+type Part = 'requests' | 'domains' | 'certificates' | 'technologies' | 'cookies' | 'links' | 'console' | 'source';
 
 function Details({ scan, base }: { scan: Scan; base: string }) {
   const [part, setPart] = useState<Part>('requests');
@@ -205,11 +233,12 @@ function Details({ scan, base }: { scan: Scan; base: string }) {
     ['Scanned address', <><Address url={scan.url} /> <CopyButton text={scan.url} label="Copy scanned address" /></>],
     ['Led to', moved && <Address url={scan.finalUrl!} />],
     ['Status code', facts.status], ['IP address', facts.ip && <LookupLink value={facts.ip} />], ['Network', facts.network], ['Server in', facts.place && placeName(facts.place)], ['Server program', facts.server],
+    ['First to be seen after', scan.firstPaint !== undefined && `${num(scan.firstPaint / 1000)} seconds`],
     ['Certificate from', facts.issuer && `${facts.issuer}${facts.certificateDays !== undefined ? `, valid for ${num(facts.certificateDays)} days` : ''}`],
     ['Kind of site', scan.categories.join(', ')], ['Popularity', facts.rank && `${facts.rank} on Cloudflare Radar`],
     ['Who can see this', scan.visibility && (/^public$/i.test(scan.visibility) ? 'Everybody can find this report' : 'Only people with the link to this report')],
   ];
-  const parts: [Part, string][] = [['requests', `Requests ${num(scan.requests.length)}`], ['domains', `Domains ${num(scan.domains.length)}`], ['certificates', `Certificates ${num(scan.certificates.length)}`], ['technologies', `Technologies ${num(scan.technologies.length)}`]];
+  const parts: [Part, string][] = [['requests', `Requests ${num(scan.requests.length)}`], ['domains', `Domains ${num(scan.domains.length)}`], ['certificates', `Certificates ${num(scan.certificates.length)}`], ['technologies', `Technologies ${num(scan.technologies.length)}`], ['cookies', `Cookies ${num(scan.cookies.length)}`], ['links', `Links ${num(scan.links.length)}`], ['console', `Console ${num(scan.console.length)}`], ...(scan.loaded ? [['source', 'Page source'] as [Part, string]] : [])];
   return (
     <div className="stack">
       <div className="tools-verdict" data-verdict={scan.verdict}>
@@ -224,7 +253,7 @@ function Details({ scan, base }: { scan: Scan; base: string }) {
         </Card>
       </div>
       <Segmented label="Part of the report" value={part} onChange={setPart} options={parts} />
-      {part === 'requests' ? <Requests scan={scan} /> : part === 'domains' ? <Domains scan={scan} /> : part === 'certificates' ? <Certificates scan={scan} /> : <Technologies scan={scan} />}
+      {part === 'requests' ? <Requests scan={scan} /> : part === 'domains' ? <Domains scan={scan} /> : part === 'certificates' ? <Certificates scan={scan} /> : part === 'technologies' ? <Technologies scan={scan} /> : part === 'cookies' ? <Cookies scan={scan} /> : part === 'links' ? <Links scan={scan} /> : part === 'console' ? <Console scan={scan} /> : <Source scan={scan} base={base} />}
     </div>
   );
 }
@@ -315,3 +344,65 @@ const Technologies = ({ scan }: { scan: Scan }) => (
     )}
   </Card>
 );
+
+const Cookies = ({ scan }: { scan: Scan }) => (
+  <Card title="Cookies that the page set">
+    {!scan.cookies.length ? <Empty title="The page set no cookie" /> : (
+      <>
+        <div className="table-wrap"><table>
+          <thead><tr><th>Name</th><th>For</th><th>Until</th><th>Only encrypted</th><th>Hidden from scripts</th><th className="num">Size</th></tr></thead>
+          <tbody>{scan.cookies.map((c, i) => (
+            <tr key={i}><td><div className="cell mono" title={visible(c.name)}>{visible(c.name)}</div></td><td><div className="cell mono">{c.domain ?? '\u2013'}</div></td><td>{c.session ? 'The browser is closed' : dateTime(c.expires)}</td><td>{c.secure ? 'Yes' : 'No'}</td><td>{c.httpOnly ? 'Yes' : 'No'}</td><td className="tools-num">{bytes(c.bytes)}</td></tr>
+          ))}</tbody>
+        </table></div>
+        <p className="tools-sub" style={{ paddingTop: 12 }}>Their values are not shown and not kept here.</p>
+      </>
+    )}
+  </Card>
+);
+
+function Links({ scan }: { scan: Scan }) {
+  const [text, setText] = useState(''), [max, setMax] = useState(STEP), wanted = text.trim().toLowerCase(), list = scan.links.filter((l) => !wanted || `${l.url} ${l.text ?? ''}`.toLowerCase().includes(wanted));
+  return (
+    <Card title={<><h2>Links on the page</h2>{list.length > 0 && <span className="count">{num(list.length)}</span>}</>} actions={scan.links.length > 10 && <SearchBox value={text} onChange={(t) => { setText(t); setMax(STEP); }} placeholder="Search links" />}>
+      {!list.length ? <Empty title={wanted ? `Nothing matches “${text}”` : 'The page has no link'} /> : (
+        <>
+          <div className="table-wrap tools-requests"><table>
+            <thead><tr><th>Leads to</th><th>Text</th></tr></thead>
+            <tbody>{list.slice(0, max).map((l, i) => <tr key={i}><td><div className="cell main mono" title={visible(l.url)}>{visible(l.url)}</div></td><td><div className="cell" title={l.text && visible(l.text)}>{l.text ? visible(l.text) : '\u2013'}</div></td></tr>)}</tbody>
+          </table></div>
+          {list.length > max && <div className="table-foot"><span>{num(max)} of {num(list.length)}</span><Button onClick={() => setMax(max + STEP)}>Show more</Button></div>}
+        </>
+      )}
+    </Card>
+  );
+}
+
+const Console = ({ scan }: { scan: Scan }) => (
+  <>
+    <Card title="Messages in the console">
+      {!scan.console.length ? <Empty title="The page wrote nothing" /> : (
+        <div className="table-wrap"><table>
+          <thead><tr><th>Level</th><th>Message</th></tr></thead>
+          <tbody>{scan.console.map((m, i) => <tr key={i}><td><Badge status={/error/i.test(m.level) ? 'error' : /warn/i.test(m.level) ? 'warning' : 'inactive'} label={m.level} /></td><td><div className="mono break">{visible(m.text)}</div>{m.url && <div className="small faint break">{visible(m.url)}</div>}</td></tr>)}</tbody>
+        </table></div>
+      )}
+    </Card>
+    {scan.variables.length > 0 && (
+      <Card title={<><h2>Variables of scripts</h2><span className="count">{num(scan.variables.length)}</span></>} pad>
+        <p className="muted">Names that scripts left for others. They often tell which tools a page uses.</p>
+        <div className="sc-names">{scan.variables.map((v, i) => <span key={i} className="tag plain" title={v.kind}>{visible(v.name)}</span>)}</div>
+      </Card>
+    )}
+  </>
+);
+
+/** The page as the browser had it in the end. It is only text here, so nothing of it runs. */
+function Source({ scan, base }: { scan: Scan; base: string }) {
+  const query = useApi(['url-scan-source', scan.id], async () => {
+    const res = await bridge.request({ path: `${base}/dom/${enc(scan.id)}`, raw: true });
+    if (!res.ok) throw new CfError(scanErrors(res), res.status);
+    return res.text ?? '';
+  });
+  return <Card title="Page source" pad><Async query={query} rows={6} needs={`${NEEDS} Read`}>{(text) => (text ? <LongText text={text} label="Page source" file={`scan-${scan.id.slice(0, 8)}`} ending=".html" /> : <p className="muted">Cloudflare has no source of this page.</p>)}</Async></Card>;
+}

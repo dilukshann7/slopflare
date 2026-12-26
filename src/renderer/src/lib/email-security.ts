@@ -23,6 +23,10 @@ export function patternProblem(kind: string, text: string): string | null {
 
 export interface Message {
   id: string;
+  /** Only a message that was marked has one. */
+  alert_id?: string | null;
+  message_id?: string | null;
+  postfix_id?: string | null;
   subject?: string | null;
   from?: string | null;
   from_name?: string | null;
@@ -120,3 +124,60 @@ export const OPERATIONS: Record<string, string> = { PREVIEW: 'Preview opened', Q
 
 /** A picture that an answer brings, or null if it is none. */
 export const picture = (screenshot: unknown): string | null => (typeof screenshot === 'string' && /^iVBORw0KGgo[\w+/=\s]+$/.test(screenshot) ? `data:image/png;base64,${screenshot.replace(/\s/g, '')}` : null);
+
+/* ---------- Figures and reports ---------- */
+
+export interface Month { month: string; /** By the names of the groups below. */ counts: Record<Group, number> }
+export type Group = 'malicious' | 'suspicious' | 'spoof' | 'spam' | 'bulk';
+const GROUP: Record<string, Group> = { MALICIOUS: 'malicious', 'MALICIOUS-BEC': 'malicious', SUSPICIOUS: 'suspicious', SPOOF: 'spoof', SPAM: 'spam', BULK: 'bulk' };
+/** The last twelve months in their order. A month that Cloudflare leaves out had no such mail. */
+export function monthsOf(byMonth: Record<string, { disposition?: string; total?: number }[]> | null | undefined, now = new Date()): Month[] {
+  return Array.from({ length: 12 }, (_, i) => {
+    const month = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 11 + i, 1)).toISOString().slice(0, 7), counts = { malicious: 0, suspicious: 0, spoof: 0, spam: 0, bulk: 0 };
+    for (const { disposition, total } of byMonth?.[month] ?? []) { const group = GROUP[(disposition ?? '').toUpperCase()]; if (group) counts[group] += total ?? 0; }
+    return { month, counts };
+  });
+}
+export const monthName = (month: string) => new Date(`${month}-01T00:00:00Z`).toLocaleDateString(undefined, { month: 'short', year: 'numeric', timeZone: 'UTC' });
+
+export type Verdict = 'MALICIOUS' | 'SUSPICIOUS' | 'SPOOF' | 'SPAM' | 'BULK' | 'NONE';
+export const REPORTED: [Verdict, string, string][] = [['NONE', 'Clean', 'It is a normal message and should have arrived.'], ['MALICIOUS', 'Malicious', 'It tries to steal something or to do harm.'], ['SUSPICIOUS', 'Suspicious', 'Something about it is wrong.'], ['SPOOF', 'Spoof', 'The sender is not who it says.'], ['SPAM', 'Spam', 'Unwanted advertising.'], ['BULK', 'Bulk', 'A mass mail, such as a newsletter.']];
+
+/** Tells Cloudflare that a verdict is wrong, or that it missed something. A message without a detection has no alert, so it is named in another way. */
+export function reportBody(m: Message, expected_disposition: Verdict): object {
+  if (m.alert_id) return { type: 'reclassification', messages: [{ alert_id: m.alert_id, expected_disposition }] };
+  if (!m.message_id || !m.postfix_id || !recipients(m).length) throw new Error('Cloudflare did not say enough about this message to report it here. Report it in Cloudflare.');
+  return { type: 'missed_detection', messages: [{ message_id: m.message_id, postfix_id: m.postfix_id, recipient_emails: recipients(m), expected_disposition }] };
+}
+/** A request can succeed although Cloudflare did not take the report. */
+export function reportProblem(answer: { results?: { accepted?: boolean; error?: string | null }[] } | null | undefined): string | null {
+  const one = answer?.results?.[0];
+  return one?.accepted ? null : one?.error || 'Cloudflare did not take the report.';
+}
+
+export interface Submission {
+  submission_id: string;
+  subject?: string | null;
+  requested_at?: string;
+  requested_by?: string | null;
+  type?: string | null;
+  original_disposition?: string | null;
+  requested_disposition?: string | null;
+  outcome_disposition?: string | null;
+  outcome?: string | null;
+  status?: string | null;
+  customer_status?: string | null;
+  escalated_by?: string | null;
+}
+/** What became of a report. */
+export function resultOf(s: Submission): string {
+  if (s.outcome_disposition) return s.outcome_disposition === s.original_disposition ? 'The verdict stays' : `Now ${verdictOf({ final_disposition: s.outcome_disposition })[0].toLowerCase()}`;
+  const words = (s.outcome || s.status || '').replace(/_/g, ' ').trim().toLowerCase();
+  return words ? words.replace(/^./, (c) => c.toUpperCase()) : 'Not looked at yet';
+}
+
+export interface MailDomain { id: string; domain: string; status?: string | null; spf_status?: string | null; dmarc_status?: string | null; inbox_provider?: string | null; allowed_delivery_modes?: string[]; emails_processed?: { total_emails_processed?: number } | null }
+const MODES: Record<string, string> = { DIRECT: 'Mail goes through Cloudflare first', BCC: 'A copy of each mail (BCC)', JOURNAL: 'A copy of each mail (journal)', API: 'Read in the mailboxes', RETRO_SCAN: 'Looked at afterwards' };
+export const deliveryOf = (d: MailDomain) => (d.allowed_delivery_modes ?? []).map((m, i) => { const text = MODES[m]; return !text ? m : i ? text.charAt(0).toLowerCase() + text.slice(1) : text; }).join(', ');
+/** What makes it easy to write in the name of a domain. */
+export const weakness = (d: MailDomain) => [d.spf_status && !['good', 'neutral'].includes(d.spf_status) && { none: 'No SPF record', open: 'SPF allows everybody', invalid: 'SPF record is wrong' }[d.spf_status], d.dmarc_status && d.dmarc_status !== 'good' && { none: 'No DMARC record', invalid: 'DMARC record is wrong' }[d.dmarc_status]].filter((t): t is string => !!t);

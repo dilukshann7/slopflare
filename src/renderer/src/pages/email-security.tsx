@@ -1,5 +1,5 @@
 import { useInfiniteQuery } from '@tanstack/react-query';
-import { ArrowUpRight, Eye, EyeOff, FolderInput, Search, SendHorizontal } from 'lucide-react';
+import { ArrowUpRight, Eye, EyeOff, Flag, FolderInput, Search, SendHorizontal } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { EMAIL_SECURITY as NEEDS } from '../data/email-security';
 import { SECTIONS } from '../data/resources';
@@ -10,20 +10,21 @@ import { ago, bytes, dash, dateTime, num, visible } from '../lib/format';
 import { go } from '../lib/route';
 import { ask, Async, Badge, Button, Card, Dialog, Empty, ErrorBox, Field, FormError, Page, Segmented } from '../ui/kit';
 import { ResourceCard } from '../ui/resource';
+import { MailOverview, Original, ReportDialog, Reported } from './email-security-more';
 import './trust.css';
 
 const LISTS = SECTIONS['email-security'];
-const TABS: [string, string][] = [['messages', 'Messages'], ...LISTS.map((d): [string, string] => [d.id, d.title])];
+const TABS: [string, string][] = [['overview', 'Overview'], ['messages', 'Messages'], ['reported', 'Reported'], ...LISTS.map((d): [string, string] => [d.id, d.title])];
 const dashboard = () => bridge.openExternal('https://one.dash.cloudflare.com/?to=/:account/email-security');
 const OpenButton = () => <Button onClick={dashboard}><ArrowUpRight size={14} /> Open in Cloudflare</Button>;
 
 export function EmailSecurity({ tab }: { tab?: string }) {
-  const list = LISTS.find((d) => d.id === tab);
+  const list = LISTS.find((d) => d.id === tab), at = TABS.find(([id]) => id === tab)?.[0] ?? 'overview';
   return (
-    <Page title="Email security" sub="Mail that Cloudflare held back or marked, and the lists that decide about it." actions={<OpenButton />}>
+    <Page title="Email security" sub="Mail that Cloudflare held back or marked, and the lists that decide about it." part={tab && TABS.find(([id]) => id === tab)?.[1]} actions={<OpenButton />}>
       <Bought>
-        <Segmented label="Show" value={list?.id ?? 'messages'} onChange={(id) => go('email-security', id)} options={TABS} />
-        {list ? <ResourceCard key={list.id} def={list} /> : <Messages />}
+        <Segmented label="Show" value={at} onChange={(id) => go('email-security', id)} options={TABS} />
+        {list ? <ResourceCard key={list.id} def={list} /> : at === 'messages' ? <Messages /> : at === 'reported' ? <Reported /> : <MailOverview />}
       </Bought>
     </Page>
   );
@@ -55,12 +56,14 @@ interface Filter {
   verdict: string;
   where: string;
   days: '1' | '7' | '30';
+  /** Also mail in which nothing was found. */
+  clean: boolean;
 }
 interface Batch {
   items: Message[];
   next?: { cursor: string; start: string; end: string };
 }
-const ALL: Filter = { text: '', verdict: '', where: '', days: '7' };
+const ALL: Filter = { text: '', verdict: '', where: '', days: '7', clean: false };
 const keyOf = (account: string) => ['email-messages', account];
 
 function Messages() {
@@ -75,7 +78,7 @@ function Messages() {
       const now = Date.now();
       // The next page belongs to the period of the first one.
       const { start, end, cursor } = pageParam ?? { start: new Date(now - Number(filter.days) * 86_400_000).toISOString(), end: new Date(now).toISOString(), cursor: undefined };
-      const res = await call<Message[] | null>({ path: `/accounts/${account.id}/email-security/investigate`, query: { start, end, cursor, per_page: 50, detections_only: true, query: filter.text || undefined, final_disposition: filter.verdict || undefined, delivery_status: filter.where || undefined } });
+      const res = await call<Message[] | null>({ path: `/accounts/${account.id}/email-security/investigate`, query: { start, end, cursor, per_page: 50, detections_only: !filter.clean, query: filter.text || undefined, final_disposition: filter.verdict || undefined, delivery_status: filter.where || undefined } });
       if (res.status === 202) throw new CfError([{ message: 'Cloudflare is still searching. Try again in a moment, or choose a shorter time.' }], 503);
       const next = res.resultInfo?.next;
       return { items: res.result ?? [], next: next ? { cursor: next, start, end } : undefined };
@@ -94,17 +97,18 @@ function Messages() {
       <form className="row wrap trust-search" onSubmit={(e) => { e.preventDefault(); set({}); }}>
         <Segmented<Filter['days']> label="Time range" value={filter.days} onChange={(days) => set({ days })} options={[['1', '24 hours'], ['7', '7 days'], ['30', '30 days']]} />
         <select aria-label="Verdict" value={filter.verdict} onChange={(e) => set({ verdict: e.target.value })}>
-          <option value="">Any verdict</option><option value="MALICIOUS">Malicious</option><option value="SUSPICIOUS">Suspicious</option><option value="SPOOF">Spoof</option><option value="SPAM">Spam</option><option value="BULK">Bulk</option>
+          <option value="">Any verdict</option><option value="MALICIOUS">Malicious</option><option value="SUSPICIOUS">Suspicious</option><option value="SPOOF">Spoof</option><option value="SPAM">Spam</option><option value="BULK">Bulk</option>{filter.clean && <option value="NONE">Nothing found</option>}
         </select>
         <select aria-label="Where it is" value={filter.where} onChange={(e) => set({ where: e.target.value })}>
           <option value="">Anywhere</option><option value="quarantined">In quarantine</option><option value="delivered">Delivered</option><option value="moved">Moved</option>
         </select>
+        <label className="check"><input type="checkbox" checked={filter.clean} onChange={(e) => set({ clean: e.target.checked, verdict: filter.verdict === 'NONE' ? '' : filter.verdict })} /> Also clean mail</label>
         <span className="row grow"><input aria-label="Search messages" placeholder="Sender, recipient or subject" value={text} onChange={(e) => setText(e.target.value)} /><Button type="submit"><Search size={14} /> Search</Button></span>
       </form>
       <Card title={<><h2>Messages</h2>{items.length > 0 && <span className="count">{num(items.length)}{query.hasNextPage && '+'}</span>}</>}>
         <Async query={query} rows={8} needs={NEEDS}>
           {() => !items.length ? (
-            <Empty title={filtered ? 'No message fits this search' : 'Nothing was found in this time'} action={filtered && <Button onClick={() => { setText(''); setFilter({ ...ALL, days: filter.days }); }}>Clear search</Button>}>{!filtered && 'Only mail that Cloudflare marked is listed here.'}</Empty>
+            <Empty title={filtered ? 'No message fits this search' : 'Nothing was found in this time'} action={filtered && <Button onClick={() => { setText(''); setFilter({ ...ALL, days: filter.days, clean: filter.clean }); }}>Clear search</Button>}>{!filtered && (filter.clean ? 'No mail arrived in this time.' : 'Only mail that Cloudflare marked is listed here. Choose “Also clean mail” to find any other.')}</Empty>
           ) : (
             <>
               <div className="table-wrap">
@@ -141,7 +145,7 @@ const Fact = ({ label, children }: { label: string; children: ReactNode }) => <d
 function MessageDialog({ message: m, onClose }: { message: Message; onClose: () => void }) {
   const account = useAccount();
   const path = `/accounts/${account.id}/email-security/investigate/${enc(m.id)}`;
-  const [moving, setMoving] = useState(false);
+  const [moving, setMoving] = useState(false), [reporting, setReporting] = useState(false);
   const found = useApi([...keyOf(account.id), 'detections', m.id], () => get<Detections>(`${path}/detections`));
   const log = useApi([...keyOf(account.id), 'log', m.id], () => getAll<LogEntry>(`${path}/action_log`, {}, 100));
   const refresh = [keyOf(account.id)];
@@ -166,6 +170,7 @@ function MessageDialog({ message: m, onClose }: { message: Message; onClose: () 
         onClose={onClose}
         footer={<>
           {m.is_quarantined ? <Button className="left" busy={release.isPending} onClick={askRelease}>{!release.isPending && <SendHorizontal size={14} />} Release</Button> : <Button className="left" onClick={() => setMoving(true)}><FolderInput size={14} /> Move</Button>}
+          <Button onClick={() => setReporting(true)}><Flag size={14} /> Wrong verdict</Button>
           <Button kind="primary" onClick={onClose}>Close</Button>
         </>}
       >
@@ -187,6 +192,7 @@ function MessageDialog({ message: m, onClose }: { message: Message; onClose: () 
         </dl>
         {found.error && !d && <p className="small muted">The details could not be loaded. {found.error.message}</p>}
         <Content path={path} />
+        <Original message={m} path={path} />
         {!!log.data?.length && (
           <div>
             <h3 className="trust-head">What was done with it</h3>
@@ -194,6 +200,7 @@ function MessageDialog({ message: m, onClose }: { message: Message; onClose: () 
           </div>
         )}
       </Dialog>
+      {reporting && <ReportDialog message={m} refresh={refresh} onClose={() => setReporting(false)} />}
       {moving && <MoveDialog message={m} path={path} refresh={refresh} onClose={() => setMoving(false)} />}
     </>
   );

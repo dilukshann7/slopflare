@@ -13,13 +13,14 @@ const MAIL = [
   ['Last chance: 70 % off everything', 'Deals of the week', 'news@deals.example.org', ['kit@example.net'], 'SPAM', 'delivered', ['Known advertising'], [], ['pass', 'pass', 'pass'], 3],
   ['The platform newsletter for October with all the talks, recordings and slides from the conference', 'Platform weekly', 'weekly@newsletter.example.org', ['noor@example.com'], 'BULK', 'quarantined', ['Mass mail'], [], ['pass', 'pass', 'pass'], 4.5],
   ['', '', 'no-reply@parcel.example.net', ['sam@example.net'], 'MALICIOUS', 'moved', ['Malware link'], ['Malware'], ['none', 'none', 'none'], 6],
+  ['Minutes of Monday’s meeting', 'Kit Sample', 'kit@example.net', ['noor@example.com'], 'NONE', 'delivered', [], [], ['pass', 'pass', 'pass'], 0.3],
 ];
 export const MESSAGES = [...Array(34)].map((_, i) => {
   const [subject, from_name, from, to, final_disposition, status, detection_reasons, threat_categories, [spf, dkim, dmarc], days] = MAIL[i % MAIL.length];
   const round = Math.floor(i / MAIL.length), at = ago(days + round * 4.3);
   const postfix_id = `4N${createHash('md5').update(`postfix ${i}`).digest('base64url').slice(0, 14)}`;
   return {
-    id: `${postfix_id}-${at.slice(0, 19)}-${10_000_000 + i}`, postfix_id, subject: round && subject ? `${subject} (${round + 1})` : subject || null, from, from_name: from_name || null, to, to_name: [], client_recipients: to, envelope_from: from, replyto: i % 7 === 1 ? 'ana.example@pay.example.org' : null,
+    alert_id: final_disposition === 'NONE' ? null : `alert-${i}`, message_id: `<${i}.made-up@mail.example.org>`, id: `${postfix_id}-${at.slice(0, 19)}-${10_000_000 + i}`, postfix_id, subject: round && subject ? `${subject} (${round + 1})` : subject || null, from, from_name: from_name || null, to, to_name: [], client_recipients: to, envelope_from: from, replyto: i % 7 === 1 ? 'ana.example@pay.example.org' : null,
     final_disposition, delivery_status: [status], is_quarantined: status === 'quarantined', is_phish_submission: false, sent_at: at, scanned_at: at, ts: at, detection_reasons, threat_categories, validation: { spf, dkim, dmarc, comment: null }, properties: {}, post_delivery_operations: [], action_log: [],
   };
 });

@@ -28,6 +28,29 @@ export function scanTarget(text: string): { url: string; risky: boolean } | { pr
   return { url: url.href, risky: looksSecret(url) };
 }
 
+/** Countries from which Cloudflare can open a page. */
+export const FROM = 'AE AL AM AO AR AT AU AZ BB BD BE BF BG BH BN BO BR BT BW BY CA CH CI CL CM CO CR CY CZ DE DJ DK DO DZ EC EE EG ES ET FI FJ FR GB GE GH GR GT GY HK HN HR HU ID IE IL IN IQ IS IT JM JO JP KE KG KH KR KW KZ LA LB LK LT LU LV MD MG MK MN MO MT MU MV MX MY MZ NA NC NG NL NO NP NZ OM PA PE PF PH PK PL PR PS PT PY QA RE RO RS RU RW SA SE SG SI SK SN SR TH TN TR TT TW TZ UA UG US VN ZA ZM ZW'.split(' ');
+/** How the page is opened, beyond the usual. Empty texts are not sent. */
+export interface ScanOptions { country: string; agent: string; referer: string; headers: string }
+export const USUAL: ScanOptions = { country: '', agent: '', referer: '', headers: '' };
+/** One header per line, as "Name: value". */
+export function readHeaders(text: string): { headers: Record<string, string> } | { problem: string } {
+  const headers: Record<string, string> = {};
+  for (const line of text.split('\n').map((l) => l.trim()).filter(Boolean)) {
+    const [, name, value] = /^([\w!#$%&'*+.^`|~-]+)\s*:\s*(.+)$/.exec(line) ?? [];
+    if (!name) return { problem: `Write each header as “Name: value”, not “${line.slice(0, 60)}”.` };
+    headers[name] = value;
+  }
+  return { headers };
+}
+export function optionsBody({ country, agent, referer, headers }: ScanOptions): Row | { problem: string } {
+  const read = readHeaders(headers), long = [agent, referer].some((t) => t.length > 4096);
+  if ('problem' in read) return read;
+  if (long) return { problem: 'The user agent and the referring page can have up to 4096 letters.' };
+  if (referer.trim() && !URL.canParse(referer.trim())) return { problem: 'Enter the referring page as a full address, such as https://example.org/.' };
+  return { ...(country && { country }), ...(agent.trim() && { customagent: agent.trim() }), ...(referer.trim() && { referer: referer.trim() }), ...(Object.keys(read.headers).length && { customHeaders: read.headers }) };
+}
+
 /* ---------- Finding scans ---------- */
 
 const quoted = (text: string) => `"${text.replace(/[\\"]/g, '\\$&')}"`;
@@ -124,6 +147,14 @@ export interface Scan {
   domains: { name: string; requests?: number; bytes?: number; countries: string[]; ips: string[] }[];
   certificates: { name: string; issuer?: string; from?: number; to?: number }[];
   technologies: { name: string; kinds: string[] }[];
+  /** Without their values, which can be somebody's sign-in. */
+  cookies: { name: string; domain?: string; expires?: number; session: boolean; secure: boolean; httpOnly: boolean; bytes?: number }[];
+  links: { url: string; text?: string }[];
+  console: { level: string; text: string; url?: string }[];
+  /** What scripts left behind for other scripts. */
+  variables: { name: string; kind?: string }[];
+  /** Milliseconds until something was to be seen. */
+  firstPaint?: number;
 }
 
 function list(value: unknown): Row[] {
@@ -134,7 +165,7 @@ const amount = (value: unknown) => (typeof value === 'number' && Number.isFinite
 /** Certificates carry seconds. */
 const moment = (value: unknown) => { const n = amount(value); return n === undefined || n <= 0 ? undefined : n < 1e11 ? n * 1000 : n; };
 
-/** Keeps only what the page shows. A report also contains the cookies of the page and can be many megabytes large. */
+/** Keeps only what the page shows. A report also contains the values of cookies, and can be many megabytes large. */
 export function readScan(raw: Row): Scan {
   const { task = {}, page = {}, verdicts = {}, meta = {}, stats = {}, lists = {}, data = {}, scanner = {} } = raw;
   const processors: Row = meta.processors ?? {};
@@ -166,6 +197,11 @@ export function readScan(raw: Row): Scan {
     domains: domainStats.length ? domainStats.sort((a, b) => (b.requests ?? 0) - (a.requests ?? 0)) : texts(lists.domains).map((name) => ({ name, countries: [], ips: [] })),
     certificates: list(lists.certificates).map((c) => ({ name: String(c.subjectName ?? ''), issuer: c.issuer || undefined, from: moment(c.validFrom), to: moment(c.validTo) })).filter((c) => c.name),
     technologies: list(processors.wappa?.data).map((t) => ({ name: String(t.app ?? ''), kinds: texts(t.categories) })).filter((t) => t.name),
+    cookies: list(data.cookies).map((c) => ({ name: String(c.name ?? ''), domain: c.domain || undefined, expires: c.session ? undefined : moment(c.expires), session: c.session === true || !(amount(c.expires)! > 0), secure: c.secure === true, httpOnly: c.httpOnly === true, bytes: amount(c.size) })).filter((c) => c.name),
+    links: list(data.links).map((l) => ({ url: String(l.href ?? ''), text: typeof l.text === 'string' && l.text.trim() ? l.text.trim() : undefined })).filter((l) => l.url),
+    console: list(data.console).map(({ message: m = {} }) => ({ level: String(m.level || 'log'), text: String(m.text ?? ''), url: m.url || undefined })).filter((m) => m.text),
+    variables: list(data.globals).map((g) => ({ name: String(g.prop ?? ''), kind: g.type || undefined })).filter((g) => g.name),
+    firstPaint: amount(list(data.performance).find((p) => p.name === 'first-contentful-paint')?.startTime),
   };
 }
 

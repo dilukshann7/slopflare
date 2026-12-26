@@ -178,7 +178,7 @@ describe('a window whose page loads its data again', () => {
   });
   it('closes without a request if nothing was typed', async () => {
     const [[node], [tunnel]] = await Promise.all(['warp_connector', 'cfd_tunnel'].map(async (kind) => (await cloudflare.request<Row[]>({ path: `/accounts/${mock.db.accounts[0].id}/${kind}` })).result!));
-    const inner = async (file: string, name: string, id: string) => open((await open(await element(file, name, { id }))).root());
+    const inner = async (file: string, name: string, id: string, part: string) => open(named((await open((await open(await element(file, name, { id, tab: 'settings' }))).root())).root(), part));
     const check = async (dialog: Awaited<ReturnType<typeof windowOf>>, change: Row) => {
       dialog.meanwhile(change);
       await dialog.save();
@@ -186,8 +186,8 @@ describe('a window whose page loads its data again', () => {
       expect(writes()).toEqual([]);
     };
     await check(await pressed(await open(await element('access-pages', 'SigningKeys')), 'Change how often', 'IntervalDialog'), { keys: { key_rotation_interval_days: 90 } });
-    await check(await pressed(await inner('mesh', 'Mesh', node.id), 'Rename', 'NameDialog'), { node: { ...node, name: 'renamed-elsewhere' } });
-    await check(await pressed(await inner('tunnels', 'Tunnels', tunnel.id), 'Rename', 'NameDialog'), { tunnel: { ...tunnel, name: 'renamed-elsewhere' } });
+    await check(await pressed(await inner('mesh', 'Mesh', node.id, 'NodeSettings'), 'Rename', 'NameDialog'), { node: { ...node, name: 'renamed-elsewhere' } });
+    await check(await pressed(await inner('tunnels', 'Tunnels', tunnel.id, 'TunnelSettings'), 'Rename', 'NameDialog'), { tunnel: { ...tunnel, name: 'renamed-elsewhere' } });
   });
   it('offers to save only what was typed', async () => {
     const [{ id: account }] = mock.db.accounts, [{ id }] = (await cloudflare.request<Row[]>({ path: `/accounts/${account}/storage/kv/namespaces` })).result!;
@@ -232,7 +232,7 @@ describe('a window whose page loads its data again', () => {
 describe('deleting a block page', () => {
   const start = async (name: string, meanwhile = () => {}) => {
     const { result } = await cloudflare.request<Row[]>({ path: `/accounts/${mock.db.accounts[0].id}/access/custom_pages` });
-    const page = await open((await open((await open(await element('access-pages', 'AccessItem', { part: 'block-pages', id: result!.find((p) => p.name === name)!.uid }))).root())).root());
+    const page = await open((await open((await open(await element('access-pages', 'BlockPageItem', { id: result!.find((p) => p.name === name)!.uid }))).root())).root());
     mock.log.length = 0;
     meanwhile();
     page.button('Delete').onClick();
@@ -280,8 +280,8 @@ describe('Email security', () => {
     const odd = (word: string) => `${word}\u202e`, account = mock.db.accounts[0].id;
     const mail = { id: 'x', subject: odd('subject'), from_name: odd('name'), from: odd('from'), envelope_from: odd('envelope'), replyto: odd('replyto'), to: [odd('first'), odd('second')], final_disposition: 'SPOOF', is_quarantined: true, scanned_at: '2026-01-01T00:00:00Z' };
     const strings = (node: unknown): string[] => [...parts(node)].flatMap((e) => Object.values(e.props).flat()).filter((v): v is never => typeof v === 'string');
-    const list = named((await open(await element('email-security', 'EmailSecurity'))).root(), 'Messages');
-    client.setQueryData(['email-messages', account, { text: '', verdict: '', where: '', days: '7' }], [{ items: [mail] }]);
+    const list = named((await open(await element('email-security', 'EmailSecurity', { tab: 'messages' }))).root(), 'Messages');
+    client.setQueryData(['email-messages', account, { text: '', verdict: '', where: '', days: '7', clean: false }], [{ items: [mail] }]);
     const page = await open(list), rows = answered(page);
     const seen = strings(rows);
     for (const word of ['subject', 'name', 'from', 'first']) expect(seen.some((s) => s.includes(`${word}[U+202E]`)), word).toBe(true);
