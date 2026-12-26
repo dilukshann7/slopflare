@@ -16,6 +16,7 @@ describe('a policy in plain words', () => {
     ['Everyone who signs in with Google and is in Germany can open it after signing in.', policy([via('g')], { require: [geo('DE')] })],
     ['Everyone at example.com or example.net can open it after signing in.', policy([at('example.com'), at('@example.net')])],
     ['ana@example.com and everyone in the group “Admins”, but only if they use a device that passes “Disk encrypted”, can open it after signing in.', policy([mail('ana@example.com'), group('admins')], { require: [{ device_posture: { integration_uid: 'disk' } }] })],
+    ['Everyone at example.com and everyone in the group “Admins”, but only if they are in Germany and have a risk score that is low, can open it after signing in.', policy([at('example.com'), group('admins')], { require: [geo('DE'), { user_risk_score: { user_risk_score: ['low'] } }] })],
     ['Everyone at example.com, except old@example.com, can open it after signing in.', policy([at('example.com')], { exclude: [mail('old@example.com')] })],
     ['Programs with the service token “Pipeline” can open it without signing in.', policy([{ service_token: { token_id: 't' } }], { decision: 'non_identity' })],
     ['Everyone at example.org cannot open it.', policy([at('example.org')], { decision: 'deny' })],
@@ -29,6 +30,8 @@ describe('a policy in plain words', () => {
     expect(r.saysPolicy(policy([{ brand_new_rule: { x: 1 } }]), names)).toMatch(/^Whoever matches a rule that Slopflare does not know/);
     expect(r.saysPolicy(policy([group('gone')]), names)).toContain('“one that no longer exists”');
     expect(r.saysPolicy(policy([group('admins')]), { groups: null })).toContain('“admins”');
+    // It can stand on a page that was not loaded.
+    expect(r.saysPolicy(policy([group('far')]), { ...names, cut: ['groups'] })).toContain('“far”');
   });
   it('has words for every kind of rule', () => {
     for (const kind of r.RULES) {
@@ -50,15 +53,46 @@ describe('who gets in', () => {
     expect(state(policy([group('world')]))).toBe('anybody');
     expect(state(policy([{ ip: { ip: '0.0.0.0/0' } }], { decision: 'bypass' }))).toBe('public');
     for (const rule of [via('pin'), via('gh'), geo('DE'), at('gmail.com'), group('dach'), { device_posture: { integration_uid: 'warp' } }]) expect(state(policy([rule])), JSON.stringify(rule)).toBe('loose');
-    for (const rule of [at('example.com'), via('g'), group('admins'), group('loop'), { ip: { ip: '203.0.113.0/24' } }]) expect(state(policy([rule])), JSON.stringify(rule)).toBe('limited');
+    for (const rule of [at('example.com'), via('g'), group('admins'), { ip: { ip: '203.0.113.0/24' } }]) expect(state(policy([rule])), JSON.stringify(rule)).toBe('limited');
   });
   it('believes a condition that names people, and not one that everybody can meet', () => {
     expect(state(policy([all], { require: [at('example.com')] }))).toBe('limited');
     expect(state(policy([all], { require: [geo('DE')] }))).toBe('loose');
     expect(state(policy([via('pin')], { require: [group('admins')] }))).toBe('limited');
   });
+  it('says that it does not know, whenever a name is missing', () => {
+    const know = (n: r.Names, ...list: r.Policy[]) => r.stateOf(list.map((p, i) => ({ precedence: i + 1, ...p })), n), check = { device_posture: { integration_uid: 'disk' } };
+    for (const decision of ['allow', 'bypass']) {
+      // Still loading, refused, and not in the list: deleted, or on a page that was not loaded.
+      for (const [rule, list] of [[group('world'), 'groups'], [via('pin'), 'logins'], [check, 'checks']] as [Row, r.Source][]) {
+        for (const value of [undefined, null, []]) expect(know({ ...names, [list]: value }, policy([rule], { decision })), `${list} ${value}`).toBe('unknown');
+        expect(know({ ...names, [list]: null }, policy([all], { decision, require: [rule] })), `require ${list}`).toBe('unknown');
+      }
+      expect(know(names, policy([{ brand_new_rule: { x: 1 } }], { decision }))).toBe('unknown');
+      // What is inside of a group can be missing as well.
+      expect(know({ ...names, groups: [{ id: 'in', include: [via('pin')] }], logins: null }, policy([group('in')], { decision }))).toBe('unknown');
+    }
+    expect(state(policy([group('loop')]))).toBe('unknown');
+    // One condition that names people keeps the others out, whatever else is not known.
+    expect(know({}, policy([group('world')], { require: [at('example.com')] }))).toBe('limited');
+    expect(know({}, policy([at('example.com')]), policy([group('admins')]))).toBe('unknown');
+    expect(know({}, policy([group('admins')]), policy([geo('DE')]))).toBe('loose');
+    expect(know({}, policy([group('admins')]), policy([all]))).toBe('anybody');
+    expect(know({}, policy([group('admins')], { decision: 'deny' }))).toBe('closed');
+  });
+  it('asks for everything that says who is in a group', () => {
+    expect(r.sourcesOf([group('admins')]).sort()).toEqual(['checks', 'groups', 'logins']);
+    expect(r.sourcesOf([at('example.com')])).toEqual([]);
+  });
   it('follows the order of Cloudflare', () => {
     expect(state(policy([all], { decision: 'deny' }), policy([all]))).toBe('closed');
+    // A group with an exception does not block everybody.
+    const but = { ...names, groups: [{ id: 'most', name: 'Most', include: [all], exclude: [mail('ana@example.com')] }, { id: 'near', name: 'Near', include: [all], require: [geo('DE')] }] }, blocks = (id: string) => policy([group(id)], { decision: 'deny' });
+    for (const id of ['most', 'near']) {
+      expect(r.stateOf([{ ...blocks(id), precedence: 1 }, { ...policy([mail('ana@example.com')]), precedence: 2 }], but), id).toBe('limited');
+      expect(r.notesOf(blocks(id), but), id).toEqual([]);
+    }
+    expect(state(blocks('world'), policy([all]))).toBe('closed');
     // A policy without a sign-in is looked at first, wherever it stands.
     expect(state(policy([all], { decision: 'deny' }), policy([all], { decision: 'bypass' }))).toBe('public');
     expect(r.inForce([{ ...policy([]), id: 'a', precedence: 1 }, { ...policy([], { decision: 'bypass' }), id: 'b', precedence: 3 }, { ...policy([], { decision: 'deny' }), id: 'c', precedence: 2 }]).map((p) => p.id)).toEqual(['b', 'a', 'c']);
@@ -75,6 +109,13 @@ describe('warnings before saving', () => {
     expect(notes(policy([geo('DE')]))[0]).toMatch(/^bad .*these countries/);
     expect(notes(policy([all], { decision: 'bypass' }))[0]).toMatch(/^bad .*public.*nothing is logged/);
     expect(notes(policy([all], { decision: 'non_identity' }))[0]).toMatch(/^bad .*without signing in/);
+  });
+  it('say when it is not known who could', () => {
+    const on = (n: r.Names, decision = 'bypass') => r.notesOf(policy([group('world')], { decision }), n).filter((x) => x.level === 'bad');
+    expect(on({ ...names, groups: null })[0].text).toMatch(/could not read.*everybody on the internet, without signing in/);
+    expect(on({ ...names, groups: null }, 'allow')[0].text).toMatch(/could not read.*anybody who can sign in/);
+    expect(on({ ...names, groups: undefined })[0]).toMatchObject({ wait: true });
+    expect(on({ ...names, groups: null }, 'deny')).toEqual([]);
   });
   it('say when nobody could', () => {
     expect(notes(policy([at('example.com')], { require: [geo('DE'), geo('AT')] }))[0]).toMatch(/^bad Nobody can be in two countries at once/);
@@ -100,6 +141,11 @@ describe('the form', () => {
     const back = r.toRules(r.toLines(rules));
     expect(back).toHaveLength(rules.length);
     for (const rule of rules) expect(back).toContain(rule);
+  });
+  it('keeps two rules about the risk score apart, because both of them have to fit', () => {
+    const both: Row[] = [{ user_risk_score: { user_risk_score: ['low', 'medium'] } }, { user_risk_score: { user_risk_score: ['medium', 'high'] } }];
+    expect(r.toRules(r.toLines(both))).toEqual(both);
+    expect(r.demands(both, {})).toEqual(['have a risk score that is low or medium, and also medium or high']);
   });
   it('changes one value and keeps what it does not show', () => {
     const lines = r.toLines(rules), posture = lines.find((l) => l.kind === 'device_posture')!, saml = lines.find((l) => l.kind === 'saml')!, mails = lines.find((l) => l.kind === 'email')!;

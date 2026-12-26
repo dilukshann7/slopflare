@@ -133,7 +133,7 @@ export default async function (ctx) {
   const counted = (p) => ({ ...p, app_count: uses(p.id).length });
   if (is(`GET ${A}/access/policies`)) return paged(s.policies.map(counted)), true;
   if (is(`POST ${A}/access/policies`)) { const made = { ...structuredClone(body), id: newId('policy'), reusable: true, created_at: now(), updated_at: now() }; s.policies.unshift(made); return yes(counted(made)); }
-  if ((m = is(`GET ${A}/access/policies/([\\w-]+)/usage`))) return yes({ apps: uses(m[2]).map(({ id, name }) => ({ id, name })), cross_account: [] }, { page: 1, per_page: 100, total_count: uses(m[2]).length });
+  if ((m = is(`GET ${A}/access/policies/([\\w-]+)/usage`))) { const page = Number(q.get('page') ?? 1), size = Number(q.get('per_page') ?? 100); return yes({ apps: uses(m[2]).slice((page - 1) * size, page * size).map(({ id, name }) => ({ id, name })), cross_account: [] }, { page, per_page: size, total_count: uses(m[2]).length }); }
   if ((m = is(`(GET|PUT|DELETE) ${A}/access/(policies|groups)/([\\w-]+)`))) {
     const list = s[m[3]], at = list.findIndex((p) => p.id === m[4]), old = list[at];
     if (!old) return no(404, 12109, `${m[3] === 'groups' ? 'group' : 'policy'}_not_found`);
@@ -182,7 +182,7 @@ export default async function (ctx) {
   /* ---------- The log ---------- */
   if (is(`GET ${A}/access/logs/access_requests`)) {
     const op = (name, value) => { const wanted = q.get(name); return wanted === null || (q.get(`${name}Op`) === 'neq') !== (String(value).toLowerCase() === wanted.toLowerCase()); }, since = Date.parse(q.get('since') ?? '') || 0, until = Date.parse(q.get('until') ?? '') || Infinity, words = q.get('email');
-    const found = s.attempts.filter((a) => Date.parse(a.created_at) >= since && Date.parse(a.created_at) <= until && op('allowed', a.allowed) && op('app_uid', a.app_uid) && op('country_code', a.country) && op('ray_id', a.ray_id) && (!q.has('non_identity') || String(a.connection === 'nonidentity') === q.get('non_identity')) && (!words || (q.get('emailOp') === 'contains' ? a.user_email.includes(words) : a.user_email === words)));
+    const found = s.attempts.filter((a) => Date.parse(a.created_at) >= since && Date.parse(a.created_at) <= until && op('allowed', a.allowed) && op('app_uid', a.app_uid) && op('country_code', a.country) && op('ray_id', a.ray_id) && (!q.has('non_identity') || String(a.connection === 'nonidentity') === q.get('non_identity')) && (!words || (q.get('emailOp') === 'eq' || q.get('email_exact') === 'true' ? a.user_email === words : a.user_email.includes(words))));
     return paged(found.map(({ uid: _uid, policy: _policy, ...a }) => a)), true;
   }
   return false;

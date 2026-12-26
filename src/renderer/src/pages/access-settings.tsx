@@ -16,11 +16,11 @@ const Line = ({ title, children, control }: { title: string; children: ReactNode
 const words = (list: string[]) => (list.length < 2 ? (list[0] ?? '') : `${list.slice(0, -1).join(', ')} and ${list.at(-1)}`);
 
 /** Sends only what changed, and looks whether Cloudflare took it. Everything else, such as the look of the sign-in page, stays. */
-function useSend(seen: Organization) {
+function useSend(seen: Organization, dialog = false) {
   const account = useAccount(), path = organizationPath(account.id);
   return async (change: Row) => {
     const now = await get<Organization>(path);
-    if (changedSince(seen as Row, now as Row, change, {})) throw new Error('This was changed elsewhere after you opened it, so nothing was saved. Close this window and open it again.');
+    if (changedSince(seen as Row, now as Row, change, {})) throw new Error(`This was changed elsewhere after you opened it, so nothing was saved. ${dialog ? 'Close this window and open it again.' : 'It is loaded again, so look at it first.'}`);
     await call({ method: 'PATCH', path, body: change });
     const after = (await get<Organization>(path)) as Row, odd = Object.entries(change).some(([k, v]) => typeof v !== 'object' && !(v === false && !after[k]) && after[k] !== v && !(typeof v === 'string' && timeWords(v) === timeWords(after[k])));
     if (odd) throw new Error('Cloudflare did not save this as you chose. Look at it in Cloudflare.');
@@ -75,7 +75,7 @@ function Settings({ organization: o }: { organization: Organization }) {
 interface FormProps { organization: Organization; onClose: () => void }
 /** What all of these windows have in common. The organization stays as it was when the window opened. */
 function useForm({ organization, onClose }: FormProps) {
-  const account = useAccount(), [o] = useState(organization), send = useSend(o);
+  const account = useAccount(), [o] = useState(organization), send = useSend(o, true);
   return { o, send, base: { action: 'Save', success: 'Changes saved', refresh: [organizationKey(account.id)], needs: ORGANIZATION, onClose } };
 }
 const Choice = ({ label, hint, value, options, onChange }: { label: string; hint?: string; value: string; options: [string, string][]; onChange: (value: string) => void }) => <Field label={label} hint={hint}><select value={value} onChange={(e) => onChange(e.target.value)}>{options.map(([id, text]) => <option key={id} value={id}>{text}</option>)}</select></Field>;

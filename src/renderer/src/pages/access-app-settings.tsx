@@ -25,7 +25,7 @@ const Change = ({ what, app, onClick, label = 'Change' }: { what: string; app: A
 /** A window that changes a part of an application. */
 function EditApp({ app, title, action = 'Save', success = 'Changes saved', wide, problem, change, sure, onClose, children }: { app: App; title: string; action?: string; success?: string; wide?: boolean; problem?: () => string | null; /** Null if nothing was changed. */ change: () => Row | null; sure?: () => Promise<boolean>; onClose: () => void; children: ReactNode }) {
   // As it was when the window opened: it may be loaded again meanwhile, and then the entered values belong to the old one.
-  const [opened] = useState(app), [wrong, setWrong] = useState<string | null>(null), [attempt, setAttempt] = useState(0), save = useSaveApp(opened, success, { inline: true, onDone: onClose });
+  const [opened] = useState(app), [wrong, setWrong] = useState<string | null>(null), [attempt, setAttempt] = useState(0), save = useSaveApp(opened.id, success, { inline: true, dialog: true, onDone: onClose });
   const submit = async () => {
     if (save.isPending) return;
     const text = problem?.() ?? null;
@@ -34,7 +34,7 @@ function EditApp({ app, title, action = 'Save', success = 'Changes saved', wide,
     if (text) return;
     const next = change();
     if (!next) return onClose();
-    if (!sure || (await sure())) save.mutate(next);
+    if (!sure || (await sure())) save.mutate({ change: next, seen: opened });
   };
   return (
     <Dialog wide={wide} title={title} stay={save.isPending} onClose={() => { if (!save.isPending) onClose(); }} onSubmit={submit} footer={<><Button disabled={save.isPending} onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={save.isPending}>{action}</Button></>}>
@@ -45,11 +45,11 @@ function EditApp({ app, title, action = 'Save', success = 'Changes saved', wide,
 }
 /** A switch that is saved at once. */
 function AppSwitch({ app, name, title, on, off, warn, normally = false }: { app: App; name: string; title: string; on: string; off: string; /** Asked before switching. */ warn?: (on: boolean) => string | undefined; /** What Cloudflare does if nothing is set. */ normally?: boolean }) {
-  const save = useSaveApp(app, 'Changes saved'), checked = (app[name] as boolean | undefined) ?? normally;
+  const save = useSaveApp(app.id, 'Changes saved'), checked = (app[name] as boolean | undefined) ?? normally;
   if (!has(app, name)) return null;
   const flip = async (next: boolean) => {
     const text = warn?.(next);
-    if (!text || (await ask({ title: `${next ? 'Turn on' : 'Turn off'}: ${title}?`, body: text, action: next ? 'Turn on' : 'Turn off', safe: next }))) save.mutate({ [name]: next });
+    if (!text || (await ask({ title: `${next ? 'Turn on' : 'Turn off'}: ${title}?`, body: text, action: next ? 'Turn on' : 'Turn off', safe: next }))) save.mutate({ change: { [name]: next }, seen: app });
   };
   return <Line title={title} control={<Switch label={title} checked={checked} disabled={save.isPending || isClosed(app)} onChange={flip} />}>{checked ? on : off}</Line>;
 }
@@ -303,12 +303,12 @@ export function AppSettings({ app }: AppTabProps) {
 }
 
 function Addresses({ app }: { app: App }) {
-  const places = placesOf(app), [open, setOpen] = useState<number | 'new' | null>(null), save = useSaveApp(app, 'Address taken out'), closed = isClosed(app);
+  const places = placesOf(app), [open, setOpen] = useState<number | 'new' | null>(null), save = useSaveApp(app.id, 'Address taken out'), closed = isClosed(app);
   // Cloudflare knows a Worker by its tag.
   const account = useAccount(), scripts = useApi(['workers', account.id], () => get<WorkerScript[]>(`/accounts/${account.id}/workers/scripts`), { enabled: places.some((p) => p.worker_id) }).data, workers = scripts && Object.fromEntries(scripts.map((w) => [w.tag ?? w.id, w.id]));
   const remove = async (i: number) => {
     const { title } = placeWords(places[i], workers);
-    if (await ask({ title: `Take ${title} out?`, body: 'Access no longer protects this address. If nothing else does, everybody who can reach it can open it at once.', action: 'Take out' })) save.mutate(withPlaces(app, places.filter((_, n) => n !== i)));
+    if (await ask({ title: `Take ${title} out?`, body: 'Access no longer protects this address. If nothing else does, everybody who can reach it can open it at once.', action: 'Take out' })) save.mutate({ change: withPlaces(app, places.filter((_, n) => n !== i)), seen: app });
   };
   return (
     <Card title="Addresses" actions={!closed && app.type !== 'rdp' && <Button onClick={() => setOpen('new')}><Plus size={14} /> Add address</Button>}>

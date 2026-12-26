@@ -86,7 +86,7 @@ describe('an application', () => {
 describe('policies and groups', () => {
   it('stand in plain words with where they are used', async () => {
     const words = await clean('policies', idOf('access/policies', 'Contractors with a hardware key, during the migration project only'));
-    for (const part of ['One of these', 'And all of these', 'But not', 'They sign in with a hardware key', 'They have to say why', 'Admin panel', 'Build server']) expect(words).toContain(part);
+    for (const part of ['One of these', 'And all of these', 'But not', 'They must sign in with a hardware key', 'They have to say why', 'Admin panel', 'Build server']) expect(words).toContain(part);
     expect(words).not.toContain('Delete');
     expect(await clean('policies', idOf('access/policies', 'Block old partners'))).toContain('No application uses it yet');
   });
@@ -98,7 +98,7 @@ describe('policies and groups', () => {
 });
 
 describe('people', () => {
-  it('are listed with the seats that they use', async () => expect(await clean('users')).toMatch(/\d+ Seats? in use , \d+ not used for 30 days.*Free seats.*Ana Example/));
+  it('are listed with the seats that they use', async () => expect(await clean('users')).toMatch(/\d+ Seats? in use , \d+ without a sign-in for 30 days and without a device .*Free seats.*Ana Example/));
   it('have a page with seat, sessions, devices and identity', async () => {
     const id = idOf('access/users', 'ana@example.com');
     expect(await clean('users', id)).toMatch(/For Access and Gateway.*Signed in now 2.*Admin panel, Internal wiki/);

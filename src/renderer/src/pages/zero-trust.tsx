@@ -38,10 +38,10 @@ const FIRST = 5;
 
 /** What somebody should look at. Nothing is shown while nothing is wrong. */
 function Look() {
-  const apps = useResource(LISTS.apps).query.data?.rows, tokens = useResource(LISTS.tokens).query.data?.rows, people = useResource(LISTS.users).query.data?.rows, [all, setAll] = useState(false);
+  const { data, error } = useResource(LISTS.apps).query, apps = data?.rows ?? (error ? null : undefined), tokens = useResource(LISTS.tokens).query.data?.rows, people = useResource(LISTS.users).query.data?.rows, [all, setAll] = useState(false);
   const needed = sourcesOf(rulesOf((apps ?? []).flatMap((a) => (a.policies ?? []) as Policy[]))), names = useNames(needed);
-  // Without the names, a rule for a public login would look like any other.
-  if (!apps || needed.some((s) => names[s] === undefined)) return null;
+  // Without the names, nobody can say who gets in.
+  if (apps === undefined || needed.some((s) => names[s] === undefined)) return null;
   const list = todos({ apps, names, tokens, people });
   if (!list.length) return null;
   return (

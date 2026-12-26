@@ -1,7 +1,7 @@
 import { CircleAlert, FlaskConical, Plus, TriangleAlert, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { SECTIONS } from '../data/resources';
-import { AUTHENTICATORS, DECISIONS, decisionName, demands, extras, first, inForce, linesProblem, loginName, MFA_TIMES, newLine, notesOf, offered, phrases, ruleBody, RULES, saysPolicy, saysWho, sessionChoice, sessionChoices, sourcesOf, SSH_AUTHENTICATORS, stateOf, STATES, toLines, toRules, type Kind, type Line, type Names, type Note, type Policy, type Source } from '../lib/access-rules';
+import { AUTHENTICATORS, DECISIONS, decisionName, demands, extras, first, inForce, linesProblem, loginName, MFA_TIMES, newLine, notesOf, offered, phrases, ruleBody, RULES, saysPolicy, saysState, saysWho, sessionChoice, sessionChoices, sourcesOf, SSH_AUTHENTICATORS, stateOf, toLines, toRules, type Kind, type Line, type Names, type Note, type Policy, type Source } from '../lib/access-rules';
 import { useAccount } from '../lib/account';
 import { call, enc, get, useAction, useApi } from '../lib/api';
 import { num, percent } from '../lib/format';
@@ -25,29 +25,28 @@ export const LISTS = { apps: listOf('access', 'apps'), policies: listOf('access'
 const EVERY: Source[] = ['groups', 'logins', 'tokens', 'checks', 'lists', 'apps'];
 /** Loads only the lists that are needed. A list that the token may not read leaves the IDs as they are. */
 export function useNames(needed: Source[]): Names {
-  const [groups, logins, tokens, checks, lists, apps] = EVERY.map((s) => {
-    // The order never changes, so this is always the same hook.
-    const { data, error } = useResource(LISTS[s], undefined, needed.includes(s)).query;
-    return data?.rows ?? (error ? null : undefined);
-  });
-  return useMemo(() => ({ groups, logins, tokens, checks, lists, apps }), [groups, logins, tokens, checks, lists, apps]);
+  // The order never changes, so this is always the same hook.
+  const found = EVERY.map((s) => useResource(LISTS[s], undefined, needed.includes(s)).query);
+  return useMemo(() => ({ ...Object.fromEntries(EVERY.map((s, i) => [s, found[i].data?.rows ?? (found[i].error ? null : undefined)])), cut: EVERY.filter((_, i) => found[i].data?.more) }), found.flatMap((q) => [q.data, q.error]));
 }
 export const useRuleNames = (rules: Row[]) => useNames(sourcesOf(rules));
 
 /* ---------- In words ---------- */
 
 export const Notes = ({ list }: { list: Note[] }) => <>{list.map((n) => <div key={n.text} className={n.level === 'bad' ? 'trust-warn bad' : 'trust-warn'}>{n.level === 'bad' ? <CircleAlert size={16} /> : <TriangleAlert size={16} />}<div>{n.text}</div></div>)}</>;
+/** For a preview: a warning that stands there only for a moment is left out. */
+export const settled = (list: Note[]) => list.filter((n) => !n.wait);
 export const Extras = ({ policy }: { policy: Policy }) => { const list = extras(policy); return list.length ? <span className="ac-extras">{list.map((t) => <span key={t} className="tag plain">{t}</span>)}</span> : null; };
 
 /** Who can open an application, one sentence for each policy, in the order in which Cloudflare looks at them. */
 export function WhoGetsIn({ policies, names, bookmark, brief }: { policies: Policy[]; names: Names; /** A link in the app launcher. Without a policy, everybody sees it. */ bookmark?: boolean; /** The sentences stand somewhere else already. */ brief?: boolean }) {
-  const state = stateOf(policies, names), [status, label, text] = STATES[state], list = inForce(policies);
+  const state = stateOf(policies, names), [status, label, text] = saysState(policies, names), list = inForce(policies);
   if (bookmark && !policies.length) return <p className="ac-lead"><Badge status="active" label="For everybody" /> Everybody who can open your app launcher sees this link. The site behind it is not protected by Access.</p>;
   return (
     <div className="stack tight">
-      <p className="ac-lead"><Badge status={status} label={label} /> {bookmark ? (state === 'closed' ? 'Nobody sees this link.' : 'Only the people below see this link. The site behind it is not protected by Access.') : text}</p>
+      <p className="ac-lead"><Badge status={status} label={label} /> {!bookmark || state === 'unknown' ? text : state === 'closed' ? 'Nobody sees this link.' : `${state === 'limited' ? 'Only the people below see this link.' : 'People whom nobody has chosen see this link too.'} The site behind it is not protected by Access.`}</p>
       {list.length > 0 && !brief && <ul className="ac-says">{list.map((p, i) => <li key={p.id ?? i}>{saysPolicy(p, names)}</li>)}</ul>}
-      <Notes list={list.flatMap((p) => notesOf(p, names).filter((n) => n.level === 'bad')).filter((n, i, all) => all.findIndex((x) => x.text === n.text) === i)} />
+      <Notes list={list.flatMap((p) => settled(notesOf(p, names)).filter((n) => n.level === 'bad')).filter((n, i, all) => all.findIndex((x) => x.text === n.text) === i)} />
     </div>
   );
 }
@@ -55,7 +54,7 @@ export function WhoGetsIn({ policies, names, bookmark, brief }: { policies: Poli
 /** The three parts of a policy or a group, to read. */
 export function RuleParts({ item, names }: { item: Pick<Policy, 'include' | 'exclude' | 'require'>; names: Names }) {
   const part = (title: string, list: string[], empty?: string) => (list.length > 0 || empty) && <div><dt>{title}</dt><dd>{list.length ? <ul>{list.map((t) => <li key={t}>{first(t)}</li>)}</ul> : <span className="muted">{empty}</span>}</dd></div>;
-  return <dl className="ac-parts">{part('One of these', phrases(item.include, names), 'Nobody')}{part('And all of these', demands(item.require, names).map((t) => `They ${t}`))}{part('But not', phrases(item.exclude, names))}</dl>;
+  return <dl className="ac-parts">{part('One of these', phrases(item.include, names), 'Nobody')}{part('And all of these', demands(item.require, names).map((t) => `They must ${t}`))}{part('But not', phrases(item.exclude, names))}</dl>;
 }
 
 /* ---------- Building rules ---------- */
@@ -323,7 +322,7 @@ function PolicyForm({ policy: given, owner, refresh = [], onSaved, onClose }: Po
         <h3>In plain words</h3>
         <p>{lines.include.length && !problemOf(lines) ? saysPolicy(now, names) : 'Choose who this is about. What it means then stands here.'}</p>
         {signsIn && lines.include.length > 0 && <p className="small muted">Everybody who signs in takes a seat of your Zero Trust plan. If all are taken, new people are turned away.</p>}
-        <Notes list={notes} />
+        <Notes list={settled(notes)} />
       </section>
       {testing && <section ref={test} className="rule-part"><h3>Test</h3><PolicyTest of={JSON.stringify([decision, rules])} policies={() => { const text = problemOf(lines); if (text) throw new Error(text); return [ruleBody({}, { name: name.trim() || 'Test', decision, ...rules })]; }} /></section>}
       <FormError error={wrong ?? save.error} attempt={attempt} />
@@ -383,7 +382,7 @@ export function GroupDialog({ group: given, onSaved, onClose }: { group?: Row; o
     <Dialog wide title={group ? `Edit ${group.name}` : 'Add group'} stay={save.isPending} onClose={() => { if (!save.isPending) onClose(); }} onSubmit={submit} footer={<><Button disabled={save.isPending} onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={save.isPending}>{group ? 'Save group' : 'Add group'}</Button></>}>
       <Field label="Name"><input value={name} placeholder="Engineers" autoComplete="off" onChange={(e) => setName(e.target.value)} /></Field>
       <RulesForm lines={lines} onChange={setLines} />
-      <section className="ac-preview" aria-live="polite"><h3>In plain words</h3><p>{problemOf(lines) ? 'Choose who belongs to this group.' : `In this group: ${saysWho(rules, names)}.`}</p><Notes list={notes} /></section>
+      <section className="ac-preview" aria-live="polite"><h3>In plain words</h3><p>{problemOf(lines) ? 'Choose who belongs to this group.' : `In this group: ${saysWho(rules, names)}.`}</p><Notes list={settled(notes)} /></section>
       <FormError error={wrong ?? save.error} attempt={attempt} />
     </Dialog>
   );

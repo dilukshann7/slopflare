@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import * as a from '../../src/renderer/src/lib/access-apps';
-import { crowdOf, freeBody, idle, seated, type Person } from '../../src/renderer/src/lib/access-figures';
-import { logQuery, moreFacts, reasons } from '../../src/renderer/src/lib/access-log';
+import { byLogin, crowdOf, freeBody, idle, seated, type Person } from '../../src/renderer/src/lib/access-figures';
+import { logQuery, moreFacts, ofPerson, reasons } from '../../src/renderer/src/lib/access-log';
 import { rangeOf } from '../../src/renderer/src/lib/ranges';
 import type { Row } from '../../src/renderer/src/lib/resource';
 import { dnsBlocked, todos } from '../../src/renderer/src/lib/zero-trust';
@@ -67,7 +67,7 @@ describe('addresses', () => {
   });
   it('are checked', () => {
     for (const good of ['wiki.example.com', 'https://wiki.example.com/admin/', '*.example.com', 'app-*.example.com/a*/b', 'büro.example.com']) expect(a.addressProblem(good), good).toBeNull();
-    for (const bad of ['', 'localhost', 'wiki.example.com:8080', 'wiki.example.com/?a=1', 'wiki.example.com/#x', 'a*b*c.example.com', 'wiki example.com']) expect(a.addressProblem(bad), bad).toBeTruthy();
+    for (const bad of ['', 'localhost', 'wiki.example.com:8080', 'wiki.example.com/?a=1', 'wiki.example.com/#x', 'a*b*c.example.com', 'wiki example.com', '10.0.4.0/24', '10.0.4.12']) expect(a.addressProblem(bad), bad).toBeTruthy();
     expect(a.addressProblem('ssh.example.com/x', { paths: false })).toBeTruthy();
     expect(['', '443', '8000-8099'].map(a.portProblem)).toEqual([null, null, null]);
     for (const bad of ['0', '70000', '90-80', '80, 443']) expect(a.portProblem(bad), bad).toBeTruthy();
@@ -77,7 +77,10 @@ describe('addresses', () => {
     expect(a.toPlace(d('10.0.4.12', '443', 'tcp'))).toEqual({ type: 'private', cidr: '10.0.4.12/32', port_range: '443', l4_protocol: 'tcp' });
     expect(a.toPlace(d('wiki.internal.example.com'), { type: 'private', cidr: '10.0.0.0/8', vnet_id: 'v' })).toEqual({ type: 'private', hostname: 'wiki.internal.example.com', vnet_id: 'v' });
     expect(a.toDraft({ type: 'private', cidr: '10.0.4.0/24' })).toEqual(d('10.0.4.0/24'));
-    expect(a.placeProblem(d('10.0.4.0/99'), app())).toBeTruthy();
+    // As a hostname, a mistyped address would be saved and protect nothing.
+    for (const bad of ['10.0.4.0/99', '10.0.4.256', '10.0.4', '10.0.4.9:443', 'db:443', 'wiki.internal.example.com:443', 'fd00::1::2', 'https://wiki.example.com', '']) expect(a.placeProblem(d(bad), app()), bad).toBeTruthy();
+    for (const good of ['10.0.4.12', '10.0.4.0/24', 'fd00::1', 'fd00::/8', 'wiki', 'wiki.internal.example.com']) expect(a.placeProblem(d(good), app()), good).toBeNull();
+    expect(a.placeProblem(d('10.0.4.9:443'), app())).toMatch(/port/);
   });
 });
 
@@ -137,7 +140,18 @@ describe('seats', () => {
     expect(idle(seated(people), 200, now).map((p) => p.id)).toEqual(['c', 'b']);
     expect(idle([person('new', { last_successful_login: null, created_at: '2026-12-18T00:00:00Z' })], 30, now)).toEqual([]);
   });
+  it('are not called unused while the person has a device, because Gateway counts without a sign-in', () => {
+    const laptop = person('e', { gateway_seat: true, active_device_count: 1, last_successful_login: '2026-06-01T00:00:00Z' });
+    expect(idle([laptop, people[1]], 30, now).map((p) => p.id)).toEqual(['b']);
+    expect(byLogin([laptop, people[2]]).map((p) => p.id)).toEqual(['c', 'e']);
+    expect(todos({ names: {}, people: [laptop] }, now)).toEqual([]);
+  });
   it('are only free when both are off', () => expect(freeBody([people[1]])).toEqual([{ seat_uid: 's-b', access_seat: false, gateway_seat: false }]));
+});
+
+it('counts every application of a policy, also those that were not listed', () => {
+  expect(a.usedBy({ apps: [{ id: '1', name: 'A' }], cross_account: [{ account_tag: 'x', app_count: 2 }] }, 130)).toMatchObject({ here: 130, elsewhere: 2 });
+  expect(a.usedBy({})).toEqual({ apps: [], here: 0, elsewhere: 0 });
 });
 
 it('counts different people, once for each point and once in all', () => {
@@ -151,6 +165,12 @@ describe('the log', () => {
   it('asks Cloudflare to search', () => {
     expect(logQuery({ filters: [{ field: 'app', op: 'is', value: 'x' }, { field: 'result', op: 'is', value: 'false' }, { field: 'country', op: 'not', value: 'DE' }, { field: 'kind', op: 'is', value: 'person' }], words: 'ana', since: 's', until: 'u' }, 2)).toEqual({ direction: 'desc', since: 's', until: 'u', page: 2, per_page: 100, email: 'ana', emailOp: 'contains', app_uid: 'x', allowed: 'false', country_code: 'DE', country_codeOp: 'neq', non_identity: false });
   });
+  it('asks for one person by the whole address, and shows nobody else', () => {
+    expect(logQuery({ filters: [], words: '', person: 'anna@example.com', since: 's' }, 1)).toMatchObject({ email: 'anna@example.com', emailOp: 'eq' });
+    const rows = [{ user_email: 'Anna@example.com' }, { user_email: 'joanna@example.com' }, {}] as Parameters<typeof ofPerson>[0];
+    expect(ofPerson(rows, 'anna@example.com')).toEqual([rows[0]]);
+    expect(ofPerson(rows)).toEqual(rows);
+  });
   it('shows what else Cloudflare says, and why somebody was refused', () => {
     expect(moreFacts({ ray_id: 'r', app_type: 'ssh', purpose_justification_response: 'Ticket 12', empty: '', isolation_required: true })).toEqual([['Kind of application', 'SSH in the browser'], ['Reason that was given', 'Ticket 12'], ['Isolated browser', 'Yes']]);
     const why = Object.fromEntries(reasons({ isSuccessfulLogin: 0, approvingPolicyId: '', hasWarpEnabled: 1, hasGatewayEnabled: 0, hasExistingJWT: 0, mtlsStatus: 'NONE', mtlsCommonName: '', country: 'BR', deviceId: '', serviceTokenId: '' }, () => undefined));
@@ -162,7 +182,13 @@ describe('what is worth a look', () => {
   const now = Date.parse('2026-12-20T00:00:00Z');
   it('names the worst first and leaves out what is fine', () => {
     const list = todos({ names: {}, apps: [app({ name: 'Closed', policies: [] }), app({ name: 'Fine', policies: [{ decision: 'allow', include: [{ email: { email: 'a@example.com' } }] }] }), app({ name: 'Open', policies: [{ decision: 'bypass', include: [all] }] }), app({ name: 'Link', type: 'bookmark', policies: [] })], tokens: [{ name: 'Soon', expires_at: '2026-12-30T00:00:00Z' }, { name: 'Later', expires_at: '2027-12-30T00:00:00Z' }, { name: 'Off', enabled: false, expires_at: '2026-12-30T00:00:00Z' }, { name: 'Leaked', enabled: false, leak_reported_at: '2026-12-01T00:00:00Z' }], people: [{ id: 'a', access_seat: true, last_successful_login: '2026-01-01T00:00:00Z' }] }, now);
-    expect(list.map((t) => `${t.level} ${t.title}`)).toEqual(['bad Open is public', 'bad The secret of Leaked was found in public', 'warn Nobody can open Closed', 'warn The service token Soon ends in 10d', 'warn One seat was not used for 90 days']);
+    expect(list.map((t) => `${t.level} ${t.title}`)).toEqual(['bad Open is public', 'bad The secret of Leaked was found in public', 'warn Nobody can open Closed', 'warn The service token Soon ends in 10d', 'warn One person with a seat has not signed in for 90 days']);
+  });
+  it('says which applications it could not check, and never that all is fine', () => {
+    const [one, two] = ['A', 'B'].map((name) => app({ id: name, name, policies: [{ decision: 'bypass', include: [{ group: { id: 'g' } }] }] }));
+    expect(todos({ names: { groups: null }, apps: [one] }, now)).toMatchObject([{ level: 'warn', title: 'It is not known who can open A', to: ['access', 'apps', 'A', 'policies'] }]);
+    expect(todos({ names: { groups: [] }, apps: [one, two] }, now)).toMatchObject([{ title: 'It is not known who can open 2 applications', to: ['access', 'apps'] }]);
+    expect(todos({ names: {}, apps: null }, now)).toMatchObject([{ title: 'Your applications could not be checked' }]);
   });
   it('says nothing about lists that were not loaded', () => expect(todos({ names: {} }, now)).toEqual([]));
   it('knows which DNS decisions keep something out', () => expect([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10].filter((resolverDecision) => dnsBlocked({ count: 1, dimensions: { slot: '', resolverDecision } }))).toEqual([2, 3, 6, 9]));

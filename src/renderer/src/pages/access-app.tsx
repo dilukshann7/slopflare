@@ -1,7 +1,7 @@
 import { ArrowDown, ArrowUp, ExternalLink, Pencil, Plus, Share2, Trash2, Wrench } from 'lucide-react';
 import { useMemo, useRef, useState, type ComponentType } from 'react';
 import { CLOSED, countsInOrder, has, hasOwn, inOrder, isClosed, links, moved, placesOf, placeWords, signInOnly, typeName, type App } from '../lib/access-apps';
-import { rulesOf, stateOf, STATES, type Policy } from '../lib/access-rules';
+import { rulesOf, saysState, stateOf, type Policy } from '../lib/access-rules';
 import { useAccount } from '../lib/account';
 import { bridge, call, CfError, enc, useAction, useApi } from '../lib/api';
 import { figures } from '../lib/data-metrics';
@@ -86,34 +86,38 @@ function useApproved(app: string) {
   });
 }
 
+/** Stands for a policy of which only the ID is known, so nobody can say whom it lets in. */
+const NOT_LOADED = (id: string): Policy => ({ id, name: id, decision: 'allow', include: [{}] });
+
 function Policies({ app }: AppTabProps) {
   const account = useAccount(), path = `/accounts/${account.id}/access/apps/${enc(app.id)}/policies`, all = useResource(LISTS.policies), rows = all.query.data?.rows as Policy[] | undefined;
   const now = inOrder(app), own = hasOwn(app), servers = app.type === 'infrastructure', closed = isClosed(app);
-  /** Shared policies are put together here and saved at once. */
-  const [ids, setIds] = useState<string[] | null>(null), [open, setOpen] = useState<{ kind: 'edit'; id: string } | { kind: 'new' } | { kind: 'choose' } | null>(null);
-  const list = useMemo(() => (ids ?? now.map((p) => p.id!)).map((id, i): Policy => ({ ...(now.find((p) => p.id === id) ?? rows?.find((p) => p.id === id) ?? { id, name: id, decision: 'allow' }), precedence: ids ? i + 1 : now[i].precedence })), [ids, app, rows]);
+  /** Shared policies are put together here and saved at once. `seen` is the application as it was before the first change, and what is saved is compared with that. */
+  const [draft, setDraft] = useState<{ ids: string[]; seen: App } | null>(null), ids = draft?.ids, [open, setOpen] = useState<{ kind: 'edit'; id: string } | { kind: 'new' } | { kind: 'choose' } | null>(null);
+  const list = useMemo(() => (ids ?? now.map((p) => p.id!)).map((id, i): Policy => ({ ...(now.find((p) => p.id === id) ?? rows?.find((p) => p.id === id) ?? NOT_LOADED(id)), precedence: ids ? i + 1 : now[i].precedence })), [ids, app, rows]);
   const names = useRuleNames(rulesOf(list)), approved = useApproved(app.id), dirty = !!ids && JSON.stringify(ids) !== JSON.stringify(now.map((p) => p.id)), latest = useRef(dirty);
   latest.current = dirty;
   useLeaveGuard(() => latest.current, { title: `Leave ${app.name} without saving?`, body: 'The policies stay as they were.', action: 'Leave' });
-  const save = useSaveApp(app, 'Policies saved', { inline: true, onDone: () => setIds(null) });
+  const save = useSaveApp(app.id, 'Policies saved', { inline: true, onDone: () => setDraft(null), onMoved: () => setDraft(null) });
+  const setIds = (next: string[]) => { if (!draft) save.reset(); setDraft((old) => ({ ids: next, seen: old?.seen ?? app })); };
   const key = appKey(account.id, app.id);
   const remove = useAction((id: string) => call({ method: 'DELETE', path: `${path}/${enc(id)}` }), { success: 'Policy deleted', refresh: [key, all.key], needs: APPS_NEED });
   const share = useAction((id: string) => call({ method: 'PUT', path: `${path}/${enc(id)}/make_reusable`, body: {} }), { success: 'Other applications can use this policy now', refresh: [key, all.key], needs: APPS_NEED });
   const state = stateOf(list, names), before = stateOf(now, names);
   const submit = async () => {
     const risky = state !== 'limited' && !(app.type === 'bookmark' && state === 'closed');
-    if (!risky || (await ask({ title: `Save the policies of ${app.name}?`, body: <div className="stack tight"><p>{STATES[state][2]}</p><p>The change counts at once.{state === 'closed' && ' People who are in stay in until their session ends.'}</p></div>, action: 'Save policies' }))) save.mutate({ policies: links(ids!) });
+    if (!risky || (await ask({ title: `Save the policies of ${app.name}?`, body: <div className="stack tight"><p>{saysState(list, names)[2]}</p><p>The change counts at once.{state === 'closed' && ' People who are in stay in until their session ends.'}</p></div>, action: 'Save policies' }))) save.mutate({ change: { policies: links(draft!.ids) }, seen: draft!.seen });
   };
   const askRemove = async (p: Policy) => {
     const rest = now.filter((x) => x.id !== p.id), then = stateOf(rest, names);
-    if (await ask({ title: `Delete ${p.name}?`, body: `This policy belongs to ${app.name} alone, so its rules are lost. ${then === before ? '' : STATES[then][2]}`, action: 'Delete policy' })) remove.mutate(p.id!);
+    if (await ask({ title: `Delete ${p.name}?`, body: `This policy belongs to ${app.name} alone, so its rules are lost. ${then === before ? '' : saysState(rest, names)[2]}`, action: 'Delete policy' })) remove.mutate(p.id!);
   };
   const forget = (id: string) => setIds(list.map((p) => p.id!).filter((x) => x !== id));
   const move = (from: number, by: number) => setIds(moved(list.map((p) => p.id!), from, from + by));
   const odd = signInOnly(app.type) ? list.filter((p) => p.decision === 'bypass' || p.decision === 'non_identity') : [];
   return (
     <>
-      <Card title={<><h2>Policies</h2>{list.length > 0 && <span className="count">{list.length}</span>}</>} actions={!closed && <>{!own && <Button disabled={!rows} onClick={() => setOpen({ kind: 'choose' })}>Choose a policy</Button>}<Button kind={list.length ? undefined : 'primary'} onClick={() => setOpen({ kind: 'new' })}><Plus size={14} /> New policy</Button></>}>
+      <Card title={<><h2>Policies</h2>{list.length > 0 && <span className="count">{list.length}</span>}</>} actions={!closed && <>{!own && <Button disabled={!rows || save.isPending} onClick={() => setOpen({ kind: 'choose' })}>Choose a policy</Button>}<Button kind={list.length ? undefined : 'primary'} disabled={save.isPending} onClick={() => setOpen({ kind: 'new' })}><Plus size={14} /> New policy</Button></>}>
         {list.length > 0 && <div className="ac-pad"><WhoGetsIn brief policies={list} names={names} bookmark={app.type === 'bookmark'} /></div>}
         {!list.length ? <Empty title={app.type === 'bookmark' ? 'No policy, so everybody sees it' : 'No policy, so nobody gets in'}>{app.type === 'bookmark' ? 'Add a policy to show this link only to some people.' : 'Choose a policy that you already have, or make a new one. Access lets nobody in by itself.'}</Empty> : (
           <div>
@@ -124,10 +128,10 @@ function Policies({ app }: AppTabProps) {
                   {approved.data && !dirty && p.decision !== 'deny' && p.decision !== 'bypass' && <span className="ac-count">{count ? <><b>{num(count)}</b> let in, {MONTH} days</> : `Nobody let in, ${MONTH} days`}</span>}
                   {!closed && (
                     <span className="row">
-                      {!own && list.length > 1 && <><IconButton label={`Move ${p.name} up`} disabled={i === 0} onClick={() => move(i, -1)}><ArrowUp size={15} /></IconButton><IconButton label={`Move ${p.name} down`} disabled={i === list.length - 1} onClick={() => move(i, 1)}><ArrowDown size={15} /></IconButton></>}
+                      {!own && list.length > 1 && <><IconButton label={`Move ${p.name} up`} disabled={i === 0 || save.isPending} onClick={() => move(i, -1)}><ArrowUp size={15} /></IconButton><IconButton label={`Move ${p.name} down`} disabled={i === list.length - 1 || save.isPending} onClick={() => move(i, 1)}><ArrowDown size={15} /></IconButton></>}
                       {own && !servers && p.reusable === false && <IconButton label={`Let other applications use ${p.name}`} onClick={async () => { if (await ask({ title: `Let other applications use ${p.name}?`, body: 'The policy moves to the list of policies, and nothing changes for the people. It cannot be moved back.', action: 'Share policy', safe: true })) share.mutate(p.id!); }}><Share2 size={15} /></IconButton>}
                       <IconButton label={`Edit ${p.name}`} onClick={() => setOpen({ kind: 'edit', id: p.id! })}><Pencil size={15} /></IconButton>
-                      {own ? <IconButton danger label={`Delete ${p.name}`} onClick={() => askRemove(p)}><Trash2 size={15} /></IconButton> : <IconButton danger label={`Take ${p.name} out of this application`} onClick={() => forget(p.id!)}><Trash2 size={15} /></IconButton>}
+                      {own ? <IconButton danger label={`Delete ${p.name}`} onClick={() => askRemove(p)}><Trash2 size={15} /></IconButton> : <IconButton danger label={`Take ${p.name} out of this application`} disabled={save.isPending} onClick={() => forget(p.id!)}><Trash2 size={15} /></IconButton>}
                     </span>
                   )}
                 </PolicyLine>
@@ -138,10 +142,11 @@ function Policies({ app }: AppTabProps) {
         {odd.length > 0 && <div className="ac-pad"><div className="trust-warn">Only policies that ask for a sign-in work here. Cloudflare does not let anybody in without one to {typeName(app.type)}.</div></div>}
         {list.length > 1 && <p className="ac-pad small muted">{countsInOrder(list) ? 'Cloudflare looks at them from top to bottom, and the first one that matches decides.' : 'Policies without a sign-in are looked at first, wherever they stand. Then the others from top to bottom, and the first one that matches decides.'}{own && !servers && ' These policies belong to this application alone. Share them to change their order.'}</p>}
       </Card>
+      {!dirty && save.error && <div className="ac-save"><span className="grow"><FormError error={save.error} attempt={save.submittedAt} /></span><Button onClick={() => save.reset()}>Close</Button></div>}
       {dirty && (
         <div className="ac-save" role="status">
-          <span className="grow"><b>Nothing is saved yet.</b> {app.type === 'bookmark' && state === 'closed' ? 'Everybody sees this link then.' : STATES[state][2]}<FormError error={save.error} attempt={save.submittedAt} /></span>
-          <span className="row"><Button disabled={save.isPending} onClick={() => setIds(null)}>Discard</Button><Button kind="primary" busy={save.isPending} onClick={submit}>Save policies</Button></span>
+          <span className="grow"><b>Nothing is saved yet.</b> {app.type === 'bookmark' && state === 'closed' ? 'Everybody sees this link then.' : saysState(list, names)[2]}<FormError error={save.error} attempt={save.submittedAt} /></span>
+          <span className="row"><Button disabled={save.isPending} onClick={() => { setDraft(null); save.reset(); }}>Discard</Button><Button kind="primary" busy={save.isPending} onClick={submit}>Save policies</Button></span>
         </div>
       )}
       {list.length > 0 && !servers && <Card title="Test with your people" pad><PolicyTest of={JSON.stringify(list.map((p) => [p.id, p.updated_at]))} policies={() => list.map((p) => (p.reusable === false ? { name: p.name, decision: p.decision, include: p.include ?? [], exclude: p.exclude ?? [], require: p.require ?? [] } : p.id!))} /></Card>}

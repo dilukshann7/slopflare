@@ -1,7 +1,7 @@
 import { useInfiniteQuery } from '@tanstack/react-query';
 import { ChevronLeft, ChevronRight, Download } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { eventName, LOG_PAGE, logQuery, moreFacts, placeOf, reasons, type Attempt, type Reason } from '../lib/access-log';
+import { eventName, LOG_PAGE, logQuery, moreFacts, ofPerson, placeOf, reasons, type Attempt, type Reason } from '../lib/access-log';
 import { LOGIN_NAMES } from '../lib/access-rules';
 import { useAccount } from '../lib/account';
 import { bridge, call, copy, useApi, type CfError } from '../lib/api';
@@ -41,7 +41,7 @@ export function SignInLog({ app, email }: Narrow) {
     { id: 'country', label: 'Country', options: allCountries() }, { id: 'kind', label: 'Who', ops: ['is'], options: [['person', 'Person'], ['program', 'Program with a service token or certificate']] },
     { id: 'ray', label: 'Ray ID', ops: ['is'], placeholder: '8f2a1c4b7d3e9a60', hint: 'The number on the page that says that somebody has no access.', check: (v) => (/^[\da-f]{16}/i.test(v) ? null : 'A Ray ID has 16 characters from 0 to 9 and a to f.') },
   ];
-  const asked = { filters: [...filters, ...(app ? [{ field: 'app', op: 'is', value: app } as Filter] : [])], words: email ?? words };
+  const asked = { filters: [...filters, ...(app ? [{ field: 'app', op: 'is', value: app } as Filter] : [])], words: email ? '' : words, person: email };
   const query = useInfiniteQuery<{ rows: Attempt[]; since: string; until: string }, CfError, Attempt[], unknown[], { page: number; since: string; until: string } | undefined>({
     queryKey: ['access-log', account.id, range, asked],
     queryFn: async ({ pageParam }) => {
@@ -51,7 +51,7 @@ export function SignInLog({ app, email }: Narrow) {
     initialPageParam: undefined,
     // The end stays the same, so that new sign-ins do not move the rows from one page to the next.
     getNextPageParam: ({ rows, since, until }, all) => (rows.length < LOG_PAGE ? undefined : { page: all.length + 1, since, until }),
-    select: (data) => data.pages.flatMap((p) => p.rows),
+    select: (data) => ofPerson(data.pages.flatMap((p) => p.rows), email),
     placeholderData: (old) => old,
   });
   const rows = query.data ?? [], narrowed = filters.length > 0 || !!words;

@@ -1,6 +1,7 @@
 import { Pencil, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { DECISIONS, extras, rulesOf, saysPolicy, saysWho, notesOf, timeWords, type Policy } from '../lib/access-rules';
+import { usedBy, type Usage } from '../lib/access-apps';
 import { useAccount } from '../lib/account';
 import { call, CfError, enc, get, useAction, useApi } from '../lib/api';
 import { ago, dateTime, num } from '../lib/format';
@@ -9,21 +10,19 @@ import type { Row } from '../lib/resource';
 import { go } from '../lib/route';
 import { ask, Async, Badge, Button, Card, Empty, Page, Tabs } from '../ui/kit';
 import { useResource } from '../ui/resource';
-import { APPS_NEED, Gone, GroupDialog, GROUPS_NEED, LISTS, Notes, PolicyDialog, policyKey, PolicyTest, RuleParts, useRuleNames } from './access-parts';
+import { APPS_NEED, Gone, GroupDialog, GROUPS_NEED, LISTS, Notes, PolicyDialog, policyKey, PolicyTest, RuleParts, settled, useRuleNames } from './access-parts';
 import type { ItemProps } from './registry';
 
 type Tab = 'rules' | 'test';
 const TABS: [Tab, string][] = [['rules', 'Rules'], ['test', 'Test']];
 
-interface Usage { apps?: { id: string; name: string }[]; cross_account?: { account_tag: string; app_count: number }[] }
-
 /** A policy that several applications can share. */
 export function PolicyPage({ id, tab: at }: ItemProps) {
   const account = useAccount(), path = `/accounts/${account.id}/access/policies/${enc(id)}`, list = useResource(LISTS.policies);
   const query = useApi(policyKey(account.id, id), () => get<Policy>(path)), policy = query.data, names = useRuleNames(policy ? rulesOf([policy]) : []);
-  const usage = useApi([...policyKey(account.id, id), 'usage'], () => get<Usage>(`${path}/usage`));
+  const usage = useApi([...policyKey(account.id, id), 'usage'], async () => { const res = await call<Usage | null>({ path: `${path}/usage`, query: { per_page: 1000 } }); return usedBy(res.result ?? {}, res.resultInfo?.total_count); });
   const [editing, setEditing] = useState(false), tab = TABS.find(([t]) => t === at)?.[0] ?? 'rules';
-  const others = usage.data?.cross_account?.reduce((n, a) => n + a.app_count, 0) ?? 0, used = usage.data ? (usage.data.apps?.length ?? 0) + others : policy?.app_count;
+  const used = usage.data ? usage.data.here + usage.data.elsewhere : policy?.app_count;
   const remove = useAction(async () => {
     // Asked again, because an application that lost this policy would lock people out.
     const now = await get<Usage>(`${path}/usage`);
@@ -45,16 +44,17 @@ export function PolicyPage({ id, tab: at }: ItemProps) {
               <Card title="What it does" pad>
                 <div className="stack">
                   <p className="ac-lead">{saysPolicy(p, names)}</p>
-                  <Notes list={notesOf(p, names)} />
+                  <Notes list={settled(notesOf(p, names))} />
                   <RuleParts item={p} names={names} />
                   <p className="small muted">{[...extras(p), ...(p.session_duration && p.decision !== 'deny' ? [`A sign-in counts for ${timeWords(p.session_duration)}`] : p.decision === 'allow' ? ['A sign-in counts as long as the application says'] : [])].map((t) => `${t}.`).join(' ')} {p.updated_at && <span title={dateTime(p.updated_at)}>Changed {ago(p.updated_at)}.</span>}</p>
                 </div>
               </Card>
               <Card title="Applications with this policy">
                 <Async query={usage} rows={2} needs={APPS_NEED}>
-                  {({ apps = [] }) => !apps.length && !others ? <Empty title="No application uses it yet">Open an application and choose Policies to add it there. Until then, this policy changes nothing.</Empty> : (
+                  {({ apps, here, elsewhere: others }) => !here && !others ? <Empty title="No application uses it yet">Open an application and choose Policies to add it there. Until then, this policy changes nothing.</Empty> : (
                     <>
                       <AppLinks apps={apps} />
+                      {here > apps.length && <p className="ac-pad small muted">{apps.length ? 'And ' : ''}{num(here - apps.length)} more in this account that are not listed here.</p>}
                       {others > 0 && <p className="ac-pad small muted">{others === 1 ? 'One more application' : `${num(others)} more applications`} in other accounts of your organization.</p>}
                     </>
                   )}

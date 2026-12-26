@@ -21,15 +21,18 @@ export const LOG_PAGE = 100;
 
 /** What each filter is called at Cloudflare. The operators have names of their own beside it. */
 const NAMES: Record<string, string> = { app: 'app_uid', result: 'allowed', country: 'country_code', ray: 'ray_id' };
-export function logQuery({ filters, words, since, until }: { filters: Filter[]; /** Part of an email address. */ words: string; since: string; until?: string }, page: number): NonNullable<ApiRequest['query']> {
+export function logQuery({ filters, words, person, since, until }: { filters: Filter[]; /** Part of an email address. */ words: string; /** The whole address of the only one who is meant. */ person?: string; since: string; until?: string }, page: number): NonNullable<ApiRequest['query']> {
   const query: NonNullable<ApiRequest['query']> = { direction: 'desc', since, ...(until && { until }), page, per_page: LOG_PAGE };
-  if (words) Object.assign(query, { email: words, emailOp: 'contains' });
+  if (person || words) Object.assign(query, person ? { email: person, emailOp: 'eq' } : { email: words, emailOp: 'contains' });
   for (const { field, op, value } of filters) {
     if (field === 'kind') query.non_identity = value === 'program';
     else if (NAMES[field]) Object.assign(query, { [NAMES[field]]: value, ...(op === 'not' && { [`${NAMES[field]}Op`]: 'neq' }) });
   }
   return query;
 }
+
+/** Only what belongs to this person. The address of somebody else can hold the same letters: joanna@ holds anna@. */
+export const ofPerson = (rows: Attempt[], person?: string) => (person ? rows.filter((a) => a.user_email?.toLowerCase() === person.toLowerCase()) : rows);
 
 const EVENTS: Record<string, string> = { login: 'Sign-in', logout: 'Sign-out', sso: 'Already signed in' };
 export const eventName = (action?: string) => (action ? EVENTS[action] ?? action.replaceAll('_', ' ') : 'Sign-in');

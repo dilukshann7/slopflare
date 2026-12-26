@@ -73,8 +73,13 @@ export const personName = (p: Person) => String(p.name || p.email || p.id);
 /** People who use a seat of the plan. Access and Gateway together count as one. */
 export const seated = (people: Row[]) => people.filter((p) => p.access_seat || p.gateway_seat) as Person[];
 const DAY = 86_400_000;
-/** Those who have not signed in for so many days, the longest first. Somebody who never did counts from the beginning. */
-export const idle = (people: Person[], days: number, now = Date.now()) => people.filter((p) => now - Date.parse(p.last_successful_login ?? p.created_at ?? '') >= days * DAY || (!p.last_successful_login && !p.created_at)).sort((a, b) => String(a.last_successful_login ?? '').localeCompare(String(b.last_successful_login ?? '')));
+/** Those who signed in last stand at the end. */
+export const byLogin = (people: Person[]) => [...people].sort((a, b) => String(a.last_successful_login ?? '').localeCompare(String(b.last_successful_login ?? '')));
+/**
+ * Those who have not signed in for so many days, the longest first. Somebody who never did counts from the beginning.
+ * Whoever has a registered device is left out: Gateway works there every day without another sign-in, and it would be disconnected.
+ */
+export const idle = (people: Person[], days: number, now = Date.now()) => byLogin(people.filter((p) => !p.active_device_count && !(now - Date.parse(p.last_successful_login ?? p.created_at ?? '') < days * DAY)));
 /** The body for PATCH …/access/seats. A seat is only free when both are off. */
 export const freeBody = (people: Person[]) => people.map((p) => ({ seat_uid: p.seat_uid, access_seat: false, gateway_seat: false }));
 /** What it means, before somebody agrees. */

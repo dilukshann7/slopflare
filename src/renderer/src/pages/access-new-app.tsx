@@ -1,11 +1,11 @@
 import { Plus } from 'lucide-react';
 import { useState } from 'react';
 import { NEW_APP, newAppBody, newProblem, placesOf, type App, type NewApp as Draft, type NewKind } from '../lib/access-apps';
-import { linesProblem, notesOf, rulesOf, saysPolicy, stateOf, STATES, toRules, type Policy } from '../lib/access-rules';
+import { linesProblem, notesOf, rulesOf, saysPolicy, saysState, stateOf, toRules, type Policy } from '../lib/access-rules';
 import { useAccount } from '../lib/account';
 import { call, useAction } from '../lib/api';
 import { go } from '../lib/route';
-import { ask, Button, Dialog, Field, FormError } from '../ui/kit';
+import { ask, Async, Button, Dialog, Field, FormError } from '../ui/kit';
 import { RevealDialog, useResource, type Revealed } from '../ui/resource';
 import { TargetPicker } from './access-app-settings';
 import { APPS_NEED, linesOf, LISTS, Notes, PolicyLine, RulesForm, useRuleNames, WhoGetsIn } from './access-parts';
@@ -41,7 +41,7 @@ export function AddApp() {
 }
 
 function NewAppDialog({ onMade, onClose }: { onMade: (app: App, kind: NewKind) => void; onClose: () => void }) {
-  const account = useAccount(), apps = useResource(LISTS.apps), rows = (useResource(LISTS.policies).query.data?.rows ?? []) as Policy[];
+  const account = useAccount(), apps = useResource(LISTS.apps), shared = useResource(LISTS.policies).query, rows = (shared.data?.rows ?? []) as Policy[];
   const [a, setA] = useState<Draft>(NEW_APP), set = (next: Partial<Draft>) => setA({ ...a, ...next }), servers = a.kind === 'infrastructure';
   /** Servers cannot use shared policies, so theirs is made here. */
   const [lines, setLines] = useState(() => linesOf()), own = { include: toRules(lines.include), require: toRules(lines.require), exclude: toRules(lines.exclude) };
@@ -65,7 +65,7 @@ function NewAppDialog({ onMade, onClose }: { onMade: (app: App, kind: NewKind) =
     if (!everybody && (state !== 'limited' || live)) {
       const yes = await ask({
         title: `Add ${a.name.trim()}?`, action: 'Add application', safe: state === 'limited',
-        body: <div className="stack tight"><p>{state === 'limited' ? policies.map((p) => saysPolicy(p, names)).join(' ') : STATES[state][2]}</p>{live && <p>{a.address.trim()} asks for a sign-in at once. Programs that call it, such as webhooks, stop working unless a policy lets them in.</p>}</div>,
+        body: <div className="stack tight"><p>{state === 'limited' ? policies.map((p) => saysPolicy(p, names)).join(' ') : saysState(policies, names)[2]}</p>{live && <p>{a.address.trim()} asks for a sign-in at once. Programs that call it, such as webhooks, stop working unless a policy lets them in.</p>}</div>,
       });
       if (!yes) return;
     }
@@ -89,7 +89,8 @@ function NewAppDialog({ onMade, onClose }: { onMade: (app: App, kind: NewKind) =
         </>
       ) : (
         <section className="rule-part">
-          <div><h3>{a.kind === 'bookmark' ? 'Who sees it' : 'Who may open it'}</h3><p className="small muted">{rows.length ? 'Choose from your policies. You can also make a new one afterwards.' : 'You have no policy yet. Add the application first, then make one there.'}</p></div>
+          <div><h3>{a.kind === 'bookmark' ? 'Who sees it' : 'Who may open it'}</h3><p className="small muted">{rows.length || !shared.data ? 'Choose from your policies. You can also make a new one afterwards.' : 'You have no policy yet. Add the application first, then make one there.'}</p></div>
+          {!shared.data && <Async query={shared} rows={2} bare needs={APPS_NEED}>{() => null}</Async>}
           {rows.length > 0 && <div className="ac-choose">{rows.map((p) => <PolicyLine key={p.id} policy={p} names={names}><Button kind={a.policies.includes(p.id!) ? 'primary' : undefined} aria-pressed={a.policies.includes(p.id!)} aria-label={`${a.policies.includes(p.id!) ? 'Do not use' : 'Use'} ${p.name}`} onClick={() => set({ policies: a.policies.includes(p.id!) ? a.policies.filter((id) => id !== p.id) : [...a.policies, p.id!] })}>{a.policies.includes(p.id!) ? 'Chosen' : 'Use'}</Button></PolicyLine>)}</div>}
         </section>
       )}

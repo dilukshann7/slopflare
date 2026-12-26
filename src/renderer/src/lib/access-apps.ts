@@ -47,10 +47,14 @@ export const signInOnly = (type: string) => ['ssh', 'vnc', 'rdp', 'infrastructur
 export function opensTo(row: Row): string | undefined {
   if (row.type === 'bookmark') return undefined;
   const state = stateOf(row.policies, {});
-  return { closed: 'Nobody can open it', public: 'Open without sign-in', anybody: 'Anybody can sign in', loose: undefined, limited: undefined }[state];
+  return { closed: 'Nobody can open it', public: 'Open without sign-in', anybody: 'Anybody can sign in', loose: undefined, unknown: undefined, limited: undefined }[state];
 }
 export const deletedApp = (row: Row) => (row.type === 'bookmark' ? 'The link disappears from the app launcher. The site itself does not change.' : row.type === 'saas' ? 'People can no longer sign in to this app through Cloudflare.'
   : row.type === 'infrastructure' ? 'People can no longer connect to these servers through Access.' : 'The address is no longer protected and anyone can open it.');
+
+export interface Usage { apps?: { id: string; name: string }[]; cross_account?: { account_tag: string; app_count: number }[] }
+/** Where a policy is used. Cloudflare answers with a part of the applications, and says beside it how many there are. */
+export const usedBy = ({ apps = [], cross_account: others = [] }: Usage, total = 0) => ({ apps, here: Math.max(total, apps.length), elsewhere: others.reduce((n, a) => n + a.app_count, 0) });
 
 /* ---------- Changing one ---------- */
 
@@ -111,6 +115,7 @@ export function addressProblem(text: string, { paths = true }: { paths?: boolean
   if (!host) return 'Enter an address, such as wiki.example.com.';
   if (/[?#]/.test(uri)) return 'Leave out everything from ? or # on. Access protects a whole path.';
   if (/:\d+$/.test(host)) return 'Leave out the port. Access protects the address on all ports that Cloudflare serves.';
+  if (/^[\d.]+$/.test(host)) return `“${host}” is an IP address. Enter a hostname, such as wiki.example.com.`;
   if (!/^[\p{L}\p{N}*_-]+(\.[\p{L}\p{N}*_-]+)+$/u.test(host)) return `“${host}” is not a complete hostname, such as wiki.example.com.`;
   if (!paths && path.join('')) return 'This needs a whole hostname, without a path.';
   if (host.split('.').some((part) => part.split('*').length > 2) || path.some((part) => part.split('*').length > 2)) return 'Use at most one * between two dots or slashes.';
@@ -122,8 +127,15 @@ export const portProblem = (text: string) => {
 };
 export interface Draft { kind: 'public' | 'private'; address: string; port: string; protocol: string }
 export const EMPTY_PLACE: Draft = { kind: 'public', address: '', port: '', protocol: '' };
-export const placeProblem = (d: Draft, app: Pick<App, 'type'>) => (d.kind === 'public' ? addressProblem(d.address, { paths: app.type === 'self_hosted' })
-  : !d.address.trim() ? 'Enter an IP address, a range or a private hostname.' : /[\s/]/.test(d.address.trim()) && isNetwork(d.address.trim()) ? 'Enter an IP address, a range such as 10.0.4.0/24, or a hostname such as wiki.internal.example.com.' : portProblem(d.port));
+export function placeProblem(d: Draft, app: Pick<App, 'type'>): string | null {
+  if (d.kind === 'public') return addressProblem(d.address, { paths: app.type === 'self_hosted' });
+  const address = d.address.trim();
+  if (!address) return 'Enter an IP address, a range or a private hostname.';
+  if (/^[^:/]+:\d+$/.test(address)) return 'Leave out the port here. It has a field of its own.';
+  // Saved as a hostname, a mistyped address would protect nothing.
+  if ((/[\s/:]/.test(address) || /^[\d.]+$/.test(address)) && isNetwork(address)) return 'Enter an IP address, a range such as 10.0.4.0/24, or a hostname such as wiki.internal.example.com.';
+  return portProblem(d.port);
+}
 /** An address as Cloudflare takes it. What it had besides, such as public paths, stays. */
 export function toPlace(d: Draft, was?: Place): Place {
   if (d.kind === 'public') return { ...(was?.type === 'public' ? was : {}), type: 'public', uri: bare(d.address) };

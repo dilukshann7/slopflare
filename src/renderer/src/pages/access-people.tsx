@@ -1,6 +1,6 @@
 import { KeyRound, LogOut, Trash2, TriangleAlert, UserMinus } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
-import { freeBody, freed, idle, personName, seated, type Person } from '../lib/access-figures';
+import { byLogin, freeBody, freed, idle, personName, seated, type Person } from '../lib/access-figures';
 import { LOGIN_NAMES, timeWords } from '../lib/access-rules';
 import { useAccount } from '../lib/account';
 import { call, enc, get, useAction, useApi } from '../lib/api';
@@ -41,7 +41,7 @@ export function Seats() {
         return !rows.length ? null : (
           <section className="card ac-seats">
             <b>{num(list.length)}{more && '+'}</b>
-            <div><div>{list.length === 1 ? 'Seat in use' : 'Seats in use'}{old.length > 0 && <span className="muted">, {old.length === 1 ? 'one' : num(old.length)} not used for 30 days</span>}</div><p className="small muted">Your plan counts everybody with a seat, for Access and Gateway together. {after ? `Cloudflare frees a seat after ${timeWords(after)} without a sign-in.` : 'A seat stays in use until somebody frees it.'} <button type="button" className="link go" onClick={() => go('access', 'settings')}>{after ? 'Change this' : 'Let Cloudflare free unused ones'}</button></p></div>
+            <div><div>{list.length === 1 ? 'Seat in use' : 'Seats in use'}{old.length > 0 && <span className="muted">, {old.length === 1 ? 'one' : num(old.length)} without a sign-in for 30 days and without a device</span>}</div><p className="small muted">Your plan counts everybody with a seat, for Access and Gateway together. {after ? `Cloudflare frees a seat after ${timeWords(after)} without a sign-in and without a device in use.` : 'A seat stays in use until somebody frees it.'} <button type="button" className="link go" onClick={() => go('access', 'settings')}>{after ? 'Change this' : 'Let Cloudflare free unused ones'}</button></p></div>
             {list.length > 0 && <Button onClick={() => setOpen(true)}><UserMinus size={14} /> Free seats</Button>}
             {open && <FreeDialog people={list} onClose={() => setOpen(false)} />}
           </section>
@@ -54,20 +54,20 @@ export function Seats() {
 const SINCE: [string, string][] = [['0', 'Everybody with a seat'], ['30', 'Not signed in for 30 days'], ['60', 'Not signed in for 60 days'], ['90', 'Not signed in for 90 days'], ['180', 'Not signed in for half a year']];
 function FreeDialog({ people: given, onClose }: { people: Person[]; onClose: () => void }) {
   const [people] = useState(given), [days, setDays] = useState('30'), [text, setText] = useState(''), [chosen, setChosen] = useState<Set<string>>(new Set()), free = useFree(onClose);
-  const list = (days === '0' ? idle(people, -1e6) : idle(people, Number(days))).filter((p) => p.seat_uid && `${p.name} ${p.email}`.toLowerCase().includes(text.trim().toLowerCase())), all = list.length > 0 && list.every((p) => chosen.has(p.id));
+  const list = (days === '0' ? byLogin(people) : idle(people, Number(days))).filter((p) => p.seat_uid && `${p.name} ${p.email}`.toLowerCase().includes(text.trim().toLowerCase())), all = list.length > 0 && list.every((p) => chosen.has(p.id));
   const picked = people.filter((p) => chosen.has(p.id)), flip = (id: string) => { const next = new Set(chosen); if (!next.delete(id)) next.add(id); setChosen(next); };
   const submit = async () => { if (picked.length && !free.isPending && (await ask({ title: picked.length === 1 ? `Free the seat of ${personName(picked[0])}?` : `Free ${num(picked.length)} seats?`, body: freed(picked.length === 1), action: picked.length === 1 ? 'Free seat' : 'Free seats' }))) free.mutate(picked); };
   return (
     <Dialog wide title="Free seats" stay={free.isPending} onClose={() => { if (!free.isPending) onClose(); }} onSubmit={submit} footer={<><Button disabled={free.isPending} onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={free.isPending} disabled={!picked.length}>{picked.length ? `Free ${picked.length === 1 ? 'one seat' : `${num(picked.length)} seats`}` : 'Free seats'}</Button></>}>
       <p className="muted">{freed(false)}</p>
       <div className="row wrap"><Field label="Show"><select value={days} onChange={(e) => setDays(e.target.value)}>{SINCE.map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></Field><span className="grow" /><SearchBox value={text} onChange={setText} placeholder="Filter people" /></div>
-      {!list.length ? <Empty title="Nobody matches">{days !== '0' && !text ? 'Everybody with a seat signed in lately.' : 'Choose something else above.'}</Empty> : (
+      {!list.length ? <Empty title="Nobody matches">{days !== '0' && !text ? 'Everybody with a seat signed in lately, or has a registered device.' : 'Choose something else above.'}</Empty> : (
         <div className="ac-pick" role="group" aria-label="People">
           <label><input type="checkbox" checked={all} onChange={() => { const next = new Set(chosen); for (const p of list) if (all) next.delete(p.id); else next.add(p.id); setChosen(next); }} /> <span>All {num(list.length)} of them</span><span className="small muted">Last sign-in</span></label>
-          {list.map((p) => <label key={p.id}><input type="checkbox" checked={chosen.has(p.id)} onChange={() => flip(p.id)} /> <span>{personName(p)}{p.name && <span className="muted"> {p.email}</span>}</span><span className="small muted">{p.last_successful_login ? ago(p.last_successful_login) : 'Never'}</span></label>)}
+          {list.map((p) => <label key={p.id}><input type="checkbox" checked={chosen.has(p.id)} onChange={() => flip(p.id)} /> <span>{personName(p)}{p.name && <span className="muted"> {p.email}</span>}</span><span className="small muted">{p.last_successful_login ? ago(p.last_successful_login) : 'Never'}{!!p.active_device_count && `, ${p.active_device_count === 1 ? 'one device' : `${num(p.active_device_count)} devices`}`}</span></label>)}
         </div>
       )}
-      <p className="small muted">A device that uses Gateway can still be active although nobody signed in for a long time.</p>
+      <p className="small muted">{days === '0' ? 'A device can use Gateway every day although nobody signed in for a long time.' : 'People with a registered device are left out. It can use Gateway every day without another sign-in.'}</p>
       <FormError error={free.error} attempt={free.submittedAt} />
     </Dialog>
   );
@@ -84,10 +84,10 @@ export function PersonPage({ id, tab: at }: ItemProps) {
   if (!person) return <Page title={query.data ? 'User' : '\u00a0'} back={back}><Async query={query} bare needs={NEEDS}>{() => <Card><Gone what="user" list="users" /></Card>}</Async></Page>;
   const askFree = async () => { if (await ask({ title: `Free the seat of ${personName(person)}?`, body: freed(true), action: 'Free seat' })) free.mutate([person]); };
   return (
-    <Page back={back} title={personName(person)} sub={person.name ? person.email : seat ? 'Uses a seat of your plan' : 'Uses no seat'} part={TABS.find(([t]) => t === at)?.[1]} actions={<>{seat && person.seat_uid && <Button busy={free.isPending} onClick={askFree}><UserMinus size={14} /> Free the seat</Button>}<Button onClick={() => setEnding(true)}><LogOut size={14} /> Sign out everywhere</Button></>}>
+    <Page back={back} title={personName(person)} sub={person.name ? person.email : seat ? 'Uses a seat of your plan' : 'Uses no seat'} part={TABS.find(([t]) => t === at)?.[1]} actions={<>{seat && person.seat_uid && <Button busy={free.isPending} onClick={askFree}><UserMinus size={14} /> Free the seat</Button>}{person.email && <Button onClick={() => setEnding(true)}><LogOut size={14} /> Sign out everywhere</Button>}</>}>
       <Tabs tabs={TABS} value={tab} onChange={(t) => go('access', 'users', id, t)} />
       {tab === 'overview' ? <PersonOverview person={person} /> : tab === 'sign-ins' ? (person.email ? <SignInLog email={person.email} /> : <Card><Empty title="No email address is known">The log can only be searched by address.</Empty></Card>) : <Identity person={person} />}
-      {ending && <EndDialog email={person.email ?? ''} refresh={[key, ['access-sessions', account.id, id]]} onClose={() => setEnding(false)} />}
+      {ending && person.email && <EndDialog email={person.email} refresh={[key, ['access-sessions', account.id, id]]} onClose={() => setEnding(false)} />}
     </Page>
   );
 }
