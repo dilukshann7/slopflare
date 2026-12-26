@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { closedBecause, costOf, crawlLines, crawlRequest, dataRequest, happened, inOne, isViewer, minutes, networkOf, NEW_CRAWL, outcomeOf, pastSessions, readFound, readShape, scrapeRequest, tabsOf, type PartsForm, type SessionGroup } from '../../src/renderer/src/lib/browser-more';
+import { closedBecause, costOf, crawlLines, crawlRequest, dataRequest, happened, inOne, isViewer, minutes, networkOf, NEW_CRAWL, outcomeOf, pastSessions, readFound, readShape, savedPages, scrapeRequest, tabsOf, type PartsForm, type SessionGroup } from '../../src/renderer/src/lib/browser-more';
 import { NEW_RUN } from '../../src/renderer/src/lib/browser-run';
 import { onlyTag, partIn, sameNames, tagsOf, toDelete, wordFor } from '../../src/renderer/src/lib/platforms';
 
@@ -38,6 +38,11 @@ describe('a crawl', () => {
     expect(crawlLines([seen('a', '', '2026-12-20T12:00:00Z'), seen('a', 'https://example.com/', '2026-12-20T10:00:00Z'), seen('', '', '2026-12-20T10:00:00Z')], [{ id: 'b', url: 'https://example.net/', at: Date.parse('2026-12-26') }]).map((l) => [l.id, l.url, new Date(l.at).getUTCHours()])).toEqual([['b', 'https://example.net/', 0], ['a', 'https://example.com/', 10]]);
   });
   it('can be put into one text', () => expect(inOne([{ url: 'https://a.example/', status: 'completed', markdown: '# A\n' }, { url: 'https://a.example/b', status: 'errored' }, { url: 'https://a.example/c', status: 'completed', markdown: 'C' }])).toBe('<!-- https://a.example/ -->\n\n# A\n\n---\n\n<!-- https://a.example/c -->\n\nC'));
+  it('says how much of it is in the file', () => {
+    const page = (markdown: string | null) => ({ url: 'https://a.example/', status: 'completed', markdown });
+    expect(savedPages([page('A'), page(null), page('')], 'a.md')).toBe('1 page saved to a.md. For 2 more, Cloudflare gave no text');
+    expect(savedPages([page('A'), page('B')], 'a.md')).toBe('2 pages saved to a.md');
+  });
   it('says why a page is missing', () => expect(outcomeOf({ url: '', status: 'errored', outcome: 'page_error', metadata: { status: 403 } })).toBe('The page answered with an error (HTTP 403)'));
 });
 

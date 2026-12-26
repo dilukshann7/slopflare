@@ -2,6 +2,7 @@ import { Pencil, Plus, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { useAccount } from '../lib/account';
 import { call, enc, get, getAll, useAction, useApi } from '../lib/api';
+import { patch } from '../lib/careful';
 import { ago, dateTime, num } from '../lib/format';
 import { eventName, sourceName, sourceOf, SOURCES, subscriptionBody, subscriptionProblem, type Queue, type Subscription, type SubscriptionDraft } from '../lib/queues';
 import { ask, Async, Button, Card, Empty, Field, IconButton, Switch } from '../ui/kit';
@@ -70,7 +71,7 @@ function SubscriptionDialog({ old, queue, path, refresh, onClose }: { old?: Subs
     <ChangeDialog
       title={old ? 'Edit subscription' : 'Add subscription'} action={old ? 'Save subscription' : 'Add subscription'} success={old ? 'Subscription saved' : 'Subscription added'} refresh={[refresh]} needs={NEEDS} onClose={onClose}
       problem={() => subscriptionProblem(old ? { ...draft, of: draft.of || '-' } : draft)} same={() => !!old && !Object.keys(changes).length}
-      send={() => (old ? call({ method: 'PATCH', path: `${path}/${enc(old.id)}`, body: changes }) : call({ method: 'POST', path, body: subscriptionBody(draft, queue.queue_id) }))}
+      send={() => (old ? patch(`${path}/${enc(old.id)}`, old, changes, 'subscription') : call({ method: 'POST', path, body: subscriptionBody(draft, queue.queue_id) }))}
     >
       <Field label="Name"><input value={draft.name} maxLength={200} placeholder="Failed builds" spellCheck={false} onChange={(e) => set({ name: e.target.value })} /></Field>
       {old ? <p className="muted">From {sourceName(draft.type)}{draft.of && `: ${draft.of}`}. For another source, add another subscription.</p> : (

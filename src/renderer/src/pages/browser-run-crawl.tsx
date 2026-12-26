@@ -3,7 +3,7 @@ import { ArrowUpRight, CircleAlert, Download, Info, Square } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react';
 import { useAccount } from '../lib/account';
 import { bridge, call, CfError, copy, enc, get, useAction, useApi } from '../lib/api';
-import { crawlLines, crawlRequest, crawlState, CRAWL_FORMATS, inOne, minutes, NEW_CRAWL, outcomeOf, PAGE_STATES, PURPOSES, textOf, type CrawlForm, type CrawlJob, type CrawlLine, type CrawlRecord, type CrawlSeen } from '../lib/browser-more';
+import { crawlLines, crawlRequest, crawlState, CRAWL_FORMATS, inOne, minutes, NEW_CRAWL, outcomeOf, PAGE_STATES, PURPOSES, savedPages, textOf, type CrawlForm, type CrawlJob, type CrawlLine, type CrawlRecord, type CrawlSeen } from '../lib/browser-more';
 import { fileName } from '../lib/browser-run';
 import { figures } from '../lib/data-metrics';
 import { ago, dateTime, num, percent, visible } from '../lib/format';
@@ -117,11 +117,11 @@ export function CrawlPage({ id }: { id: string }) {
     setSaving(true);
     try {
       const all: CrawlRecord[] = [];
-      for (let cursor: string | number | undefined, i = 0; i < 400; i++) { const next = await get<CrawlJob>(path, { limit: 50, cacheTTL: 0, cursor, status: 'completed' }); all.push(...(next.records ?? [])); cursor = next.cursor; if (cursor === undefined || cursor === null || cursor === '' || !next.records?.length) break; }
+      for (let cursor: string | number | undefined; ;) { const next = await get<CrawlJob>(path, { limit: 50, cacheTTL: 0, cursor, status: 'completed' }); all.push(...(next.records ?? [])); if (!next.records?.length || next.cursor === undefined || next.cursor === null || next.cursor === '' || next.cursor === cursor) break; cursor = next.cursor; }
       const text = inOne(all);
       if (!text) return void toast.error('No page has any text to save.');
       const res = await bridge.saveText(text, `${fileName(all[0].url, 'pages')}.md`);
-      if (res?.ok) toast.ok(`Saved to ${res.path}`); else if (res) toast.error(res.error ?? 'Could not save the file');
+      if (res?.ok) toast.ok(savedPages(all, res.path!)); else if (res) toast.error(res.error ?? 'Could not save the file');
     } catch (error) { toast.error((error as Error).message); } finally { setSaving(false); }
   };
   const first = job?.records?.[0]?.url, site = first && URL.canParse(first) ? new URL(first).hostname : '';

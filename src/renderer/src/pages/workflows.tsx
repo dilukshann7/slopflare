@@ -5,7 +5,7 @@ import { SECTIONS } from '../data/resources';
 import { useAccount } from '../lib/account';
 import { call, enc, get, saveAs, useAction, useApi, type CfError } from '../lib/api';
 import { canPause, canStop, eventProblem, isActive, isOver, pretty, RUN_STATUS, spent, startBody, STARTED_BY, STEP_STATE, stepState, type Run, type RunStep, type StepState } from '../lib/compute';
-import { ago, bytes, dateTime, num } from '../lib/format';
+import { ago, bytes, dateTime, num, plural } from '../lib/format';
 import { leave } from '../lib/leave';
 import { createBody, type Row } from '../lib/resource';
 import { go } from '../lib/route';
@@ -99,7 +99,7 @@ function RunPage({ name, id }: { name: string; id: string }) {
 
   return (
     <Page
-      title={<span className="cx-id">{id}</span>} back={{ label: name, onClick: () => go('workflows', workflows.id, name) }}
+      title={<span className="cx-id">{id}</span>} name={id} back={{ label: name, onClick: () => go('workflows', workflows.id, name) }}
       actions={run && (
         <>
           {canPause(run.status) && <Button disabled={change.isPending} onClick={() => change.mutate({ body: { status: 'pause' }, done: 'Pausing the run' })}><Pause size={14} /> Pause</Button>}
@@ -218,7 +218,7 @@ function Step({ step, state, open, toggle, path, onEvent }: { step: RunStep; sta
             <dt>Started</dt><dd>{dateTime(step.start)}</dd>
             {step.type !== 'sleep' && state !== 'waiting' && step.end && <><dt>Ended</dt><dd>{dateTime(step.end)}</dd></>}
             {step.type === 'waitForEvent' && state !== 'waiting' && step.event_type && <><dt>Event type</dt><dd className="mono">{step.event_type}</dd></>}
-            {retries?.limit !== undefined && <><dt>If it fails</dt><dd>{retries.limit === 0 ? 'It is not tried again' : `Tried again up to ${num(retries.limit)} times${retries.delay && retries.delay !== '[dynamic]' ? `, first after ${typeof retries.delay === 'number' ? `${num(retries.delay / 1000)} seconds` : retries.delay}` : ''}`}</dd></>}
+            {retries?.limit !== undefined && <><dt>If it fails</dt><dd>{retries.limit === 0 ? 'It is not tried again' : `Tried again up to ${plural(retries.limit, 'time')}${retries.delay && retries.delay !== '[dynamic]' ? `, first after ${typeof retries.delay === 'number' ? `${num(retries.delay / 1000)} seconds` : retries.delay}` : ''}`}</dd></>}
             {timeout !== undefined && <><dt>Time limit</dt><dd>{typeof timeout === 'number' ? `${num(timeout / 1000)} seconds` : timeout}</dd></>}
           </dl>
         </div>

@@ -3,6 +3,7 @@ import { useState, type ReactNode } from 'react';
 import { SECTIONS } from '../data/resources';
 import { useAccount } from '../lib/account';
 import { call, enc, get, useAction, useApi, type CfError } from '../lib/api';
+import { useOpened } from '../lib/careful';
 import { messageBody } from '../lib/compute';
 import { INCLUDED, stretch } from '../lib/compute-figures';
 import { ANALYTICS, compares, delta, deltaNote, figures, today } from '../lib/data-metrics';
@@ -276,8 +277,8 @@ const PLACES: Record<string, string> = { eu: 'the European Union', us: 'the Unit
 
 interface Form { refresh: unknown[][]; needs: string; onClose: () => void }
 
-function NameDialog({ name: old, send, form }: { name: string; send: (name: string) => Promise<unknown>; form: Form }) {
-  const [name, setName] = useState(old);
+function NameDialog({ name: live, send, form }: { name: string; send: (name: string) => Promise<unknown>; form: Form }) {
+  const old = useOpened(live), [name, setName] = useState(old);
   return (
     <ChangeDialog {...form} title="Rename queue" action="Rename" success="Queue renamed" problem={() => (/^[a-z\d]([a-z\d-]*[a-z\d])?$/.test(name.trim()) ? null : 'Use lowercase letters, numbers and hyphens. A hyphen cannot be first or last.')} same={() => name.trim() === old} send={() => send(name.trim())}>
       <Field label="Name" hint="If you deploy with Wrangler, change the name in your configuration as well. The next deploy fails otherwise."><input value={name} maxLength={63} spellCheck={false} onChange={(e) => setName(e.target.value)} /></Field>
@@ -285,8 +286,8 @@ function NameDialog({ name: old, send, form }: { name: string; send: (name: stri
   );
 }
 
-function TimeDialog({ title, action, success, label, hint, start, limits, send, form }: { title: string; action: string; success: string; label: string; hint: string; start: number; limits: readonly [number, number]; send: (seconds: number) => Promise<unknown>; form: Form }) {
-  const [[first, unit]] = useState(() => inUnit(start)), [amount, setAmount] = useState(String(first)), [size, setSize] = useState(unit);
+function TimeDialog({ title, action, success, label, hint, start: live, limits, send, form }: { title: string; action: string; success: string; label: string; hint: string; start: number; limits: readonly [number, number]; send: (seconds: number) => Promise<unknown>; form: Form }) {
+  const start = useOpened(live), [first, unit] = inUnit(start), [amount, setAmount] = useState(String(first)), [size, setSize] = useState(unit);
   const seconds = readTime(amount, size, limits);
   return (
     <ChangeDialog {...form} title={title} action={action} success={success} problem={() => (typeof seconds === 'string' ? seconds : null)} same={() => seconds === start} send={() => send(seconds as number)}>

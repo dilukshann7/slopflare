@@ -99,6 +99,12 @@ export const outcomeOf = ({ outcome, status, metadata }: CrawlRecord) => { const
 export const textOf = (r: CrawlRecord): { format: CrawlFormat; text: string }[] => [
   ...(typeof r.markdown === 'string' ? [{ format: 'markdown' as const, text: r.markdown }] : []), ...(typeof r.html === 'string' ? [{ format: 'html' as const, text: r.html }] : []), ...(Array.isArray(r.links) ? [{ format: 'links' as const, text: r.links.join('\n') }] : []),
 ];
+const hasText = (r: CrawlRecord) => !!textOf(r)[0]?.text;
+/** What the file has, and what it lacks. Cloudflare leaves out texts that it cannot read or that are too large for an answer. */
+export function savedPages(records: CrawlRecord[], path: string): string {
+  const got = records.filter(hasText).length, lost = records.length - got;
+  return `${got.toLocaleString('en-US')} page${got === 1 ? '' : 's'} saved to ${path}${lost ? `. For ${lost.toLocaleString('en-US')} more, Cloudflare gave no text` : ''}`;
+}
 /** All pages in one text, each one below its address. */
 export const inOne = (records: CrawlRecord[]) => records.flatMap((r) => { const found = textOf(r)[0]; return found?.text ? [`<!-- ${r.url} -->\n\n${found.text.trim()}`] : []; }).join('\n\n---\n\n');
 

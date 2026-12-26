@@ -4,7 +4,7 @@ import { roomOf, stopText } from '../../src/renderer/src/lib/compute';
 import { costText, momentProblem, readRef, refField, refFrom, refTarget, refText, shownValue } from '../../src/renderer/src/lib/durable';
 import { joinEvents, mailFilter, olderThan, type MailEvent } from '../../src/renderer/src/lib/email';
 import { countOf, eventName, inUnit, LIMITS, readTime, sourceOf, subscriptionBody, subscriptionProblem, timeText, wayOf, type Operations } from '../../src/renderer/src/lib/queues';
-import { daysText, flowOf, readDays, stepsIn, type Node } from '../../src/renderer/src/lib/workflows';
+import { daysText, flowOf, keptShorter, readDays, stepsIn, type Node } from '../../src/renderer/src/lib/workflows';
 
 // Some of them stand beside code that asks Cloudflare.
 vi.hoisted(() => { (globalThis as { window?: unknown }).window = { slopflare: {} }; });
@@ -99,6 +99,12 @@ describe('workflows', () => {
     expect([readDays('1'), readDays(' 30 ')]).toEqual([DAY, 30 * DAY]);
     for (const text of ['', '0', '31', '2.5', '-1', 'week']) expect(readDays(text), text).toMatch(/from 1 to 30/);
     expect([daysText(DAY), daysText(7 * DAY), daysText(5 * MIN), daysText()]).toEqual(['1 day', '7 days', '5 min', '']);
+  });
+  it('are kept for a shorter time than so far', () => {
+    const kept = (success: number, error: number) => ({ success_retention: success * DAY, error_retention: error * DAY });
+    // Without a time, older workflows keep their runs for 30 days.
+    expect([kept(14, 30), kept(30, 7), kept(30, 30)].map((next) => keptShorter(undefined, next))).toEqual([true, true, false]);
+    expect([kept(14, 14), kept(7, 14), kept(6, 14)].map((next) => keptShorter(kept(7, 14), next))).toEqual([false, false, true]);
   });
   const step = (name: string): Node => ({ type: 'step_do', name, config: { retries: { limit: 3 }, timeout: 60_000 } });
   it('draw functions where they are called, but never for ever', () => {

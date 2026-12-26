@@ -1,7 +1,7 @@
 /** Rules for the pages of a workflow: its diagram, and how long its runs are kept. */
 import { stretch } from './compute-figures';
 import { timeText } from './queues';
-import { num } from './format';
+import { num, plural } from './format';
 
 /* ---------- Versions and what they are kept ---------- */
 
@@ -12,6 +12,9 @@ const DAY = 86_400_000;
 /** The longest time that Workers Paid allows. */
 const MOST_DAYS = 30;
 export const daysText = (ms?: number) => (ms === undefined ? '' : ms % DAY ? stretch(ms) : `${num(ms / DAY)} day${ms === DAY ? '' : 's'}`);
+
+/** Whether some ended runs are deleted earlier than so far. Without a time, workflows from before 10 September 2026 keep them for 30 days, so anything less counts. */
+export const keptShorter = (now: Retention | null | undefined, next: Retention) => (['success_retention', 'error_retention'] as const).some((k) => (next[k] ?? 0) < (now?.[k] ?? MOST_DAYS * DAY));
 
 /** The time as Cloudflare takes it, or what is wrong with the entered number of days. */
 export function readDays(text: string): number | string {
@@ -63,7 +66,7 @@ export function flowOf(nodes: Node[] = [], functions: Graph['workflow']['functio
     switch (n.type) {
       case 'step_do': {
         const tries = n.config?.retries?.limit, limit = length(n.config?.timeout);
-        return { kind: 'step', title: named(n.name, 'Step'), about: [tries !== undefined && (tries ? `Tried again up to ${num(tries)} times` : 'Not tried again'), limit && `at most ${limit}`].filter(Boolean).join(', '), parts: n.nodes?.length ? [{ items: deeper(n.nodes) }] : [] };
+        return { kind: 'step', title: named(n.name, 'Step'), about: [tries !== undefined && (tries ? `Tried again up to ${plural(tries, 'time')}` : 'Not tried again'), limit && `at most ${limit}`].filter(Boolean).join(', '), parts: n.nodes?.length ? [{ items: deeper(n.nodes) }] : [] };
       }
       case 'step_sleep': return { kind: 'sleep', title: named(n.name, 'Pause'), about: `Waits for ${length(n.duration)}`, parts: [] };
       case 'step_sleep_until': return { kind: 'sleep', title: named(n.name, 'Pause'), about: `Waits until ${n.timestamp}`, parts: [] };

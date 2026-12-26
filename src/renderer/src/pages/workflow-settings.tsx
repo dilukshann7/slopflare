@@ -3,10 +3,11 @@ import { useState } from 'react';
 import { SECTIONS } from '../data/resources';
 import { useAccount } from '../lib/account';
 import { call, enc, get, getAll, useAction, useApi } from '../lib/api';
+import { patch, useOpened } from '../lib/careful';
 import { ago, dash, dateTime, num } from '../lib/format';
 import { leave } from '../lib/leave';
 import type { Row } from '../lib/resource';
-import { daysText, flowOf, readDays, stepsIn, type Flow, type FlowKind, type Graph, type Retention, type Version } from '../lib/workflows';
+import { daysText, flowOf, keptShorter, readDays, stepsIn, type Flow, type FlowKind, type Graph, type Retention, type Version } from '../lib/workflows';
 import { ask, Async, Button, Card, Empty, Field } from '../ui/kit';
 import { ChangeDialog } from './compute-forms';
 
@@ -116,18 +117,18 @@ export function WorkflowSettings({ row }: { row: Row }) {
 const DAY = 86_400_000;
 
 function RetentionDialog({ path, refresh, now, onClose }: { path: string; refresh: string[]; now?: Retention; onClose: () => void }) {
-  const first = (ms?: number) => (ms === undefined ? '7' : String(ms / DAY)), [good, setGood] = useState(first(now?.success_retention)), [bad, setBad] = useState(first(now?.error_retention));
-  const read = () => ({ success_retention: readDays(good), error_retention: readDays(bad) }), shorter = () => { const next = read(); return Number(next.success_retention) < (now?.success_retention ?? 7 * DAY) || Number(next.error_retention) < (now?.error_retention ?? 7 * DAY); };
+  const seen = useOpened(now), first = (ms?: number) => (ms ? String(ms / DAY) : ''), [good, setGood] = useState(first(seen?.success_retention)), [bad, setBad] = useState(first(seen?.error_retention)), none = !seen?.success_retention && !seen?.error_retention;
+  const read = () => ({ success_retention: readDays(good), error_retention: readDays(bad) });
   return (
     <ChangeDialog
       title="How long are ended runs kept?" action="Save time" success="Time saved" refresh={[refresh]} needs={NEEDS} onClose={onClose}
       problem={() => Object.values(read()).find((v) => typeof v === 'string') as string | undefined ?? null}
-      same={() => read().success_retention === now?.success_retention && read().error_retention === now?.error_retention}
-      sure={async () => !shorter() || (await ask({ title: 'Keep ended runs for a shorter time?', body: 'Cloudflare deletes ended runs earlier, with the results of all of their steps. This counts for every workflow of this account that has no own time.', action: 'Save time' }))}
+      same={() => read().success_retention === seen?.success_retention && read().error_retention === seen?.error_retention}
+      sure={async () => !keptShorter(seen, read() as Retention) || (await ask({ title: 'Keep ended runs for a shorter time?', body: `${none ? 'Workflows that were made before 10 September 2026 keep ended runs for 30 days so far. ' : ''}Cloudflare deletes ended runs earlier, with the results of all of their steps. This counts for every workflow of this account that has no own time.`, action: 'Save time' }))}
       // Both are sent, so that the one that stays is not lost.
-      send={() => call({ method: 'PATCH', path, body: { default_retention: read() } })}
+      send={() => patch(path, { default_retention: seen }, { default_retention: read() }, 'time')}
     >
-      <p className="muted">This is for all workflows of this account that have no own time. After it, a run disappears with everything it returned. On Workers Free it is always 3 days.</p>
+      <p className="muted">This is for all workflows of this account that have no own time. After it, a run disappears with everything it returned. On Workers Free it is always 3 days.{none && ' No time is set here yet, so Workers Paid keeps them for 7 days, and for 30 if the workflow was made before 10 September 2026.'}</p>
       <div className="cols">
         <Field label="Complete and stopped runs, in days"><input inputMode="numeric" value={good} onChange={(e) => setGood(e.target.value)} /></Field>
         <Field label="Failed runs, in days"><input inputMode="numeric" value={bad} onChange={(e) => setBad(e.target.value)} /></Field>

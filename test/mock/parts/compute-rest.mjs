@@ -45,6 +45,7 @@ function queues({ is, A, q, body, method, db, ok, fail, hex }) {
   ];
   const found = db.subscriptions.find((s) => s.id === m[2]);
   if (m[2] && !found) return fail(404, 11300, 'event subscription not found'), true;
+  if (method === 'GET' && found) return ok(found), true;
   if (method === 'GET') { const shown = db.subscriptions.filter((s) => !q.get('queue_id') || s.destination.queue_id === q.get('queue_id')); return ok(shown, { page: 1, per_page: 100, count: shown.length, total_count: shown.length, total_pages: 1 }), true; }
   if (method === 'DELETE') { db.subscriptions = db.subscriptions.filter((s) => s !== found); return ok(null), true; }
   if (body.events && !body.events.length) return fail(400, 11301, 'events: at least one event is needed'), true;

@@ -2,7 +2,7 @@ import { Activity, Cpu, Timer, TriangleAlert } from 'lucide-react';
 import { useAccount } from '../lib/account';
 import { useApi } from '../lib/api';
 import { ANALYTICS, compares, delta, deltaNote, figures } from '../lib/data-metrics';
-import { num } from '../lib/format';
+import { num, plural } from '../lib/format';
 import { took } from '../lib/observability';
 import { course, finest, pct, pointNames, pointNote, rangeOf, share, type Range, type RangeId } from '../lib/ranges';
 import { go } from '../lib/route';
@@ -53,7 +53,7 @@ export function PlatformMetrics({ namespace, worker, range: id }: { namespace: s
           <div className="stack">
             <Trends>
               <Trend title="Requests" icon={Activity} value={num(requests)} delta={delta(range, requests, was?.requests)} note={deltaNote(range)} bars points={points} lines={[{ name: 'Successful', values: good }, { name: 'Failed', values: bad }]} />
-              <Trend title="Failed" icon={TriangleAlert} value={pct(share(errors, requests))} note={`${num(errors)} requests`} format={pct} points={points} lines={[{ name: 'Failed', values: good.map((n, i) => share(bad[i], n + bad[i])), color: 'var(--series-2)' }]} />
+              <Trend title="Failed" icon={TriangleAlert} value={pct(share(errors, requests))} note={plural(errors, 'request')} format={pct} points={points} lines={[{ name: 'Failed', values: good.map((n, i) => share(bad[i], n + bad[i])), color: 'var(--series-2)' }]} />
               <Trend title="CPU time" icon={Cpu} value={us(q.cpuTimeP50)} note={`Median. The slowest 1% took ${us(q.cpuTimeP99)} or more`} format={us} points={names} lines={[{ name: 'Median', values: line((x) => x.cpuTimeP50) }, { name: 'Slowest 1%', values: line((x) => x.cpuTimeP99) }]} />
               <Trend title="Total time" icon={Timer} value={us(q.wallTimeP50)} note={`Median, with waiting. The slowest 1% took ${us(q.wallTimeP99)} or more`} format={us} points={names} lines={[{ name: 'Median', values: line((x) => x.wallTimeP50) }, { name: 'Slowest 1%', values: line((x) => x.wallTimeP99) }]} />
             </Trends>

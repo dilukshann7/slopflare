@@ -5,14 +5,13 @@ import { useAccount } from '../lib/account';
 import { call, type CfError } from '../lib/api';
 import { containerQuery } from '../lib/compute-figures';
 import { dateTime, num } from '../lib/format';
-import { EVENT_PAGE, flat, type TelemetryEvent } from '../lib/observability';
+import { EVENT_PAGE, flat, lineTime, type TelemetryEvent } from '../lib/observability';
 import { toStored, type StoredEvent } from '../lib/worker';
 import { Async, Button, Card, Empty, IconButton, Segmented } from '../ui/kit';
 import { DetailsDialog } from './compute-forms';
 import { OwnSpan, Words } from './observability-events';
 import { Export, LimitNote, READ, SpanPicker, telemetry, useForget, useFrame, useView } from './observability-parts';
 
-const time = (t: number, long: boolean) => new Date(t).toLocaleString('en-GB', { ...(long && { day: 'numeric', month: 'short' }), hour: '2-digit', minute: '2-digit', second: '2-digit' });
 
 /** What the programs of a container wrote to their output, the newest first. */
 export function ContainerLogs({ id, name, on, keep }: { id: string; name: string; /** Whether the container itself keeps logs. Its Worker can do it for all of its containers. */ on: boolean; keep: ReactNode }) {
@@ -71,7 +70,7 @@ function Lines({ events, long }: { events: TelemetryEvent[]; long: boolean }) {
         return (
           <div key={id}>
             <button type="button" aria-expanded={open === id} onClick={() => setOpen(open === id ? null : id)}>
-              <ChevronRight size={14} /><time title={dateTime(event.timestamp)}>{time(event.timestamp, long)}</time><span className={`level ${level}`}>{level}</span><span className="text">{text}</span>
+              <ChevronRight size={14} /><time title={dateTime(event.timestamp)}>{lineTime(event.timestamp, long)}</time><span className={`level ${level}`}>{level}</span><span className="text">{text}</span>
             </button>
             {open === id && (
               <div className="wk-log-open">

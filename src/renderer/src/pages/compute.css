@@ -49,8 +49,8 @@ button.cx-step-head:hover { background: var(--raised); }
 
 /* ---------- Containers ---------- */
 .cx-log { padding: 4px 14px 14px; }
-.cx-log > div > button { display: grid; grid-template-columns: 18px 66px 44px minmax(0, 1fr); align-items: baseline; gap: 10px; width: 100%; padding: 5px 12px; border: 0; border-radius: 8px; background: none; color: var(--ink); text-align: left; font: 12.5px/1.6 var(--mono); cursor: pointer; transition: background var(--ease); }
-.cx-log.long > div > button { grid-template-columns: 18px 116px 44px minmax(0, 1fr); }
+.cx-log > div > button { display: grid; grid-template-columns: 18px 88px 44px minmax(0, 1fr); align-items: baseline; gap: 10px; width: 100%; padding: 5px 12px; border: 0; border-radius: 8px; background: none; color: var(--ink); text-align: left; font: 12.5px/1.6 var(--mono); cursor: pointer; transition: background var(--ease); }
+.cx-log.long > div > button { grid-template-columns: 18px 150px 44px minmax(0, 1fr); }
 .cx-log > div > button:hover { background: var(--row-hover); }
 .cx-log > div > button > svg { align-self: center; color: var(--ink-3); transition: rotate var(--ease); }
 .cx-log > div > button[aria-expanded='true'] > svg { rotate: 90deg; }

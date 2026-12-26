@@ -137,6 +137,18 @@ describe('queues', () => {
     expect(writes()).toEqual([{ PATCH: { settings: { message_retention_period: 259_200 } } }]);
     expect(mock.db.products.get('queues').find((q: Row) => q.queue_id === id).settings).toMatchObject({ delivery_delay: 0, message_retention_period: 259_200 });
   });
+  it('do not get an old time back from a form that nobody touched', async () => {
+    const id = queue('emails');
+    await open('queues', 'queues', id, 'settings');
+    await press('Change time');
+    const list = mock.db.products.get('queues') ?? SEEDS['queues/queues'], seen = structuredClone(list);
+    mock.db.products.set('queues', list.map((q: Row) => (q.queue_id === id ? { ...q, settings: { ...q.settings, message_retention_period: 3600 } } : q)));
+    await client.refetchQueries();
+    await show();
+    await save();
+    expect(writes()).toEqual([]);
+    mock.db.products.set('queues', seen);
+  });
   it('ask before delivery is paused, and not before it goes on', async () => {
     await open('queues', 'queues', queue('emails'), 'settings');
     ui.ask.mockResolvedValueOnce(false);
@@ -160,6 +172,19 @@ describe('queues', () => {
     await fill('Workflow', 'refunds');
     expect(await save()).toBeNull();
     expect(writes()).toEqual([{ POST: { name: 'Runs that failed', enabled: true, source: { type: 'workflows.workflow', workflow_name: 'refunds' }, events: ['instance.queued', 'instance.started', 'instance.paused', 'instance.completed', 'instance.errored', 'instance.terminated'], destination: { type: 'queues.queue', queue_id: id } } }]);
+  });
+  it('do not lose the events that somebody else chose for the same subscription', async () => {
+    await open('queues', 'queues', queue('audit-events'), 'events');
+    await press('Edit New and deleted buckets');
+    const box = () => ui.drawn.filter(({ type, props }) => type === 'input' && props.type === 'checkbox').map(({ props }) => props as Row).find((p) => p.checked)!;
+    box().onChange();
+    await show();
+    mock.db.subscriptions.find((s: Row) => s.name === 'New and deleted buckets').events = ['bucket.created'];
+    expect(await save()).toContain('changed elsewhere after you opened it');
+    await client.refetchQueries();
+    await show();
+    expect(await save()).toContain('changed elsewhere after you opened it');
+    expect(writes()).toEqual([]);
   });
   it('explain a missing permission once', async () => {
     refused = (req) => req.path === '/graphql';
@@ -332,6 +357,26 @@ describe('workflows', () => {
     expect(writes()).toEqual([]);
     expect(await save()).toBeNull();
     expect(writes()).toEqual([{ PATCH: { default_retention: { success_retention: 172_800_000, error_retention: 1_209_600_000 } } }]);
+  });
+  it('are not deleted earlier without a question if no time was set', async () => {
+    mock.db.kept = {};
+    expect(await open('workflows', 'workflows', ORDER, ':settings')).toContain('Default of your plan');
+    expect(await press('Change time')).toContain('for 30 if the workflow was made before 10 September 2026');
+    // Nothing is entered beforehand, because the app does not know the time.
+    expect(await save()).toContain('Enter a whole number of days from 1 to 30.');
+    await fill('Complete and stopped runs', '14');
+    await fill('Failed runs', '30');
+    ui.ask.mockResolvedValueOnce(false);
+    await save();
+    expect(ui.ask.mock.calls[0][0].body).toContain('keep ended runs for 30 days so far');
+    expect(writes()).toEqual([]);
+    // Somebody else set a time meanwhile, and the page loads it again after the error.
+    mock.db.kept = { default_retention: { success_retention: 86_400_000, error_retention: 86_400_000 } };
+    expect(await save()).toContain('changed elsewhere after you opened it');
+    await client.refetchQueries();
+    await show();
+    expect(await save()).toContain('changed elsewhere after you opened it');
+    expect(writes()).toEqual([]);
   });
 });
 

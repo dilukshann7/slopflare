@@ -144,7 +144,7 @@ function Logs({ path, namespace, name, view, change }: { path: string; namespace
     const { observability } = await get<Settings>(`${path}/settings`);
     await call({ method: 'PATCH', path: `${path}/settings`, form: { settings: JSON.stringify({ observability: withLogs(observability, true) }) } });
   }, { success: 'Cloudflare keeps the logs now', refresh: [key], needs: NEEDS });
-  const turnOn = async () => { if (await ask({ title: `Keep the logs of ${name}?`, body: 'Cloudflare stores what this Worker does and logs for 7 days. That counts towards the data for logs: Workers Paid includes 50 GB a month, and each GB after that costs $0.25. If your platform uploads the Worker again without this setting, it is off again.', action: 'Keep logs', safe: true })) keep.mutate(); };
+  const turnOn = async () => { if (await ask({ title: `Keep the logs of ${name}?`, body: 'Cloudflare stores what this Worker does and logs for 7 days. That counts towards the data for logs: Workers Paid includes 50 GB a month, and each GB after that costs $0.25. Storing costs extra from about 43 GB a month on. If your platform uploads the Worker again without this setting, it is off again.', action: 'Keep logs', safe: true })) keep.mutate(); };
   return (
     <EventsView
       worker={name} view={view} change={change} note={`${on && share < 1 ? `Only ${percent(share, 1)} of the requests are logged. ` : ''}Logs are found by the name of the Worker, so another one with the same name appears here too.`}
