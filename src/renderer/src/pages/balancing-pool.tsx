@@ -3,20 +3,20 @@ import { useState } from 'react';
 import { useAccount, useZones } from '../lib/account';
 import { call, enc, get, useAction, useApi } from '../lib/api';
 import { isPrivate, ORIGIN_STEERING, poolEffect, readServers, serverForm, serverOf, serverProblem, shares, STATES, toSend, upText, type Origin, type Pool, type PoolHealth, type ServerForm } from '../lib/balancing';
-import { fresh, patch } from '../lib/careful';
+import { fresh, patch, useOpened } from '../lib/careful';
 import { ms } from '../lib/data-metrics';
 import { ago, dash, dateTime, num } from '../lib/format';
 import { leave } from '../lib/leave';
 import { listed } from '../lib/members';
 import { pct } from '../lib/ranges';
 import { go } from '../lib/route';
-import { reasonOf, regionName, REGIONS } from '../lib/server-checks';
+import { monitorName, reasonOf, regionName, REGIONS } from '../lib/server-checks';
 import { zoneFor } from '../lib/tunnel';
 import { ask, Async, Badge, Button, Card, Empty, Field, IconButton, Page, Switch, Tabs } from '../ui/kit';
 import { Choices } from '../ui/steps';
 import { healthKey, openBalancer, openPool, POOLS, POOLS_NEED as NEEDS, StateBadge, useHealth, usePools, type Checked } from './balancing-parts';
 import { HealthLog } from './balancing-log';
-import { monitorName, openMonitor, useMonitors } from './balancing-monitor';
+import { openMonitor, useMonitors } from './balancing-monitor';
 import { ChangeDialog } from './compute-forms';
 import type { ItemProps } from './registry';
 import { Regions } from './server-check-form';
@@ -50,28 +50,28 @@ export function PoolPage({ id, tab: at }: ItemProps) {
   );
 }
 
-/** Changes the servers of a pool. The list is always sent as a whole, as it is at Cloudflare now apart from this change. */
+/** Changes the servers of a pool. The list is always sent as a whole, so `seen` has to be the pool that the change was made from. */
 function useServers(pool: Pool) {
   const account = useAccount(), { key } = usePools(), path = `/accounts/${account.id}/load_balancers/pools/${enc(pool.id)}`;
-  return { path, refresh: [key, healthKey(account.id, pool.id)], save: (origins: Origin[]) => patch(path, pool, { origins: toSend(origins) }, 'pool') };
+  return { path, refresh: [key, healthKey(account.id, pool.id)], save: (origins: Origin[], seen: Pool) => patch(path, seen, { origins: toSend(origins) }, 'pool') };
 }
 
 /* ---------- Servers ---------- */
 
 const statesOf = (health?: PoolHealth) => health?.servers.map((s) => s.state) ?? [];
 function Servers({ pool, checked }: { pool: Pool; checked?: Checked }) {
-  const origins = pool.origins ?? [], health = checked?.health, states = statesOf(health), { save, refresh } = useServers(pool), [editing, setEditing] = useState<number>();
+  const origins = pool.origins ?? [], health = checked?.health, states = statesOf(health), { save, refresh } = useServers(pool), [editing, setEditing] = useState<{ pool: Pool; at: number }>();
   const policy = pool.origin_steering?.policy ?? 'random', parts = shares(origins, origins.map((o, i) => states[i] ?? (o.enabled === false ? 'off' : 'unknown')));
-  const change = useAction(({ next }: { next: Origin[]; done: string }) => save(next), { success: (v) => v.done, refresh, needs: NEEDS });
+  const change = useAction(({ next, seen }: { next: Origin[]; seen: Pool; done: string }) => save(next, seen), { success: (v) => v.done, refresh, needs: NEEDS });
   const nameOf = (o: Origin) => o.name || o.address || 'this server';
   const toggle = async (i: number, on: boolean) => {
     const o = origins[i], next = origins.map((x, n) => (n === i ? { ...x, enabled: on } : x)), effect = on ? null : poolEffect(pool, next, states);
     const yes = on || (await ask({ title: `Take ${nameOf(o)} out?`, body: <><p>It gets no new visitors from this pool, and is not tested. Visitors who are kept on one server can still finish there, if the load balancer gives them time for it.</p>{effect && <p style={{ marginTop: 10 }}>{effect}</p>}</>, action: 'Take server out' }));
-    if (yes) change.mutate({ next, done: `${nameOf(o)} is ${on ? 'back in the pool' : 'out of the pool'}` });
+    if (yes) change.mutate({ next, seen: pool, done: `${nameOf(o)} is ${on ? 'back in the pool' : 'out of the pool'}` });
   };
   const remove = async (i: number) => {
     const o = origins[i], next = origins.filter((_, n) => n !== i), effect = poolEffect(pool, next, states);
-    if (await ask({ title: `Remove ${nameOf(o)} from the pool?`, body: <><p>It gets no more visitors from this pool. To take it out only for a while, switch it off instead.</p>{effect && <p style={{ marginTop: 10 }}>{effect}</p>}</>, action: 'Remove server' })) change.mutate({ next, done: `${nameOf(o)} removed` });
+    if (await ask({ title: `Remove ${nameOf(o)} from the pool?`, body: <><p>It gets no more visitors from this pool. To take it out only for a while, switch it off instead.</p>{effect && <p style={{ marginTop: 10 }}>{effect}</p>}</>, action: 'Remove server' })) change.mutate({ next, seen: pool, done: `${nameOf(o)} removed` });
   };
   return (
     <div className="stack">
@@ -92,7 +92,7 @@ function Servers({ pool, checked }: { pool: Pool; checked?: Checked }) {
                       <td className="num">{h && h.time !== null ? ms(Math.round(h.time)) : <span className="faint">{dash}</span>}</td>
                       <td className="num">{policy === 'random' ? <span className="lb-share" title={`Weight ${o.weight ?? 1}`}><span><i style={{ width: `${(parts[i] ?? 0) * 100}%` }} /></span>{pct(parts[i] === null ? null : parts[i]! * 100)}</span> : (o.weight ?? 1)}</td>
                       <td><Switch label={`On: ${nameOf(o)}`} checked={o.enabled !== false} disabled={change.isPending} onChange={(on) => toggle(i, on)} /></td>
-                      <td className="end"><IconButton label={`Edit ${nameOf(o)}`} disabled={change.isPending} onClick={() => setEditing(i)}><Pencil size={15} /></IconButton><IconButton danger label={`Remove ${nameOf(o)}`} disabled={change.isPending} onClick={() => remove(i)}><Trash2 size={15} /></IconButton></td>
+                      <td className="end"><IconButton label={`Edit ${nameOf(o)}`} disabled={change.isPending} onClick={() => setEditing({ pool, at: i })}><Pencil size={15} /></IconButton><IconButton danger label={`Remove ${nameOf(o)}`} disabled={change.isPending} onClick={() => remove(i)}><Trash2 size={15} /></IconButton></td>
                     </tr>
                   );
                 })}
@@ -104,7 +104,7 @@ function Servers({ pool, checked }: { pool: Pool; checked?: Checked }) {
       </Card>
       <Places checked={checked} />
       <Users id={pool.id} />
-      {editing !== undefined && origins[editing] && <ServerDialog pool={pool} health={health} at={editing} onClose={() => setEditing(undefined)} />}
+      {editing && <ServerDialog {...editing} health={health} onClose={() => setEditing(undefined)} />}
     </div>
   );
 }
@@ -171,8 +171,9 @@ function useNetworks(wanted: boolean) {
   return useApi(['virtual-networks', account.id], () => get<{ id: string; name: string }[]>(`/accounts/${account.id}/teamnet/virtual_networks`, { is_deleted: false }), { enabled: wanted });
 }
 
-function ServerDialog({ pool, health, at, onClose }: { pool: Pool; health?: PoolHealth; at?: number; onClose: () => void }) {
-  const origins = pool.origins ?? [], old = at === undefined ? undefined : origins[at], others = origins.filter((_, i) => i !== at), { save, refresh } = useServers(pool), [start] = useState(() => serverForm(old)), [f, setForm] = useState<ServerForm>(start);
+function ServerDialog({ pool: now, health, at, onClose }: { pool: Pool; health?: PoolHealth; at?: number; onClose: () => void }) {
+  // A server is known only by its place in the list, so the form belongs to the list that it was opened from.
+  const pool = useOpened(now), origins = pool.origins ?? [], old = at === undefined ? undefined : origins[at], others = origins.filter((_, i) => i !== at), { save, refresh } = useServers(pool), [start] = useState(() => serverForm(old)), [f, setForm] = useState<ServerForm>(start);
   const set = (change: Partial<ServerForm>) => setForm((x) => ({ ...x, ...change })), inside = isPrivate(f.address) || !!f.network, networks = useNetworks(inside).data ?? [];
   const next = () => (at === undefined ? [...origins, serverOf(f)] : origins.map((o, i) => (i === at ? serverOf(f, o) : o)));
   const weights = [...others.filter((o) => o.enabled !== false).map((o) => o.weight ?? 1), Number(f.weight) || 0], part = weights.at(-1)! / (weights.reduce((a, b) => a + b, 0) || 1);
@@ -182,7 +183,7 @@ function ServerDialog({ pool, health, at, onClose }: { pool: Pool; health?: Pool
     return ask({ title: old ? `Send visitors to ${f.address.trim()}?` : `Add ${f.name.trim() || f.address.trim()} to ${pool.name}?`, body: `${old ? 'Visitors of this server get to the new address within seconds.' : 'It gets a share of the visitors within seconds.'}${pool.monitor || pool.monitor_group ? ' Until the first check has passed, the server counts as down.' : ' This pool has no monitor, so nobody notices if the server does not answer.'}`, action: old ? 'Save server' : 'Add server', safe: true });
   };
   return (
-    <ChangeDialog title={old ? `Edit ${old.name || old.address}` : 'Add server'} action={old ? 'Save server' : 'Add server'} success={old ? 'Server saved' : 'Server added'} needs={NEEDS} refresh={refresh} onClose={onClose} problem={() => serverProblem(f, others)} same={() => !!old && JSON.stringify(f) === JSON.stringify(start)} sure={sure} send={() => save(next())}>
+    <ChangeDialog title={old ? `Edit ${old.name || old.address}` : 'Add server'} action={old ? 'Save server' : 'Add server'} success={old ? 'Server saved' : 'Server added'} needs={NEEDS} refresh={refresh} onClose={onClose} problem={() => serverProblem(f, others)} same={() => !!old && JSON.stringify(f) === JSON.stringify(start)} sure={sure} send={() => save(next(), pool)}>
       <div className="mv-pair">
         <Field label="Name"><input value={f.name} spellCheck={false} placeholder="web-1" onChange={(e) => set({ name: e.target.value })} /></Field>
         <Field label="Address" hint="An IP address, or a hostname that Cloudflare does not proxy."><input className="mono" value={f.address} spellCheck={false} placeholder="203.0.113.10" onChange={(e) => set({ address: e.target.value })} /></Field>
@@ -200,15 +201,16 @@ function ServerDialog({ pool, health, at, onClose }: { pool: Pool; health?: Pool
 
 type Part = 'name' | 'need' | 'monitor' | 'steering' | 'shedding' | 'place' | 'email';
 function Settings({ pool, health }: { pool: Pool; health?: PoolHealth }) {
-  const account = useAccount(), { key } = usePools(), { monitors } = useMonitors(), users = useUsers(pool.id).data ?? [], [open, setOpen] = useState<Part>(), path = `/accounts/${account.id}/load_balancers/pools/${enc(pool.id)}`;
+  const account = useAccount(), { key } = usePools(), { monitors } = useMonitors(), users = useUsers(pool.id).data ?? [], [open, setOpen] = useState<{ part: Part; was: Pool }>(), path = `/accounts/${account.id}/load_balancers/pools/${enc(pool.id)}`;
   const refresh = [key, healthKey(account.id, pool.id)], names = listed(users.map((u) => u.resource_name)), shed = pool.load_shedding, monitor = monitors.find((m) => m.id === pool.monitor);
   const toggle = useAction((enabled: boolean) => patch(path, pool, { enabled }, 'pool'), { success: (on) => (on ? 'Pool turned on' : 'Pool turned off'), refresh, needs: NEEDS });
   const remove = useAction(async () => {
     await fresh(path, pool, { origins: 0 }, 'pool');
     return call({ method: 'DELETE', path });
   }, { success: 'Pool deleted', refresh: [key], needs: NEEDS, onDone: () => leave(['load-balancing', POOLS.id, pool.id], 'load-balancing', POOLS.id) });
-  const row = (title: string, text: string, part: Part, label: string) => <div className="setting"><div className="grow"><h3>{title}</h3><p className="break">{text}</p></div><Button onClick={() => setOpen(part)}><Pencil size={14} /> {label}</Button></div>;
-  const save = (change: Partial<Pool>) => patch(path, pool, change, 'pool'), form = { pool, save, refresh, onClose: () => setOpen(undefined) };
+  const row = (title: string, text: string, part: Part, label?: string) => <div className="setting"><div className="grow"><h3>{title}</h3><p className="break">{text}</p></div>{label && <Button onClick={() => setOpen({ part, was: pool })}><Pencil size={14} /> {label}</Button>}</div>;
+  // A form belongs to the pool as it was when it opened.
+  const was = open?.was ?? pool, form = { pool: was, save: (change: Partial<Pool>) => patch(path, was, change, 'pool'), refresh, onClose: () => setOpen(undefined) };
   return (
     <div className="stack">
       <Card>
@@ -216,7 +218,7 @@ function Settings({ pool, health }: { pool: Pool; health?: PoolHealth }) {
           <div className="grow"><h3>Use this pool</h3><p>{pool.enabled === false ? 'Off. Load balancers skip it, and its servers are not tested.' : 'Load balancers can send visitors here.'}</p></div>
           <Switch label="Use this pool" checked={pool.enabled !== false} disabled={toggle.isPending} onChange={async (on) => { if (on || (await ask({ title: `Turn off the pool ${pool.name}?`, body: `${names ? `${names} ${users.length === 1 ? 'uses' : 'use'} it. ` : ''}Load balancers stop sending visitors here, and use their next pool or the fallback pool. If this is the only pool of a load balancer, visitors can no longer open the site.`, action: 'Turn off pool' }))) toggle.mutate(on); }} />
         </div>
-        {row('Health monitor', pool.monitor_group ? 'A group of monitors, which was set up in Cloudflare.' : pool.monitor ? `${monitor ? monitorName(monitor) : 'A monitor'}, from ${pool.check_regions?.length ? listed(pool.check_regions.map(regionName)) : 'every data center of Cloudflare'}.` : 'None, so nobody notices when a server is down.', 'monitor', 'Change monitor')}
+        {row('Health monitor', pool.monitor_group ? 'A group of monitors. It can only be changed in Cloudflare.' : pool.monitor ? `${monitor ? monitorName(monitor) : 'A monitor'}, from ${pool.check_regions?.length ? listed(pool.check_regions.map(regionName)) : 'every data center of Cloudflare'}.` : 'None, so nobody notices when a server is down.', 'monitor', pool.monitor_group ? undefined : 'Change monitor')}
         {row('Healthy servers needed', `${num(pool.minimum_origins ?? 1)}. With fewer, the pool counts as down and gets no visitors.`, 'need', 'Change number')}
         {row('How a server is chosen', ORIGIN_STEERING.find(([id]) => id === (pool.origin_steering?.policy || 'random'))?.[2] ?? pool.origin_steering!.policy!, 'steering', 'Change')}
         {row('Send some visitors elsewhere', shed?.mode === 'dynamic' ? `Automatically, when the servers report a load above ${num(shed.target_load)}.` : shed?.default_percent || shed?.session_percent ? `${num(shed.default_percent ?? 0)}% of new visitors, and ${num(shed.session_percent ?? 0)}% of those who are already kept on a server.` : 'No. You can use it to take some load off a pool before it is too much.', 'shedding', 'Change')}
@@ -234,13 +236,13 @@ function Settings({ pool, health }: { pool: Pool; health?: PoolHealth }) {
         </div>
       </Card>
       <p className="small muted">{pool.created_on && <>Created {ago(pool.created_on)}</>}{pool.modified_on && <>, changed <span title={dateTime(pool.modified_on)}>{ago(pool.modified_on)}</span></>}</p>
-      {open === 'name' && <NameDialog {...form} />}
-      {open === 'need' && <NeedDialog {...form} health={health} />}
-      {open === 'monitor' && <MonitorChoice {...form} />}
-      {open === 'steering' && <SteeringDialog {...form} />}
-      {open === 'shedding' && <SheddingDialog {...form} />}
-      {open === 'place' && <PlaceDialog {...form} />}
-      {open === 'email' && <EmailDialog {...form} />}
+      {open?.part === 'name' && <NameDialog {...form} />}
+      {open?.part === 'need' && <NeedDialog {...form} health={health} />}
+      {open?.part === 'monitor' && <MonitorChoice {...form} />}
+      {open?.part === 'steering' && <SteeringDialog {...form} />}
+      {open?.part === 'shedding' && <SheddingDialog {...form} />}
+      {open?.part === 'place' && <PlaceDialog {...form} />}
+      {open?.part === 'email' && <EmailDialog {...form} />}
     </div>
   );
 }
@@ -269,12 +271,12 @@ function NeedDialog({ pool, save, health, ...form }: FormProps & { health?: Pool
 }
 
 function MonitorChoice({ pool, save, ...form }: FormProps) {
-  const { monitors, query } = useMonitors(), [id, setId] = useState(pool.monitor ?? ''), [regions, setRegions] = useState(pool.check_regions ?? []);
+  const { monitors, missing } = useMonitors(), [id, setId] = useState(pool.monitor ?? ''), [regions, setRegions] = useState(pool.check_regions ?? []);
   const same = id === (pool.monitor ?? '') && JSON.stringify(regions) === JSON.stringify(pool.check_regions ?? []), chosen = monitors.find((m) => m.id === id);
   const sure = () => (id ? id === pool.monitor || pool.enabled === false ? Promise.resolve(true) : ask({ title: 'Test this pool with another monitor?', body: 'Until the first checks have passed, its servers count as down, and load balancers use another pool for a moment. A server that does not pass gets no more visitors.', action: 'Save monitor' }) : ask({ title: 'Stop testing this pool?', body: 'Visitors are then sent to its servers also while they are down.', action: 'Stop testing' }));
   return (
     <ChangeDialog {...form} title="Health monitor" action="Save monitor" success="Monitor saved" needs={NEEDS} same={() => same} sure={sure} send={() => save({ ...(id !== (pool.monitor ?? '') && { monitor: id }), ...(JSON.stringify(regions) !== JSON.stringify(pool.check_regions ?? []) && { check_regions: regions.length ? regions : null }) })}>
-      <Field label="Monitor" hint={query.data && !monitors.length ? 'There is no monitor yet. Add one under Monitors first.' : undefined}><select value={id} onChange={(e) => setId(e.target.value)}><option value="">None</option>{id && !chosen && <option value={id}>{id}</option>}{monitors.map((m) => <option key={m.id} value={m.id}>{monitorName(m)}</option>)}</select></Field>
+      <Field label="Monitor" hint={missing ?? (monitors.length ? undefined : 'There is no monitor yet. Add one under Monitors first.')}><select value={id} onChange={(e) => setId(e.target.value)}><option value="">None</option>{id && !chosen && <option value={id}>{id}</option>}{monitors.map((m) => <option key={m.id} value={m.id}>{monitorName(m)}</option>)}</select></Field>
       {chosen && <p className="small"><button type="button" className="link go" onClick={() => { form.onClose(); openMonitor(chosen.id); }}>Open {monitorName(chosen)}</button></p>}
       {id && <Regions value={regions} onChange={setRegions} options={REGIONS} none="Without a choice, every data center tests your servers, which needs the Enterprise plan." />}
     </ChangeDialog>
@@ -339,7 +341,7 @@ export function AddPool() {
 }
 
 function PoolDialog({ onClose }: { onClose: () => void }) {
-  const account = useAccount(), { key, pools } = usePools(), { monitors } = useMonitors(), [name, setName] = useState(''), [text, setText] = useState(''), [monitor, setMonitor] = useState(''), [need, setNeed] = useState('1'), [region, setRegion] = useState('');
+  const account = useAccount(), { key, pools } = usePools(), { monitors, missing } = useMonitors(), [name, setName] = useState(''), [text, setText] = useState(''), [monitor, setMonitor] = useState(''), [need, setNeed] = useState('1'), [region, setRegion] = useState('');
   const servers = readServers(text);
   const problem = () => {
     if (!NAME.test(name.trim())) return 'Use only letters, numbers, hyphens and underscores in the name.';
@@ -359,7 +361,7 @@ function PoolDialog({ onClose }: { onClose: () => void }) {
       <Field label="Name" hint="Letters, numbers, hyphens and underscores."><input value={name} spellCheck={false} placeholder="europe" onChange={(e) => setName(e.target.value)} /></Field>
       <Field label="Servers" hint="One per line: an address, or a name and an address. Weights and ports can be set afterwards."><textarea rows={3} value={text} spellCheck={false} placeholder={'fra-1 203.0.113.10\nfra-2 203.0.113.11'} onChange={(e) => setText(e.target.value)} /></Field>
       <div className="mv-pair">
-        <Field label="Health monitor" hint={monitor ? undefined : 'Without one, visitors are sent to servers that are down.'}><select value={monitor} onChange={(e) => setMonitor(e.target.value)}><option value="">None</option>{monitors.map((m) => <option key={m.id} value={m.id}>{monitorName(m)}</option>)}</select></Field>
+        <Field label="Health monitor" hint={missing ?? (monitor ? undefined : 'Without one, visitors are sent to servers that are down.')}><select value={monitor} onChange={(e) => setMonitor(e.target.value)}><option value="">None</option>{monitors.map((m) => <option key={m.id} value={m.id}>{monitorName(m)}</option>)}</select></Field>
         {monitor && <Field label="Test from"><select value={region} onChange={(e) => setRegion(e.target.value)}><option value="">Choose one</option>{REGIONS.map(([id, n]) => <option key={id} value={id}>{n}</option>)}<option value="all">All data centers, Enterprise only</option></select></Field>}
         <Field label="Healthy servers needed"><input inputMode="numeric" value={need} onChange={(e) => setNeed(e.target.value)} /></Field>
       </div>

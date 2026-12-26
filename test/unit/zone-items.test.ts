@@ -1,9 +1,9 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { cipherText, CIPHER_SETS, setOf } from '../../src/renderer/src/lib/ciphers';
 import { bucketProblem, withConnector, type Connector } from '../../src/renderer/src/lib/cloud-connector';
-import { mainRule, singleOf, wholeOf, withChoice } from '../../src/renderer/src/lib/ddos';
-import { guardedHosts, hostProblem, mtlsExpression } from '../../src/renderer/src/lib/mtls';
-import { aboutStatus, customerText, delegationOf, hostnameState, ownershipOf, placeOf, proofsOf, recordFor, sslBody, stepOf, type Proof } from '../../src/renderer/src/lib/proof';
+import { chosenElsewhere, mainRule, singleOf, wholeOf, withChoice } from '../../src/renderer/src/lib/ddos';
+import { fitsWithout, guardOf, hostProblem, mtlsExpression } from '../../src/renderer/src/lib/mtls';
+import { aboutStatus, customerText, delegationOf, hostnameState, ownershipOf, placeOf, proofsOf, recordFor, settable, sslBody, stepOf, type Proof } from '../../src/renderer/src/lib/proof';
 import type { Rule } from '../../src/renderer/src/lib/rules';
 import { appTotals, spectrumBody, spectrumEffect } from '../../src/renderer/src/lib/spectrum';
 import { eventBody, eventForm, eventProblem, eventState, languages, limitsEffect, limitsProblem, readRoutes, roomState, showRoutes, type Room, type RoomEvent } from '../../src/renderer/src/lib/waiting-rooms';
@@ -43,6 +43,12 @@ describe('custom hostnames', () => {
     expect(sslBody(ssl, { method: 'txt' })).toMatchObject({ method: 'txt', settings: { min_tls_version: '1.2', ciphers: ['A'] } });
     expect(sslBody({ method: 'txt', settings: {} })).toEqual({ method: 'txt', type: 'dv' });
   });
+  it('are only changed elsewhere if something changed that somebody can set', () => {
+    const plain = settable({ id: 'h', hostname: 'app.example.org', ssl });
+    expect(settable({ id: 'h', hostname: 'app.example.org', ssl: { ...ssl, status: 'pending_deployment', issuer: 'y', validation_records: [] } })).toEqual(plain);
+    expect(settable({ id: 'h', hostname: 'app.example.org', ssl: { ...ssl, settings: {} } })).not.toEqual(plain);
+    expect(settable({ id: 'h', hostname: 'app.example.org' }).ssl).toBeUndefined();
+  });
   it('name the authority only on Enterprise, because Cloudflare refuses it from others', () => {
     expect(sslBody(ssl, {}, true).certificate_authority).toBe('google');
     expect(sslBody(ssl)).not.toHaveProperty('certificate_authority');
@@ -69,11 +75,27 @@ describe('client certificates', () => {
   const rule = (expression: string, more: Partial<Rule> = {}): Rule => ({ id: 'r', action: 'block', enabled: true, expression, ...more }) as Rule;
   it('are asked for by a rule that also stops revoked ones', () => expect(mtlsExpression(['api.example.com', 'b.example.com'])).toBe('(http.host in {"api.example.com" "b.example.com"} and (not cf.tls_client_auth.cert_verified or cf.tls_client_auth.cert_revoked))'));
   it('count as asked for only with a rule that blocks', () => {
-    const hosts = ['api.example.com', 'b.example.com'];
-    expect([...guardedHosts([rule(mtlsExpression(['api.example.com']))], hosts)]).toEqual(['api.example.com']);
-    expect([...guardedHosts([rule('not cf.tls_client_auth.cert_verified')], hosts)]).toEqual(hosts);
-    expect([...guardedHosts([rule(mtlsExpression(hosts), { enabled: false }), rule(mtlsExpression(hosts), { action: 'log' })], hosts)]).toEqual([]);
-    expect(guardedHosts(undefined, hosts).size).toBe(0);
+    const both = mtlsExpression(['api.example.com', 'b.example.com']), of = (...rules: Rule[]) => ['api.example.com', 'b.example.com'].map((host) => guardOf(rules, host));
+    expect(of(rule(mtlsExpression(['api.example.com'])))).toEqual(['blocked', 'open']);
+    expect(of(rule('not cf.tls_client_auth.cert_verified'))).toEqual(['blocked', 'blocked']);
+    expect(of(rule(both, { enabled: false }), rule(both, { action: 'log' }))).toEqual(['open', 'open']);
+    expect(guardOf(undefined, 'api.example.com')).toBe('open');
+  });
+  const V = 'cf.tls_client_auth.cert_verified', api = 'api.example.com';
+  it.each([
+    [`(http.request.uri.path contains "/admin" and not ${V})`, null, null], [`(ip.src.country eq "CN" and not ${V})`, null, null], [`(starts_with(http.request.uri.path, "/a (b)") and !${V})`, null, null],
+    [`(http.host ne "${api}" and not ${V})`, false, true], [`(not http.host in {"${api}"} and not ${V})`, false, true], [`http.host == "${api}" && !${V}`, true, false],
+    [`(http.host eq "${api}" and not ${V}) or (http.host in {"b.example.com"} and ip.src in {192.0.2.1} and not ${V})`, true, null], [`(not ${V} or ip.src.country eq "CN")`, true, true],
+    [`http.host in {"${api}"} and ${V}`, false, false], ['true', true, true], [`(http.host contains "api" and not ${V})`, null, null], [`${V} eq false`, null, null],
+    [`(not http.host in $partners and not ${V})`, null, null], [`(http.host in $partners and not ${V})`, null, null],
+  ] as [string, boolean | null, boolean | null][])('%s fits requests without one', (expression, first, second) => expect([api, 'b.example.com'].map((host) => fitsWithout(expression, host))).toEqual([first, second]));
+  it('are not promised to be needed if a rule fits only some requests, or if one above it lets them past', () => {
+    const block = rule(mtlsExpression([api])), skip = (expression: string, how: object) => rule(expression, { action: 'skip', action_parameters: how });
+    expect(guardOf([rule(`http.request.uri.path contains "/admin" and not ${V}`)], api)).toBe('some');
+    expect(guardOf([skip('ip.src in {192.0.2.1}', { ruleset: 'current' }), block], api)).toBe('passed');
+    expect(guardOf([skip('true', { phase: 'current' }), block], api)).toBe('passed');
+    expect([skip('http.host eq "b.example.com"', { ruleset: 'current' }), skip('true', { phases: ['http_ratelimit'] }), skip(V, { ruleset: 'current' })].map((r) => guardOf([r, block], api))).toEqual(['blocked', 'blocked', 'blocked']);
+    expect(guardOf([block, skip('true', { ruleset: 'current' })], api)).toBe('blocked');
   });
   it('belong to hosts of the domain', () => {
     expect(hostProblem('API.example.com', 'example.com', [])).toBeNull();
@@ -92,18 +114,34 @@ describe('the protection against floods', () => {
     expect(wholeOf({ ...main, enabled: false })).toEqual({});
   });
   it('changes for everything and keeps the choices for single rules', () => {
-    expect(withChoice(main.action_parameters, 'set', { sensitivity_level: 'low', action: 'block' })).toEqual({ id: 'set', overrides: { sensitivity_level: 'low', action: 'block', rules: [{ id: 'a', action: 'block' }] } });
-    expect(withChoice(main.action_parameters, 'set', { sensitivity_level: 'default' })).toEqual({ id: 'set', overrides: { rules: [{ id: 'a', action: 'block' }] } });
+    expect(withChoice(main, 'set', { sensitivity_level: 'low', action: 'block' })).toEqual({ id: 'set', overrides: { sensitivity_level: 'low', action: 'block', rules: [{ id: 'a', action: 'block' }] } });
+    expect(withChoice(main, 'set', { sensitivity_level: 'default' })).toEqual({ id: 'set', overrides: { rules: [{ id: 'a', action: 'block' }] } });
   });
   it('changes for one rule and keeps everything else, also what is not known here', () => {
     const params = { id: 'set', version: 'latest', overrides: { sensitivity_level: 'medium', categories: [{ category: 'botnets', action: 'block' }], rules: [{ id: 'a', action: 'block', enabled: true }, { id: 'b', sensitivity_level: 'low' }] } };
-    expect(withChoice(params, 'set', { sensitivity_level: 'default' }, 'a')).toEqual({ id: 'set', version: 'latest', overrides: { categories: [{ category: 'botnets', action: 'block' }], sensitivity_level: 'medium', rules: [{ id: 'b', sensitivity_level: 'low' }, { id: 'a', enabled: true, sensitivity_level: 'default' }] } });
+    expect(withChoice({ ...main, action_parameters: params }, 'set', { sensitivity_level: 'default' }, 'a')).toEqual({ id: 'set', version: 'latest', overrides: { categories: [{ category: 'botnets', action: 'block' }], sensitivity_level: 'medium', rules: [{ id: 'b', sensitivity_level: 'low' }, { id: 'a', enabled: true, sensitivity_level: 'default' }] } });
     expect(params.overrides.rules).toHaveLength(2);
   });
   it('needs no rule any more when nothing is left', () => {
-    expect(withChoice({ id: 'set', overrides: { rules: [{ id: 'a', action: 'block' }] } }, 'set', {}, 'a')).toBeNull();
+    expect(withChoice({ ...main, action_parameters: { id: 'set', overrides: { rules: [{ id: 'a', action: 'block' }] } } }, 'set', {}, 'a')).toBeNull();
     expect(withChoice(undefined, 'set', { sensitivity_level: 'default' })).toBeNull();
     expect(withChoice(undefined, 'set', { action: 'block' })).toEqual({ id: 'set', overrides: { action: 'block' } });
+  });
+});
+
+describe('a choice for the protection against floods', () => {
+  const rule = (overrides: object, more: Partial<Rule> = {}) => ({ id: '2', action: 'execute', expression: 'true', enabled: true, action_parameters: { id: 'set', overrides }, ...more }) as Rule;
+  it('does not bring back what a rule that is off contains', () => {
+    const off = rule({ sensitivity_level: 'low', categories: [{ category: 'x', sensitivity_level: 'low' }], rules: [{ id: 'a', sensitivity_level: 'eoff', action: 'block' }] }, { enabled: false });
+    expect(withChoice(off, 'set', { sensitivity_level: 'medium' })).toEqual({ id: 'set', overrides: { sensitivity_level: 'medium' } });
+    expect(withChoice(off, 'set', { action: 'block' }, 'b')).toEqual({ id: 'set', overrides: { rules: [{ id: 'b', action: 'block' }] } });
+  });
+  it('is not saved over another one, but does not mind changes beside it', () => {
+    const seen = rule({ sensitivity_level: 'medium' });
+    expect(chosenElsewhere(seen, rule({ sensitivity_level: 'low' }))).toBe(true);
+    expect(chosenElsewhere(seen, rule({ sensitivity_level: 'medium', rules: [{ id: 'a', action: 'block' }] }))).toBe(false);
+    expect(chosenElsewhere(seen, rule({ sensitivity_level: 'medium', rules: [{ id: 'a', action: 'block' }] }), 'a')).toBe(true);
+    expect([chosenElsewhere(undefined, undefined), chosenElsewhere(undefined, seen), chosenElsewhere(seen, { ...seen, enabled: false })]).toEqual([false, true, true]);
   });
 });
 
@@ -168,6 +206,12 @@ describe('waiting rooms', () => {
   it('send an event in world time, and nothing where the room decides', () => {
     expect(eventBody({ ...form, before: '2026-05-02T09:30', shuffle: true, total: '5000', perMinute: '1000' })).toEqual({ name: 'may_sale', description: '', event_start_time: new Date('2026-05-02T10:00').toISOString(), event_end_time: new Date('2026-05-02T12:00').toISOString(), prequeue_start_time: new Date('2026-05-02T09:30').toISOString(), shuffle_at_event_start: true, queueing_method: null, total_active_users: 5000, new_users_per_minute: 1000, session_duration: null });
     expect(eventForm({ ...planned, total_active_users: 5000, new_users_per_minute: 1000 })).toMatchObject({ start: '2026-05-02T11:30', end: '2026-05-02T13:00', total: '5000', method: '' });
+  });
+  it('keep the seconds of times that the form did not change', () => {
+    const old = { id: 'e', name: 'spring', event_start_time: '2026-05-02T10:00:30Z', event_end_time: '2026-05-02T12:00:59Z', prequeue_start_time: '2026-05-02T09:30:15Z' } as RoomEvent, f = eventForm(old);
+    expect(eventBody({ ...f, name: 'may' }, old)).toMatchObject({ name: 'may', event_start_time: old.event_start_time, event_end_time: old.event_end_time, prequeue_start_time: old.prequeue_start_time });
+    const later = eventForm({ ...old, event_end_time: '2026-05-02T13:00:00Z' }).end;
+    expect(eventBody({ ...f, end: later, before: '' }, old)).toMatchObject({ event_start_time: old.event_start_time, event_end_time: '2026-05-02T13:00:00.000Z', prequeue_start_time: null });
   });
   it('know where an event is', () => {
     const at = (t: string) => eventState(planned, Date.parse(t))[1];

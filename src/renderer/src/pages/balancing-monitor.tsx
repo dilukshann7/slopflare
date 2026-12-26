@@ -3,12 +3,12 @@ import { useEffect, useRef, useState } from 'react';
 import { useAccount } from '../lib/account';
 import { call, enc, get, useAction, useApi } from '../lib/api';
 import type { Pool } from '../lib/balancing';
-import { differences, patch } from '../lib/careful';
+import { differences, patch, useOpened } from '../lib/careful';
 import { ago, dash, dateTime } from '../lib/format';
 import { leave } from '../lib/leave';
 import { listed } from '../lib/members';
 import { go } from '../lib/route';
-import { checkProblem, goodText, monitorBody, monitorForm, newMonitor, readTime, reasonOf, requestText, seconds, showHeaders, type CheckForm, type Monitor } from '../lib/server-checks';
+import { checkProblem, goodText, monitorBody, monitorForm, monitorName, newMonitor, readTime, reasonOf, requestText, seconds, showHeaders, type CheckForm, type Monitor } from '../lib/server-checks';
 import { ask, Async, Badge, Button, Card, Empty, Field, FormError, Page } from '../ui/kit';
 import { useResource } from '../ui/resource';
 import { MONITORS, PoolLink, POOLS_NEED as NEEDS, StateBadge, stateIn, useHealth, usePools } from './balancing-parts';
@@ -17,10 +17,11 @@ import type { ItemProps } from './registry';
 import { CheckFields } from './server-check-form';
 
 export const openMonitor = (id?: string) => go('load-balancing', MONITORS.id, ...(id ? [id] : []));
-export const monitorName = (m: Monitor) => m.description || requestText(monitorForm(m), 'server');
 export function useMonitors() {
   const { query, key } = useResource(MONITORS);
-  return { query, key, monitors: (query.data?.rows ?? []) as Monitor[] };
+  /** Why there is nothing to choose from yet. An empty list would look as if there was no monitor. */
+  const missing = query.data ? undefined : query.error ? `Could not load the choices: ${query.error.message}` : 'Loading the monitors.';
+  return { query, key, missing, monitors: (query.data?.rows ?? []) as Monitor[] };
 }
 
 export function AddMonitor() {
@@ -80,14 +81,14 @@ function Facts({ monitor: m }: { monitor: Monitor }) {
 
 /* ---------- The form ---------- */
 
-function MonitorDialog({ monitor, pools: using = [], onClose }: { monitor?: Monitor; pools?: Pool[]; onClose: () => void }) {
-  const account = useAccount(), { key } = useMonitors(), base = `/accounts/${account.id}/load_balancers/monitors`, [start] = useState(() => monitorForm(monitor)), [form, setForm] = useState(start);
+function MonitorDialog({ monitor: now, pools: using = [], onClose }: { monitor?: Monitor; pools?: Pool[]; onClose: () => void }) {
+  const monitor = useOpened(now), account = useAccount(), { key } = useMonitors(), base = `/accounts/${account.id}/load_balancers/monitors`, [start] = useState(() => monitorForm(monitor)), [form, setForm] = useState(start);
   const change = monitor ? differences(monitorBody(start), monitorBody(form)) : {};
   const sure = async () => !using.length || ask({ title: 'Test servers in this way from now on?', body: `${listed(using.map((p) => p.name))} ${using.length === 1 ? 'uses' : 'use'} this monitor. If their servers do not pass the new check, they count as down, and load balancers stop sending visitors there. Try it on a pool first if you are not sure.`, action: 'Save monitor' });
   return (
     <ChangeDialog
       wide title={monitor ? `Change ${monitorName(monitor)}` : 'Add monitor'} action={monitor ? 'Save monitor' : 'Add monitor'} success={monitor ? 'Monitor saved' : 'Monitor added. Choose it in the settings of a pool.'} needs={NEEDS} onClose={onClose}
-      refresh={[key, ['pool-health', account.id]]} problem={() => checkProblem(form, 'monitor')} same={monitor && (() => !Object.keys(change).length)} sure={monitor && sure}
+      refresh={[key, ['pool-health', account.id]]} problem={() => (!monitor && !form.name.trim() ? 'Give the monitor a name, so that you find it in the settings of a pool.' : checkProblem(form, 'monitor'))} same={monitor && (() => !Object.keys(change).length)} sure={monitor && sure}
       send={() => (monitor ? patch(`${base}/${enc(monitor.id)}`, monitor, change, 'monitor') : call({ method: 'POST', path: base, body: newMonitor(form) }))}
     >
       <CheckFields form={form} set={(c) => setForm((f) => ({ ...f, ...c }))} kind="monitor" fresh={!monitor} />

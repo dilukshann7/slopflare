@@ -76,7 +76,7 @@ export const openBalancer = (zone: Pick<Zone, 'id'>, id: string, ...tab: string[
 
 /** Pools in their order, with a weight if it counts. */
 export function PoolPicker({ label, hint, value, onChange, weights, onWeights, stateOf, pools }: { label: string; hint?: ReactNode; value: string[]; onChange: (ids: string[]) => void; weights?: Record<string, string>; onWeights?: (weights: Record<string, string>) => void; stateOf?: (id: string) => State | undefined; pools: Pool[] }) {
-  const rest = pools.filter((p) => !value.includes(p.id)), nameOf = (id: string) => pools.find((p) => p.id === id)?.name ?? id;
+  const { query } = usePools(), rest = pools.filter((p) => !value.includes(p.id)), nameOf = (id: string) => pools.find((p) => p.id === id)?.name ?? id;
   const move = (at: number, by: number) => onChange(value.map((id, i) => (i === at ? value[at + by] : i === at + by ? value[at] : id)));
   return (
     <div className="field" role="group" aria-label={label}>
@@ -99,7 +99,7 @@ export function PoolPicker({ label, hint, value, onChange, weights, onWeights, s
             {rest.map((p) => <option key={p.id} value={p.id}>{p.name}{p.enabled === false ? ' (off)' : ''}</option>)}
           </select>
         )}
-        {!pools.length && <span className="hint">There is no pool yet.</span>}
+        {!pools.length && <span className="hint">{query.data ? 'There is no pool yet.' : query.error ? `Could not load the choices: ${query.error.message}` : 'Loading the pools.'}</span>}
       </div>
       {hint && <span className="hint">{hint}</span>}
     </div>

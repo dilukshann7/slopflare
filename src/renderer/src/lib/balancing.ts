@@ -196,32 +196,57 @@ export function balancerState(b: Balancer, stateOf: (pool: string) => State | un
 }
 /** Whether everybody gets the fallback pool, because no other one can be used. */
 export const onFallback = (b: Balancer, stateOf: (pool: string) => State | undefined) => !!b.fallback_pool && !poolsOf(b).some((id) => usable(stateOf(id)));
+/** The pools of one place in the world. Cloudflare looks for the data center, then for the country, the region and the main list. */
+export type PlaceKind = 'region_pools' | 'country_pools' | 'pop_pools';
+export interface PlaceNow {
+  /** Nothing for the main list, which counts for all other places. */
+  kind?: PlaceKind;
+  code: string;
+  pool?: string;
+  /** None of its own pools can be used. It gets the fallback pool then, and not the pools of another place. */
+  fallback: boolean;
+}
+/** With the steering by region, the pool that each place gets now: the first one of its list that can be used. */
+export function placesNow(b: Balancer, stateOf: (pool: string) => State | undefined): PlaceNow[] {
+  const own = (['region_pools', 'country_pools', 'pop_pools'] as const).flatMap((kind) => Object.entries(b[kind] ?? {}).map(([code, ids]) => ({ kind, code, ids })));
+  return [{ code: '', ids: b.default_pools ?? [] }, ...own].map(({ ids, ...place }) => {
+    const first = ids.find((id) => usable(stateOf(id)));
+    return { ...place, pool: first ?? b.fallback_pool, fallback: first === undefined };
+  });
+}
 /** The pools that get visitors now. With `off`, only the first healthy one. Without a healthy pool, the fallback pool. */
 export function servingPools(b: Balancer, stateOf: (pool: string) => State | undefined): string[] {
   const good = poolsOf(b).filter((id) => usable(stateOf(id)));
   if (!good.length) return b.fallback_pool ? [b.fallback_pool] : [];
   const steering = steeringOf(b);
   if (steering === 'off') return good.slice(0, 1);
+  if (steering === 'geo') return [...new Set(placesNow(b, stateOf).flatMap((p) => p.pool ?? []))];
   return WEIGHTED.has(steering) ? good.filter((id) => weightOf(b, id) > 0) : good;
 }
+/** Pool sets that are on. Cloudflare looks at them before everything else, and only its API can change them. */
+export const poolSets = (b: Balancer) => (b.pool_sets ?? []).filter((s) => s.disabled !== true);
 
 const partsOf = (b: Balancer, ids: string[]) => shares(ids.map((id) => ({ weight: weightOf(b, id) })), []);
 /** What a change means for visitors, in sentences. Says nothing that does not follow from the settings and the health of the pools. */
 export function balancerEffects(old: Balancer, change: Partial<Balancer>, stateOf: (pool: string) => State | undefined, nameOf: (pool: string) => string): string[] {
   const next = { ...old, ...change }, out: string[] = [], list = (ids: string[]) => listed(ids.map(nameOf));
   const steering = steeringOf(next), before = servingPools(old, stateOf), after = servingPools(next, stateOf), good = poolsOf(next).filter((id) => usable(stateOf(id)));
+  const same = (a: string[], b: string[]) => [...a].sort().join() === [...b].sort().join(), byPlace = steering === 'geo' && steeringOf(old) === 'geo';
   if (!poolsOf(next).length) out.push(`No pool is left, so everybody gets the fallback pool ${next.fallback_pool ? nameOf(next.fallback_pool) : ''}.`.replace(' .', '.'));
   else if (!good.length) out.push(`${poolsOf(next).length === 1 ? 'This pool is' : 'All of these pools are'} down or off now, so everybody gets the fallback pool${next.fallback_pool ? ` ${nameOf(next.fallback_pool)}` : ''}.`);
-  else if (after.join() !== before.join()) out.push(after.length === 1 ? `Visitors go to ${list(after)} from now on${before.length ? `, instead of ${list(before)}` : ''}.` : `Visitors are spread over ${list(after)} from now on${before.length ? `, instead of ${list(before)}` : ''}.`);
+  else if (byPlace) {
+    const [from, to] = [old, next].map((b) => placesNow(b, stateOf)), was = from[0], main = to[0], others = to.slice(1).filter((p) => p.fallback && p.pool !== from.find((x) => x.kind === p.kind && x.code === p.code)?.pool);
+    if (main.pool !== was.pool) out.push(`Visitors from all places without pools of their own ${main.fallback ? 'get the fallback pool' : 'go to'} ${main.pool ? nameOf(main.pool) : ''} from now on${was.pool ? `, instead of ${nameOf(was.pool)}` : ''}.`);
+    if (others.length && next.fallback_pool) out.push(`Visitors from places whose own pools are all down or off get the fallback pool ${nameOf(next.fallback_pool)} from now on.`);
+  } else if (!same(after, before)) out.push(after.length === 1 ? `Visitors go to ${list(after)} from now on${before.length ? `, instead of ${list(before)}` : ''}.` : `Visitors are spread over ${list(after)} from now on${before.length ? `, instead of ${list(before)}` : ''}.`);
   else if (WEIGHTED.has(steering) && steeringOf(old) === steering && partsOf(next, after).join() !== partsOf(old, after).join()) out.push(steering === 'random' ? `From now on, ${after.map((id, i) => `${nameOf(id)} gets ${Math.round(partsOf(next, after)[i]! * 100)}% of the visitors`).join(', ')}.` : `Cloudflare uses the new weights for ${list(after)} from now on.`);
   if (change.steering_policy !== undefined && steering === 'geo' && !some(next.region_pools) && !some(next.country_pools) && !some(next.pop_pools)) out.push('No region has pools of its own yet. Until you add some, visitors go to the pools of the main list in their order.');
   if (change.steering_policy !== undefined && steeringOf(old) === 'geo' && steering !== 'geo' && (some(next.region_pools) || some(next.country_pools))) out.push('The pools that you chose for regions stay saved, but are not used any more.');
   if (steering === 'dynamic_latency' && poolsOf(next).some((id) => stateOf(id) === 'unwatched')) out.push('Cloudflare cannot measure pools without a monitor.');
+  if (out.length && poolSets(next).length) out.push('For visitors that a pool set matches, nothing changes.');
   return out;
 }
 
-/** The pools of one place in the world, by the order in which Cloudflare looks: country, region, main list. */
-export type PlaceKind = 'region_pools' | 'country_pools' | 'pop_pools';
 export const withPlace = (places: Places | null | undefined, code: string, pools: string[]): Places => {
   const next = { ...places };
   if (pools.length) next[code] = pools; else delete next[code];

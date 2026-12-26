@@ -1,8 +1,9 @@
 import { CircleAlert, Gauge, Route, TriangleAlert } from 'lucide-react';
 import { graphql, useApi } from '../lib/api';
-import { onFallback, poolsOf, servingPools, shares, steeringOf, STEERING, upText, WEIGHTED, weightOf, type Balancer } from '../lib/balancing';
+import { onFallback, placesNow, poolSets, poolsOf, servingPools, shares, steeringOf, STEERING, upText, WEIGHTED, weightOf, type Balancer } from '../lib/balancing';
 import { compares, delta, deltaNote, ms } from '../lib/data-metrics';
 import { country, num } from '../lib/format';
+import { listed } from '../lib/members';
 import { course, pct, pointNames, pointNote, rangeOf, share, split, top, type Range, type RangeId } from '../lib/ranges';
 import { regionName } from '../lib/server-checks';
 import type { Zone } from '../lib/types';
@@ -17,19 +18,25 @@ import { Remarks } from './stores';
 /** The pools in the order in which they are used, how they are, and who gets the visitors. */
 export function BalancerNow({ balancer: b }: { balancer: Balancer }) {
   const { health, stateOf, nameOf, pools, query } = useBalancer(b, 60_000), steering = steeringOf(b), serving = servingPools(b, stateOf), used = poolsOf(b), known = used.every((id) => stateOf(id) !== undefined), on = b.enabled !== false && known && !!query.data;
-  const places = (id: string) => [...Object.entries(b.region_pools ?? {}).filter(([, ids]) => ids.includes(id)).map(([code]) => regionName(code)), ...Object.entries(b.country_pools ?? {}).filter(([, ids]) => ids.includes(id)).map(([code]) => country(code))];
+  const sets = poolSets(b).length, rules = (b.rules ?? []).filter((r) => !r.disabled).length, places = on && steering === 'geo' ? placesNow(b, stateOf) : [], inOrder = steering === 'off' || places.length === 1;
+  const placesOf = (id: string, fallback: boolean) => {
+    const names = places.filter((p) => p.pool === id && p.fallback === fallback).map((p) => (!p.kind ? 'all other places' : p.kind === 'country_pools' ? country(p.code) : p.kind === 'region_pools' ? regionName(p.code) : p.code)).sort((a, z) => Number(a === 'all other places') - Number(z === 'all other places'));
+    return names.length > 5 ? `${names.slice(0, 4).join(', ')} and ${names.length - 4} more` : listed(names);
+  };
   const weights = shares(used.map((id) => ({ weight: weightOf(b, id) })), used.map((id) => stateOf(id) ?? 'unknown')), empty = on && onFallback(b, stateOf);
+  const gets = (id: string) => on && serving.includes(id) && !empty && (steering !== 'geo' || !!placesOf(id, false));
   const about = (id: string, at: number) => {
-    if (on && serving.includes(id) && !empty) return steering === 'off' ? 'Gets all visitors now' : steering === 'geo' ? (places(id).length ? `For ${places(id).slice(0, 4).join(', ')}${places(id).length > 4 ? ` and ${places(id).length - 4} more` : ''}` : 'For all other places') : 'Gets a share of the visitors';
-    if (steering === 'off' && on && stateOf(id) !== 'down' && stateOf(id) !== 'off') return at === 0 ? 'First choice' : 'Takes over when the pools above are down';
-    return on && ['down', 'off'].includes(stateOf(id) ?? '') ? 'Gets nobody now' : steering === 'geo' && places(id).length ? `For ${places(id).slice(0, 4).join(', ')}` : '';
+    if (!on) return '';
+    if (gets(id)) return inOrder ? `Gets all ${sets || rules ? 'other ' : ''}visitors now` : steering === 'geo' ? `For ${placesOf(id, false)}` : 'Gets a share of the visitors';
+    if (['down', 'off'].includes(stateOf(id) ?? '')) return 'Gets nobody now';
+    return inOrder ? (at === 0 ? 'First choice' : 'Takes over when the pools above are down') : steering === 'geo' ? 'Takes over when the pools before it are down' : '';
   };
   const line = (id: string, i: number, fallback?: boolean) => {
-    const h = health.get(id)?.health, now = fallback ? empty : on && serving.includes(id) && !empty;
+    const h = health.get(id)?.health, lost = fallback && !empty ? placesOf(id, true) : '', now = fallback ? empty || !!lost : gets(id);
     return (
       <li key={`${id}${fallback ? ' fallback' : ''}`}>
         <span className="lb-place">{fallback ? '\u2013' : i + 1}</span>
-        <div>{pools.some((p) => p.id === id) ? <PoolLink id={id} name={nameOf(id)} /> : <span>{nameOf(id)}</span>}<p className={now ? 'lb-now' : undefined}>{fallback ? (empty ? 'Gets all visitors now, because no other pool is usable' : 'Only if no other pool is usable') : about(id, i)}</p></div>
+        <div>{pools.some((p) => p.id === id) ? <PoolLink id={id} name={nameOf(id)} /> : <span>{nameOf(id)}</span>}<p className={now ? 'lb-now' : undefined}>{!fallback ? about(id, i) : empty ? `Gets all ${sets || rules ? 'other ' : ''}visitors now, because no other pool is usable` : lost ? `For ${lost} now, because no pool there is usable` : 'Only if no other pool is usable'}</p></div>
         {WEIGHTED.has(steering) && !fallback ? <span className="lb-share" title={`Weight ${weightOf(b, id)}`}><span><i style={{ width: `${(weights[i] ?? 0) * 100}%` }} /></span>{pct(weights[i] === null ? null : weights[i]! * 100)}</span> : <span className="small muted">{h && upText(h)}</span>}
         <StateBadge state={h?.state} title={h && upText(h)} />
       </li>
@@ -39,7 +46,7 @@ export function BalancerNow({ balancer: b }: { balancer: Balancer }) {
     <Card title="Where visitors go now">
       {empty && <div className="mv-warn mv-bad domain-note"><TriangleAlert size={16} /><div>No pool of this load balancer is usable. Everybody gets the fallback pool{stateOf(b.fallback_pool!) === 'down' || stateOf(b.fallback_pool!) === 'off' ? `, which is ${stateOf(b.fallback_pool!)} as well. Visitors see an error` : ''}.</div></div>}
       {b.enabled === false && <div className="mv-warn domain-note"><TriangleAlert size={16} /><div>This load balancer is off. Visitors get the DNS record with the same name, if there is one.</div></div>}
-      <p className="zf-lead">{STEERING.find(([id]) => id === steering)?.[2] ?? steering}</p>
+      <p className="zf-lead">{STEERING.find(([id]) => id === steering)?.[2] ?? steering}{on && sets > 0 && ` Cloudflare looks at ${sets === 1 ? 'a pool set' : `${sets} pool sets`} first. The list below counts only for visitors that ${sets === 1 ? 'it does not match' : 'none of them matches'}.`}{on && rules > 0 && ` ${rules === 1 ? 'A rule treats' : `${rules} rules treat`} some requests differently.`}</p>
       <ul className="lb-pools">{used.map((id, i) => line(id, i))}{b.fallback_pool && line(b.fallback_pool, 0, true)}</ul>
     </Card>
   );

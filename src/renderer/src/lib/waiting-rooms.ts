@@ -106,11 +106,14 @@ export function eventProblem(f: EventForm, room: Room, others: RoomEvent[], now 
   if (!!f.total.trim() !== !!f.perMinute.trim()) return 'Enter both limits, or none of them. Cloudflare changes them only together.';
   return limitsProblem(f.total || String(room.total_active_users), f.perMinute || String(room.new_users_per_minute), f.session || String(room.session_duration ?? 5));
 }
-/** Empty fields are sent as null, which means that the waiting room's own value counts. */
-export const eventBody = (f: EventForm): Row => ({
-  name: f.name.trim(), description: f.note.trim(), event_start_time: fromLocal(f.start), event_end_time: fromLocal(f.end), prequeue_start_time: f.before ? fromLocal(f.before) : null, shuffle_at_event_start: !!f.before && f.shuffle,
-  queueing_method: f.method || null, total_active_users: f.total.trim() ? Number(f.total) : null, new_users_per_minute: f.perMinute.trim() ? Number(f.perMinute) : null, session_duration: f.session.trim() ? Number(f.session) : null,
-});
+/** Empty fields are sent as null, which means that the waiting room's own value counts. The form shows no seconds, so a time that it did not change stays as it was. */
+export const eventBody = (f: EventForm, old?: RoomEvent): Row => {
+  const time = (text: string, was?: string | null) => (was && text === toLocal(was) ? was : fromLocal(text));
+  return {
+    name: f.name.trim(), description: f.note.trim(), event_start_time: time(f.start, old?.event_start_time), event_end_time: time(f.end, old?.event_end_time), prequeue_start_time: f.before ? time(f.before, old?.prequeue_start_time) : null, shuffle_at_event_start: !!f.before && f.shuffle,
+    queueing_method: f.method || null, total_active_users: f.total.trim() ? Number(f.total) : null, new_users_per_minute: f.perMinute.trim() ? Number(f.perMinute) : null, session_duration: f.session.trim() ? Number(f.session) : null,
+  };
+};
 export const eventState = (e: RoomEvent, now = Date.now()): [badge: string, label: string] => {
   if (Date.parse(e.event_end_time) < now) return ['off', 'Over'];
   if (e.suspended) return ['off', 'Off'];

@@ -1,7 +1,7 @@
 import { Pencil, Plus, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { useAction } from '../lib/api';
-import { ruleText, sortRules, withRule, type BalancerRule } from '../lib/balancing';
+import { ruleText, sortRules, withRule, type Balancer, type BalancerRule } from '../lib/balancing';
 import { ask, Button, Card, Empty, Field, IconButton, Switch } from '../ui/kit';
 import { Choices } from '../ui/steps';
 import { useSaveBalancer, type BalancerProps } from './balancing-balancer';
@@ -11,15 +11,16 @@ import { Toggle } from './zone-ssl';
 
 /** Rules that treat some requests differently. Cloudflare keeps them as one list, which is always sent as a whole. */
 export function Rules(props: BalancerProps) {
-  const { balancer: b, nameOf } = props, { save, refresh } = useSaveBalancer(props), rules = b.rules ?? [], [open, setOpen] = useState<{ at: number | null }>();
-  const change = useAction(({ next }: { next: BalancerRule[]; done: string }) => save({ rules: next }), { success: (v) => v.done, refresh, needs: NEEDS });
+  const { balancer: b, nameOf } = props, { save, refresh } = useSaveBalancer(props), rules = b.rules ?? [], [open, show] = useState<{ at: number | null; balancer: Balancer }>(), setOpen = (at: number | null) => show({ at, balancer: b });
+  // The whole list is sent, and a rule is known only by its place, so a change belongs to the list that was on the screen.
+  const change = useAction(({ next, seen }: { next: BalancerRule[]; seen: Balancer; done: string }) => save({ rules: next }, seen), { success: (v) => v.done, refresh, needs: NEEDS });
   const nameFor = (r: BalancerRule, at: number) => r.name || `Rule ${at + 1}`;
   const toggle = async (rule: BalancerRule, at: number, on: boolean) => {
     const yes = await ask({ title: on ? `Use the rule ${nameFor(rule, at)}?` : `Stop using the rule ${nameFor(rule, at)}?`, body: on ? `${ruleText(rule, nameOf)}, for all requests that match it.` : 'Requests that it matched are treated like all others.', action: on ? 'Turn on rule' : 'Turn off rule', safe: on });
-    if (yes) change.mutate({ next: withRule(rules, at, { ...rule, disabled: !on }), done: on ? 'Rule turned on' : 'Rule turned off' });
+    if (yes) change.mutate({ next: withRule(rules, at, { ...rule, disabled: !on }), seen: b, done: on ? 'Rule turned on' : 'Rule turned off' });
   };
-  const remove = async (rule: BalancerRule, at: number) => { if (await ask({ title: `Delete the rule ${nameFor(rule, at)}?`, body: 'Requests that it matched are treated like all others.', action: 'Delete rule' })) change.mutate({ next: withRule(rules, at, null), done: 'Rule deleted' }); };
-  const add = <Button kind="primary" onClick={() => setOpen({ at: null })}><Plus size={15} /> Add rule</Button>;
+  const remove = async (rule: BalancerRule, at: number) => { if (await ask({ title: `Delete the rule ${nameFor(rule, at)}?`, body: 'Requests that it matched are treated like all others.', action: 'Delete rule' })) change.mutate({ next: withRule(rules, at, null), seen: b, done: 'Rule deleted' }); };
+  const add = <Button kind="primary" onClick={() => setOpen(null)}><Plus size={15} /> Add rule</Button>;
   return (
     <div className="stack">
       <Card title={<><h2>Rules</h2>{rules.length > 0 && <span className="count">{rules.length}</span>}</>} actions={rules.length > 0 && add}>
@@ -33,7 +34,7 @@ export function Rules(props: BalancerProps) {
                     <tr key={at}>
                       <td>{nameFor(rule, at)}</td><td>{rule.condition ? <span className="rule-when mono" title={rule.condition}>{rule.condition}</span> : 'Every request'}</td><td>{ruleText(rule, nameOf)}{rule.terminates && <div className="small muted">Later rules are left out</div>}</td>
                       <td><Switch label={`On: ${nameFor(rule, at)}`} checked={!rule.disabled} disabled={change.isPending} onChange={(on) => toggle(rule, at, on)} /></td>
-                      <td className="end"><IconButton label={`Edit ${nameFor(rule, at)}`} disabled={change.isPending} onClick={() => setOpen({ at })}><Pencil size={15} /></IconButton><IconButton danger label={`Delete ${nameFor(rule, at)}`} disabled={change.isPending} onClick={() => remove(rule, at)}><Trash2 size={15} /></IconButton></td>
+                      <td className="end"><IconButton label={`Edit ${nameFor(rule, at)}`} disabled={change.isPending} onClick={() => setOpen(at)}><Pencil size={15} /></IconButton><IconButton danger label={`Delete ${nameFor(rule, at)}`} disabled={change.isPending} onClick={() => remove(rule, at)}><Trash2 size={15} /></IconButton></td>
                     </tr>
                   ))}
                 </tbody>
@@ -43,7 +44,7 @@ export function Rules(props: BalancerProps) {
           </>
         )}
       </Card>
-      {open && <RuleDialog {...props} at={open.at} onClose={() => setOpen(undefined)} />}
+      {open && <RuleDialog {...props} {...open} onClose={() => show(undefined)} />}
     </div>
   );
 }

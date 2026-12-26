@@ -124,11 +124,12 @@ function Metrics({ zone, room, range: id }: { zone: Zone; room: Room; range: Ran
 
 type Part = 'limits' | 'order' | 'place' | 'page' | 'answer';
 function Settings({ zone, room, status }: { zone: Zone; room: Room; status?: RoomStatus }) {
-  const { key } = useResource(ROOMS, zone), path = roomPath(zone, room.id), refresh = [key, ['room-status', zone.id, room.id]], [open, setOpen] = useState<Part>(), save = (change: Partial<Room>) => patch(path, room, change, 'waiting room');
-  const change = useAction(({ next }: { next: Partial<Room>; done: string }) => save(next), { success: (v) => v.done, refresh, needs: NEEDS });
+  const { key } = useResource(ROOMS, zone), path = roomPath(zone, room.id), refresh = [key, ['room-status', zone.id, room.id]], [open, setOpen] = useState<{ part: Part; was: Room }>();
+  const change = useAction(({ next }: { next: Partial<Room>; done: string }) => patch(path, room, next, 'waiting room'), { success: (v) => v.done, refresh, needs: NEEDS });
   const remove = useAction(() => call({ method: 'DELETE', path }), { success: 'Waiting room deleted', refresh: [key], needs: NEEDS, onDone: () => leave(['zones', zone.id, 'balancing', ROOMS.id, room.id], 'zones', zone.id, 'balancing', ROOMS.id) });
-  const row = (title: string, text: string, part: Part, label: string) => <div className="setting"><div className="grow"><h3>{title}</h3><p className="break">{text}</p></div><Button onClick={() => setOpen(part)}><Pencil size={14} /> {label}</Button></div>;
-  const waiting = status?.estimated_queued_users ?? 0, form = { zone, room, status, save, refresh, onClose: () => setOpen(undefined) }, routes = room.additional_routes ?? [];
+  const row = (title: string, text: string, part: Part, label: string) => <div className="setting"><div className="grow"><h3>{title}</h3><p className="break">{text}</p></div><Button onClick={() => setOpen({ part, was: room })}><Pencil size={14} /> {label}</Button></div>;
+  // A form belongs to the room as it was when it opened.
+  const waiting = status?.estimated_queued_users ?? 0, was = open?.was ?? room, form = { zone, room: was, status, save: (next: Partial<Room>) => patch(path, was, next, 'waiting room'), refresh, onClose: () => setOpen(undefined) }, routes = room.additional_routes ?? [];
   return (
     <div className="stack">
       <Card>
@@ -149,11 +150,11 @@ function Settings({ zone, room, status }: { zone: Zone; room: Room; status?: Roo
         <div className="setting"><div className="grow"><h3>Delete this waiting room</h3><p>Its settings and events are deleted. Everybody who waits is let in at once.</p></div><Button kind="danger" busy={remove.isPending} onClick={async () => { if (await ask({ title: `Delete the waiting room ${room.name}?`, body: `Everybody who waits is let in at once${waiting ? `, which are about ${num(waiting)} visitors now` : ''}. Its planned events are deleted too.`, action: 'Delete waiting room', typeToConfirm: room.name.length <= 40 ? room.name : 'delete' })) remove.mutate(); }}><Trash2 size={14} /> Delete waiting room</Button></div>
       </Card>
       <p className="small muted">{room.created_on && <>Created {ago(room.created_on)}</>}{room.modified_on && <>, changed <span title={dateTime(room.modified_on)}>{ago(room.modified_on)}</span></>}</p>
-      {open === 'limits' && <LimitsDialog {...form} />}
-      {open === 'order' && <OrderDialog {...form} />}
-      {open === 'place' && <PagesDialog {...form} />}
-      {open === 'page' && <LookDialog {...form} />}
-      {open === 'answer' && <AnswerDialog {...form} />}
+      {open?.part === 'limits' && <LimitsDialog {...form} />}
+      {open?.part === 'order' && <OrderDialog {...form} />}
+      {open?.part === 'place' && <PagesDialog {...form} />}
+      {open?.part === 'page' && <LookDialog {...form} />}
+      {open?.part === 'answer' && <AnswerDialog {...form} />}
     </div>
   );
 }

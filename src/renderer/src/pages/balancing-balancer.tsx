@@ -39,7 +39,8 @@ export function useSaveBalancer({ zone, balancer, stateOf, nameOf }: Omit<Balanc
   const { key } = useResource(BALANCERS, zone), path = `/zones/${zone.id}/load_balancers/${enc(balancer.id)}`;
   return {
     path, refresh: [key, ['pool-users']],
-    save: (change: Partial<Balancer>) => patch(path, balancer, change, 'load balancer'),
+    /** `seen` is what the change was made from. A question may have stood in between, while the list was loaded again. */
+    save: (change: Partial<Balancer>, seen = balancer) => patch(path, seen, change, 'load balancer'),
     sure: async (change: Partial<Balancer>, title: string, action: string, always?: string) => {
       const effects = balancer.enabled === false ? [] : balancerEffects(balancer, change, stateOf, nameOf), said = [...(always ? [always] : []), ...effects];
       return !said.length || ask({ title, body: said.map((s, i) => <p key={i} style={i ? { marginTop: 10 } : undefined}>{s}</p>), action, safe: !effects.some((e) => /fallback pool/.test(e)) });
@@ -78,12 +79,13 @@ const SAMESITE: [string, string][] = [['Auto', 'Automatic'], ['Lax', 'Lax'], ['N
 const useOtherRecords = (zone: Zone, name: string) => useApi(['dns', zone.id, 'name', name], async () => (await getAll<DnsRecord>(`/zones/${zone.id}/dns_records`, { 'name.exact': ascii(name) }, 100)).filter((r) => ['A', 'AAAA', 'CNAME'].includes(r.type)));
 
 function Settings(props: BalancerProps) {
-  const { zone, balancer: b } = props, { save, path, refresh } = useSaveBalancer(props), [open, setOpen] = useState<Part>(), records = useOtherRecords(zone, b.name).data;
+  const { zone, balancer: b } = props, { save, path, refresh } = useSaveBalancer(props), [open, setOpen] = useState<{ part: Part; was: Balancer }>(), records = useOtherRecords(zone, b.name).data;
   const without = records === undefined ? 'Visitors get the DNS record with the same name instead. Without one, the hostname stops answering.' : records.length ? `Visitors get the DNS record ${records[0].type} ${records[0].content} instead.` : 'DNS has no other record with this name, so visitors can no longer open it.';
   const change = useAction(({ next }: { next: Partial<Balancer>; done: string }) => save(next), { success: (v) => v.done, refresh, needs: NEEDS });
   const remove = useAction(async () => { await fresh(path, b, { default_pools: 0 }, 'load balancer'); return call({ method: 'DELETE', path }); }, { success: 'Load balancer deleted', refresh, needs: NEEDS, onDone: () => leave(['zones', zone.id, 'balancing', BALANCERS.id, b.id], 'zones', zone.id, 'balancing', BALANCERS.id) });
-  const row = (title: string, text: string, part: Part, label: string) => <div className="setting"><div className="grow"><h3>{title}</h3><p className="break">{text}</p></div><Button onClick={() => setOpen(part)}><Pencil size={14} /> {label}</Button></div>;
-  const kind = b.session_affinity || 'none', across = !!b.adaptive_routing?.failover_across_pools, form = { ...props, onClose: () => setOpen(undefined) };
+  const row = (title: string, text: string, part: Part, label: string) => <div className="setting"><div className="grow"><h3>{title}</h3><p className="break">{text}</p></div><Button onClick={() => setOpen({ part, was: b })}><Pencil size={14} /> {label}</Button></div>;
+  // A form belongs to the load balancer as it was when it opened.
+  const kind = b.session_affinity || 'none', across = !!b.adaptive_routing?.failover_across_pools, form = { ...props, balancer: open?.was ?? b, onClose: () => setOpen(undefined) };
   return (
     <div className="stack">
       <Card>
@@ -105,11 +107,11 @@ function Settings(props: BalancerProps) {
         <div className="setting"><div className="grow"><h3>Delete this load balancer</h3><p>{without} The pools stay.</p></div><Button kind="danger" busy={remove.isPending} onClick={async () => { if (await ask({ title: `Delete the load balancer ${b.name}?`, body: `${without} Its pools stay, but its order, regions, weights and rules are lost.`, action: 'Delete load balancer', typeToConfirm: b.name })) remove.mutate(); }}><Trash2 size={14} /> Delete load balancer</Button></div>
       </Card>
       <p className="small muted">{b.created_on && <>Created {ago(b.created_on)}</>}{b.modified_on && <>, changed <span title={dateTime(b.modified_on)}>{ago(b.modified_on)}</span></>}</p>
-      {open === 'name' && <NameDialog {...form} />}
-      {open === 'proxy' && <ProxyDialog {...form} />}
-      {open === 'ttl' && <TtlDialog {...form} />}
-      {open === 'affinity' && <AffinityDialog {...form} />}
-      {open === 'place' && <PlaceDialog {...form} />}
+      {open?.part === 'name' && <NameDialog {...form} />}
+      {open?.part === 'proxy' && <ProxyDialog {...form} />}
+      {open?.part === 'ttl' && <TtlDialog {...form} />}
+      {open?.part === 'affinity' && <AffinityDialog {...form} />}
+      {open?.part === 'place' && <PlaceDialog {...form} />}
     </div>
   );
 }
@@ -205,8 +207,8 @@ function BalancerDialog({ zone, onClose }: { zone: Zone; onClose: () => void }) 
     if (result?.id) openBalancer(zone, result.id);
   };
   const sure = async () => {
-    const records = (await getAll<DnsRecord>(`/zones/${zone.id}/dns_records`, { 'name.exact': host }, 100).catch(() => [])).filter((r) => ['A', 'AAAA', 'CNAME'].includes(r.type)), bad = ids.every((id) => ['down', 'off'].includes(stateOf(id) ?? ''));
-    return ask({ title: `Send visitors of ${host} to these pools?`, body: <><p>{records.length ? `It takes the place of the DNS record ${records.map((r) => `${r.type} ${r.content}`).join(', ')}, which stays but is not used any more.` : 'The hostname works a moment after this.'}</p>{bad && <p style={{ marginTop: 10 }}>None of the pools is healthy now, so visitors get the fallback pool.</p>}<p style={{ marginTop: 10 }}>Load balancing is a paid extra. Cloudflare bills the servers in your pools and the requests above the free amount.</p></>, action: 'Add load balancer', safe: !bad });
+    const records = await getAll<DnsRecord>(`/zones/${zone.id}/dns_records`, { 'name.exact': host }, 100).then((all) => all.filter((r) => ['A', 'AAAA', 'CNAME'].includes(r.type)), () => undefined), bad = ids.every((id) => ['down', 'off'].includes(stateOf(id) ?? ''));
+    return ask({ title: `Send visitors of ${host} to these pools?`, body: <><p>{!records ? 'The app could not look into your DNS. If there is a record with this name, the load balancer takes its place, and its visitors go to these pools.' : records.length ? `It takes the place of the DNS record ${records.map((r) => `${r.type} ${r.content}`).join(', ')}, which stays but is not used any more.` : 'The hostname works a moment after this.'}</p>{bad && <p style={{ marginTop: 10 }}>None of the pools is healthy now, so visitors get the fallback pool.</p>}<p style={{ marginTop: 10 }}>Load balancing is a paid extra. Cloudflare bills the servers in your pools and the requests above the free amount.</p></>, action: 'Add load balancer', safe: !bad });
   };
   return (
     <ChangeDialog title="Add load balancer" action="Add load balancer" success="Load balancer added" needs={NEEDS} refresh={[key, ['pool-users']]} onClose={onClose} problem={() => hostProblem(host, zone) ?? (taken ? `There is a load balancer for ${host} already.` : ids.length ? null : 'Choose at least one pool.')} sure={sure} send={make}>

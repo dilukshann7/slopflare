@@ -60,7 +60,7 @@ function EventDialog({ path, room, event, others, refresh, onClose }: { path: st
   return (
     <ChangeDialog wide title={event ? `Edit ${event.name}` : 'Plan event'} action={event ? 'Save event' : 'Plan event'} success={event ? 'Event saved' : 'Event planned'} needs={NEEDS} refresh={refresh} onClose={onClose} problem={() => eventProblem(f, room, others)} same={() => !!event && JSON.stringify(f) === JSON.stringify(start)}
       sure={async () => !running || event?.suspended || ask({ title: 'Change a running event?', body: 'The new settings count within a minute, also for the visitors who wait now.', action: 'Save event' })}
-      send={() => (event ? patch(`${path}/${enc(event.id)}`, event, eventBody(f), 'event') : call({ method: 'POST', path, body: eventBody(f) }))}>
+      send={() => (event ? patch(`${path}/${enc(event.id)}`, event, eventBody(f, event), 'event') : call({ method: 'POST', path, body: eventBody(f) }))}>
       <div className="mv-pair">
         <Field label="Name" hint="Letters, numbers, hyphens and underscores."><input value={f.name} spellCheck={false} placeholder="spring_sale" onChange={(e) => set({ name: e.target.value })} /></Field>
         <Field label="Note (optional)"><input value={f.note} onChange={(e) => set({ note: e.target.value })} /></Field>

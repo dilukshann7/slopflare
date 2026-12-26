@@ -1,6 +1,9 @@
-import { describe, expect, it } from 'vitest';
-import { affinityLimits, affinityProblem, balancerEffects, balancerState, eventText, onFallback, poolEffect, poolHealth, poolsOf, readHealth, readServers, ruleText, serverForm, serverHealth, serverOf, serverProblem, servingPools, shares, sortRules, steeringOf, toSend, upText, weekOf, withPlace, withRule, type Balancer, type Origin, type Pool, type State } from '../../src/renderer/src/lib/balancing';
+import { describe, expect, it, vi } from 'vitest';
+import { affinityLimits, affinityProblem, balancerEffects, balancerState, eventText, onFallback, placesNow, poolEffect, poolHealth, poolsOf, readHealth, readServers, ruleText, serverForm, serverHealth, serverOf, serverProblem, servingPools, shares, sortRules, steeringOf, toSend, upText, weekOf, withPlace, withRule, type Balancer, type Origin, type Pool, type State } from '../../src/renderer/src/lib/balancing';
+import { differences } from '../../src/renderer/src/lib/careful';
 import { checkProblem, goodText, healthBody, healthForm, monitorBody, monitorForm, newMonitor, readHeaders, readTime, reasonOf, regionName, requestText, seconds, showHeaders, type HealthCheck, type Monitor } from '../../src/renderer/src/lib/server-checks';
+
+vi.hoisted(() => vi.stubGlobal('window', {}));
 
 const origins: Origin[] = [{ name: 'a', address: '203.0.113.1', enabled: true, weight: 1 }, { name: 'b', address: '203.0.113.2', enabled: true, weight: 0.5 }, { name: 'c', address: '203.0.113.3', enabled: false, weight: 1 }];
 const pool = (extra: Partial<Pool> = {}): Pool => ({ id: 'p', name: 'europe', enabled: true, monitor: 'm', minimum_origins: 1, origins, ...extra });
@@ -83,6 +86,12 @@ describe('where visitors go', () => {
     expect(poolsOf(b)).toEqual(['b', 'c', 'a']);
     expect(poolsOf({ ...b, steering_policy: 'random' })).toEqual(['b']);
   });
+  it('is one pool for each region, and the fallback pool where none is usable', () => {
+    const b = lb({ steering_policy: 'geo', default_pools: ['a', 'b', 'c'], region_pools: { WEU: ['c', 'b'] }, country_pools: { DE: ['a'] } });
+    expect(placesNow(b, stateOf)).toEqual([{ code: '', pool: 'b', fallback: false }, { kind: 'region_pools', code: 'WEU', pool: 'c', fallback: false }, { kind: 'country_pools', code: 'DE', pool: 'd', fallback: true }]);
+    expect(servingPools(b, stateOf)).toEqual(['b', 'c', 'd']);
+    expect(servingPools(lb({ steering_policy: 'geo' }), stateOf)).toEqual(['b']);
+  });
   it('makes a balancer as healthy as its pools', () => {
     expect(balancerState(lb(), stateOf)).toBe('degraded');
     expect(balancerState(lb({ default_pools: ['b', 'c'] }), stateOf)).toBe('healthy');
@@ -103,6 +112,20 @@ describe('where visitors go', () => {
     expect(balancerEffects(lb(), { steering_policy: 'geo' }, stateOf, name).at(-1)).toMatch(/No region has pools of its own yet/);
     expect(balancerEffects(lb({ steering_policy: 'geo', region_pools: { WEU: ['c'] } }), { steering_policy: 'random' }, stateOf, name).join(' ')).toMatch(/stay saved, but are not used/);
     expect(balancerEffects(lb({ default_pools: ['b', 'd'] }), { steering_policy: 'dynamic_latency' }, stateOf, name).at(-1)).toBe('Cloudflare cannot measure pools without a monitor.');
+  });
+  it('is not told if nothing moves', () => {
+    for (const steering_policy of ['random', 'dynamic_latency', 'proximity', 'least_connections']) expect(balancerEffects(lb({ steering_policy }), { default_pools: ['c', 'b', 'a'] }, stateOf, name)).toEqual([]);
+    // Without regions, the first pool still gets everybody.
+    expect(balancerEffects(lb(), { steering_policy: 'geo' }, stateOf, name)).toEqual([expect.stringMatching(/^No region has pools of its own yet/)]);
+    expect(balancerEffects(lb({ steering_policy: 'geo', region_pools: { WEU: ['c'] } }), { default_pools: ['b', 'c'] }, stateOf, name)).toEqual([]);
+  });
+  it('says with regions whom a change is about', () => {
+    const b = lb({ steering_policy: 'geo', default_pools: ['b', 'c'], region_pools: { WEU: ['c'] }, country_pools: { DE: ['a'] } });
+    expect(balancerEffects(b, { default_pools: ['c', 'b'] }, stateOf, name)).toEqual(['Visitors from all places without pools of their own go to C from now on, instead of B.']);
+    expect(balancerEffects(b, { default_pools: ['a'] }, stateOf, name)).toEqual(['Visitors from all places without pools of their own get the fallback pool D from now on, instead of B.']);
+    expect(balancerEffects(b, { fallback_pool: 'b' }, stateOf, name)).toEqual(['Visitors from places whose own pools are all down or off get the fallback pool B from now on.']);
+    expect(balancerEffects(lb({ pool_sets: [{ name: 'all' }] }), { default_pools: ['c'] }, stateOf, name)).toEqual(['Visitors go to C from now on, instead of B.', 'For visitors that a pool set matches, nothing changes.']);
+    expect(balancerEffects(lb({ pool_sets: [{ name: 'all', disabled: true }] }), { default_pools: ['c'] }, stateOf, name)).toHaveLength(1);
   });
   it('changes one place and keeps the others', () => {
     expect(withPlace({ WEU: ['a'], OC: ['b'] }, 'WEU', ['c', 'a'])).toEqual({ WEU: ['c', 'a'], OC: ['b'] });
@@ -149,6 +172,13 @@ describe('how servers are tested', () => {
   it('leaves out what a new monitor has anyway', () => {
     expect(Object.keys(newMonitor(monitorForm()))).toEqual(['description', 'type', 'interval', 'timeout', 'retries', 'method', 'path', 'expected_codes', 'header', 'follow_redirects', 'allow_insecure']);
     expect(newMonitor({ ...monitorForm(), type: 'tcp', port: '5432' })).toEqual({ description: '', type: 'tcp', port: 5432, interval: 60, timeout: 5, retries: 2 });
+  });
+  it('has a method that fits its type, also after the type was changed', () => {
+    const tcp = monitorForm({ id: 't', type: 'tcp', method: 'connection_established', port: 5432 });
+    expect(differences(monitorBody(tcp), monitorBody({ ...tcp, type: 'https', port: '' }))).toMatchObject({ type: 'https', method: 'GET' });
+    expect(differences(monitorBody(monitorForm(monitor)), monitorBody({ ...monitorForm(monitor), type: 'tcp', port: '22' }))).toEqual({ type: 'tcp', port: 22, method: 'connection_established' });
+    expect(differences(monitorBody(tcp), monitorBody({ ...tcp, port: '22' }))).toEqual({ port: 22 });
+    expect(monitorForm({ id: 'h', method: 'HEAD' }).method).toBe('HEAD');
   });
   it('keeps what the form of a health check does not know', () => {
     const check = { id: 'h', name: 'web', address: 'origin.example.com', type: 'HTTPS', check_regions: ['WEU'], http_config: { method: 'HEAD', path: '/up', port: 443, expected_codes: ['200', '2xx'], extra: 1 } } as unknown as HealthCheck;

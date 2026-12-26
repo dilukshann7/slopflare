@@ -17,14 +17,14 @@ const placeName = (kind: PlaceKind, code: string) => (kind === 'country_pools' ?
 
 /** Which pools are used, in which order, and where. */
 export function Steering(props: BalancerProps) {
-  const { balancer: b, pools, stateOf, nameOf } = props, { save, refresh } = useSaveBalancer(props), [open, setOpen] = useState<Open>(), steering = steeringOf(b), main = b.default_pools ?? [], weighted = WEIGHTED.has(steering);
+  const { balancer: b, pools, stateOf, nameOf } = props, { save, refresh } = useSaveBalancer(props), [open, show] = useState<Open & { was: Balancer }>(), setOpen = (next: Open) => show({ ...next, was: b }), steering = steeringOf(b), main = b.default_pools ?? [], weighted = WEIGHTED.has(steering);
   const places = KINDS.flatMap(([kind, label]) => Object.entries(b[kind] ?? {}).map(([code, ids]) => ({ kind, label, code, ids })));
-  const change = useAction(({ next }: { next: Partial<Balancer>; done: string }) => save(next), { success: (v) => v.done, refresh, needs: NEEDS });
+  const change = useAction(({ next, seen }: { next: Partial<Balancer>; seen: Balancer; done: string }) => save(next, seen), { success: (v) => v.done, refresh, needs: NEEDS });
   const drop = async ({ kind, code }: { kind: PlaceKind; code: string }) => {
     const next = { [kind]: withPlace(b[kind], code, []) }, name = placeName(kind, code);
-    if (await ask({ title: `Remove the pools for ${name}?`, body: `Visitors from there get the pools of ${kind === 'country_pools' ? 'their region, or of ' : ''}the main list from then on.`, action: 'Remove' })) change.mutate({ next, done: `${name} uses the other pools` });
+    if (await ask({ title: `Remove the pools for ${name}?`, body: `Visitors from there get the pools of ${kind === 'country_pools' ? 'their region, or of ' : ''}the main list from then on.`, action: 'Remove' })) change.mutate({ next, seen: b, done: `${name} uses the other pools` });
   };
-  const missing = steering === 'proximity' ? main.filter((id) => pools.some((p) => p.id === id && p.latitude == null)) : [], blind = steering === 'dynamic_latency' ? main.filter((id) => stateOf(id) === 'unwatched') : [], form = { ...props, onClose: () => setOpen(undefined) };
+  const missing = steering === 'proximity' ? main.filter((id) => pools.some((p) => p.id === id && p.latitude == null)) : [], blind = steering === 'dynamic_latency' ? main.filter((id) => stateOf(id) === 'unwatched') : [], form = { ...props, balancer: open?.was ?? b, onClose: () => show(undefined) };
   const list = (ids: string[]) => ids.length ? <span className="row wrap" style={{ gap: '2px 12px' }}>{ids.map((id, i) => <span key={id} className="row" style={{ gap: 6 }}><span className="faint">{i + 1}</span><PoolLink id={id} name={nameOf(id)} /></span>)}</span> : <span className="faint">None</span>;
   return (
     <div className="stack">

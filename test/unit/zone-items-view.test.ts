@@ -10,6 +10,7 @@ import { startMock, TOKEN } from '../mock/server.mjs';
 const at = vi.hoisted(() => ({ route: ['home'] }));
 vi.mock('../../src/renderer/src/lib/route', () => ({ useRoute: () => at.route, go: () => {} }));
 
+type Row = Record<string, unknown>;
 type Mock = Awaited<ReturnType<typeof startMock>>;
 let mock: Mock, draw: (...route: string[]) => Promise<string>;
 const seed = (list: string, name: string) => (SEEDS as unknown as Record<string, { id: string; name?: string; hostname?: string; description?: string }[]>)[list].find((r) => r.name === name || r.hostname === name || r.description === name)!.id;
@@ -94,12 +95,26 @@ describe('a load balancer', () => {
   });
   it('says first where visitors go now, and why', async () => {
     const words = await lb('shop.example.com');
-    expect(words).toMatch(/1 oregon Gets nobody now 0 of 2 servers up Down 2 europe Gets all visitors now 1 of 2 servers up Degraded 3 north-america Takes over when the pools above are down/);
+    expect(words).toMatch(/1 oregon Gets nobody now 0 of 2 servers up Down 2 europe Gets all other visitors now 1 of 2 servers up Degraded 3 north-america Takes over when the pools above are down/);
+    // One of its two rules is on.
+    expect(words).toContain('A rule treats some requests differently.');
     expect(words).toContain('Only if no other pool is usable');
     expect(words).toMatch(/Requests by pool.*Sent to a pool that was down.*Requests by server.*fra-1.*Requests by region.*Western Europe.*Time to each pool, by region/);
     expect(words).toContain('No healthy origins');
   });
   it('shows weights as shares', async () => expect(await lb('app.example.com')).toMatch(/europe Gets a share of the visitors 75%.*north-america Gets a share of the visitors 25%/));
+  it('says for each region which pool it gets now', async () => {
+    const words = await lb('api.example.com');
+    expect(words).toMatch(/1 north-america For Eastern North America and all other places .*2 europe For Western Europe /);
+    expect(words).not.toContain('pool set');
+  });
+  it('knows that pool sets come first, and that one pool gets everybody without regions', async () => {
+    const id = seed('balancing/balancers', 'api.example.com'), b = mock.db.products.get('load_balancers')?.find((r: Row) => r.id === id) as Row, old = { ...b };
+    Object.assign(b, { region_pools: {}, pool_sets: [{ name: 'west', match: { topology: { regions: ['WNAM'] } }, overrides: {} }, { name: 'old', disabled: true }] });
+    const words = await lb('api.example.com');
+    Object.assign(b, { pool_sets: undefined }, old);
+    expect(words).toMatch(/Cloudflare looks at a pool set first\. The list below counts only for visitors that it does not match\. 1 north-america Gets all other visitors now .*2 europe Takes over when the pools above are down/);
+  });
   it('has the pools of each region', async () => {
     const words = await lb('api.example.com', 'steering');
     for (const part of ['By region', 'Pools for all other places', 'Western Europe Region 1 europe', 'Eastern North America Region 1 north-america', 'Add region or country']) expect(words).toContain(part);

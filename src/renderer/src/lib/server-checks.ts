@@ -100,9 +100,9 @@ export function readHeaders(text: string): Record<string, string[]> | string {
 }
 
 const text = (n: number | null | undefined, otherwise = '') => (n === undefined || n === null ? otherwise : String(n));
-/** Without a number of checks in a row, the first one counts. */
+/** Without a number of checks in a row, the first one counts. The method of other checks is no HTTP method. */
 export const monitorForm = (m?: Monitor): CheckForm => ({
-  name: m?.description ?? '', note: '', address: '', type: m?.type ?? 'https', method: m?.method || 'GET', path: m?.path || '/', port: m?.port ? String(m.port) : '', codes: m ? (m.expected_codes ?? '') : '200', body: m?.expected_body ?? '', headers: showHeaders(m?.header), follow: !!m?.follow_redirects, insecure: !!m?.allow_insecure,
+  name: m?.description ?? '', note: '', address: '', type: m?.type ?? 'https', method: (isWeb(m?.type ?? 'http') && m?.method) || 'GET', path: m?.path || '/', port: m?.port ? String(m.port) : '', codes: m ? (m.expected_codes ?? '') : '200', body: m?.expected_body ?? '', headers: showHeaders(m?.header), follow: !!m?.follow_redirects, insecure: !!m?.allow_insecure,
   zone: m?.probe_zone ?? '', interval: text(m?.interval, '60'), timeout: text(m?.timeout, '5'), retries: text(m?.retries, '2'), down: String(m?.consecutive_down || 1), up: String(m?.consecutive_up || 1), regions: [],
 });
 export function healthForm(h?: HealthCheck): CheckForm {
@@ -131,22 +131,24 @@ export function checkProblem(f: CheckForm, kind: 'monitor' | 'health', old?: str
   return whole(f.interval, 'The time between checks', 1, 3600) ?? whole(f.timeout, 'The time to wait', 1, 3600) ?? whole(f.retries, 'Retries', 0, 100) ?? whole(f.down, 'Failed checks', 0, 100) ?? whole(f.up, 'Good checks', 0, 100);
 }
 
+/** The one method of TCP checks. A monitor that was HTTP before still has GET. */
+const TCP_METHOD = 'connection_established';
 /** What a monitor is after the form. Everything else that it has is not part of the form and has to stay. */
 export function monitorBody(f: CheckForm): Row {
   const web = isWeb(f.type), headers = readHeaders(f.headers);
   return {
     description: f.name.trim(), type: f.type, port: f.port.trim() ? Number(f.port) : null, interval: Number(f.interval), timeout: Number(f.timeout), retries: Number(f.retries), consecutive_down: Number(f.down), consecutive_up: Number(f.up),
-    ...(web ? { method: f.method.trim() || 'GET', path: f.path.trim(), expected_codes: f.codes.split(/[\s,]+/).filter(Boolean).join(','), expected_body: f.body, header: typeof headers === 'string' ? {} : headers, follow_redirects: f.follow, allow_insecure: f.type === 'https' && f.insecure, probe_zone: f.zone.trim() } : {}),
+    ...(web ? { method: f.method.trim() || 'GET', path: f.path.trim(), expected_codes: f.codes.split(/[\s,]+/).filter(Boolean).join(','), expected_body: f.body, header: typeof headers === 'string' ? {} : headers, follow_redirects: f.follow, allow_insecure: f.type === 'https' && f.insecure, probe_zone: f.zone.trim() } : f.type === 'tcp' ? { method: TCP_METHOD } : {}),
   };
 }
 /** Leaves out what a new monitor has anyway. Cloudflare refuses an empty port. */
-export const newMonitor = (f: CheckForm): Row => Object.fromEntries(Object.entries(monitorBody(f)).filter(([k, v]) => v !== null && !(k.startsWith('consecutive') && v === 1) && !(['expected_body', 'probe_zone'].includes(k) && !v)));
+export const newMonitor = (f: CheckForm): Row => Object.fromEntries(Object.entries(monitorBody(f)).filter(([k, v]) => v !== null && v !== TCP_METHOD && !(k.startsWith('consecutive') && v === 1) && !(['expected_body', 'probe_zone'].includes(k) && !v)));
 
 export function healthBody(f: CheckForm, old?: HealthCheck): Row {
   const web = isWeb(f.type), headers = readHeaders(f.headers), port = f.port.trim() ? Number(f.port) : undefined;
   return {
     name: f.name.trim(), description: f.note.trim(), address: f.address.trim(), type: f.type.toUpperCase(), check_regions: f.regions.length ? f.regions : null, interval: Number(f.interval), timeout: Number(f.timeout), retries: Number(f.retries), consecutive_fails: Number(f.down), consecutive_successes: Number(f.up),
-    ...(web ? { http_config: { ...old?.http_config, method: f.method, path: f.path.trim(), port: port ?? (f.type === 'https' ? 443 : 80), expected_codes: f.codes.split(/[\s,]+/).filter(Boolean), expected_body: f.body, header: typeof headers === 'string' ? {} : headers, follow_redirects: f.follow, allow_insecure: f.type === 'https' && f.insecure } } : { tcp_config: { method: 'connection_established', ...old?.tcp_config, port } }),
+    ...(web ? { http_config: { ...old?.http_config, method: f.method, path: f.path.trim(), port: port ?? (f.type === 'https' ? 443 : 80), expected_codes: f.codes.split(/[\s,]+/).filter(Boolean), expected_body: f.body, header: typeof headers === 'string' ? {} : headers, follow_redirects: f.follow, allow_insecure: f.type === 'https' && f.insecure } } : { tcp_config: { method: TCP_METHOD, ...old?.tcp_config, port } }),
   };
 }
 
@@ -159,6 +161,8 @@ export function requestText(f: CheckForm, server = f.address.trim() || 'server')
   const usual = f.type === 'https' ? '443' : '80';
   return `${f.method || 'GET'} ${f.type}://${server.includes(':') ? `[${server}]` : server}${f.port && f.port !== usual ? `:${f.port}` : ''}${f.path}`;
 }
+/** What a monitor is called everywhere. Without a name, by what it sends. */
+export const monitorName = (m: Monitor) => m.description || requestText(monitorForm(m), 'server');
 /** When a server counts as healthy. */
 export function goodText(f: CheckForm): string {
   const wait = `within ${f.timeout} ${f.timeout === '1' ? 'second' : 'seconds'}`;

@@ -2,7 +2,7 @@ import { HeartPulse, Pencil, Plus, Timer, Trash2, TriangleAlert } from 'lucide-r
 import { useState } from 'react';
 import { ZONE } from '../data/resources';
 import { call, enc, graphql, useAction, useApi } from '../lib/api';
-import { differences, patch } from '../lib/careful';
+import { differences, patch, useOpened } from '../lib/careful';
 import { ms } from '../lib/data-metrics';
 import { ago, dash, dateTime, num } from '../lib/format';
 import { leave } from '../lib/leave';
@@ -218,8 +218,8 @@ function Settings({ zone, check }: { zone: Zone; check: HealthCheck }) {
   );
 }
 
-function CheckDialog({ zone, check, onClose }: { zone: Zone; check?: HealthCheck; onClose: () => void }) {
-  const { key } = useResource(CHECKS, zone), [start] = useState(() => healthForm(check)), [form, setForm] = useState(start), change = check ? differences(healthBody(start, check), healthBody(form, check)) : {};
+function CheckDialog({ zone, check: now, onClose }: { zone: Zone; check?: HealthCheck; onClose: () => void }) {
+  const check = useOpened(now), { key } = useResource(CHECKS, zone), [start] = useState(() => healthForm(check)), [form, setForm] = useState(start), change = check ? differences(healthBody(start, check), healthBody(form, check)) : {};
   return (
     <ChangeDialog
       wide title={check ? `Change ${check.name}` : 'Add health check'} action={check ? 'Save health check' : 'Add health check'} success={check ? 'Health check saved' : 'Health check added'} needs={NEEDS} refresh={[key]} onClose={onClose} problem={() => checkProblem(form, 'health', check?.name)} same={check && (() => !Object.keys(change).length)}
