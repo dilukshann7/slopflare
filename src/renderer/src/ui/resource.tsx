@@ -5,6 +5,7 @@ import type { ApiRequest } from '../../../shared/types';
 import { useAccount } from '../lib/account';
 import { bridge, call, CfError, copy, useAction, useApi } from '../lib/api';
 import { ago, bytes, dash, dateTime, num } from '../lib/format';
+import { useKept } from '../lib/kept';
 import { useLeaveGuard } from '../lib/leave';
 import { usePins, type Pin } from '../lib/pins';
 import { changedSince, createBody, dropPath, editBody, fillPath, formProblem, getPath, revealed, sendsBack, toCsv, toForm, toggleBody, toggleWarning, visible, type Action, type Column, type Field as FieldDef, type Form, type Resource, type Row, type Source, type Write } from '../lib/resource';
@@ -321,7 +322,7 @@ export function FormDialog({ title, note, action, fields, row, mode, body, confi
       onSubmit={submit}
       footer={
         <>
-          {json && <Button className="left" onClick={() => (text === null ? toJson() : setText(null))}>{text === null ? 'Edit as JSON' : 'Back to the form'}</Button>}
+          {json && <Button className="left" onClick={() => { if (text === null) return toJson(); setText(null); setError(''); }}>{text === null ? 'Edit as JSON' : 'Back to the form'}</Button>}
           <Button disabled={busy} onClick={onClose}>Cancel</Button>
           <Button type="submit" kind="primary" busy={busy}>{action}</Button>
         </>
@@ -401,7 +402,7 @@ export interface MoreColumn { label: string; cell: ComponentType<{ row: Row }>; 
 export function ResourceCard({ def, zone, parent, place, onOpen = place && ((id) => go(...place, id)), toolbar, more, refresh = [] }: { def: Resource; zone?: Zone; parent?: Row; /** The address of the page that each item has, without the item. */ place?: string[]; /** For items that open in another way. */ onOpen?: (key: string) => void; toolbar?: ReactNode; /** Numbers beside the columns of the definition. */ more?: MoreColumn[]; /** What else a change here makes old. */ refresh?: QueryKey[] }) {
   const account = useAccount();
   const { key, resolve, query, reload } = useResource(def, zone);
-  const [text, setText] = useState('');
+  const [text, setText] = useKept(['filter', ...key], '');
   const [limit, setLimit] = useState(PAGE);
   const [dialog, setDialog] = useState<Opened | null>(null);
   const [reveal, setReveal] = useState<{ id: number; title: string; values: Revealed[] } | null>(null);
@@ -417,7 +418,8 @@ export function ResourceCard({ def, zone, parent, place, onOpen = place && ((id)
     ...(body === undefined ? {} : write.form ? { form: Object.fromEntries(Object.entries(body as Row).map(([k, v]) => [k, String(v)])) } : { body }),
   });
   const run = useAction(async ({ req, write, title }: Job) => {
-    const res = await call(await req());
+    const res = await call(await req()), problem = write?.failed?.(res.result);
+    if (problem) throw new Error(problem);
     const values = write ? revealed(res.result, write) : [];
     if (values.length) setReveal((old) => ({ id: (old?.id ?? 0) + 1, title: title ?? '', values }));
   }, {
@@ -482,7 +484,7 @@ export function ResourceCard({ def, zone, parent, place, onOpen = place && ((id)
   const texts = useMemo(() => (filtering ? rows?.map((r) => JSON.stringify(r).toLowerCase()) : undefined), [rows, filtering]);
   const shown = useMemo(() => (texts ? rows!.filter((_, i) => texts[i].includes(words)) : (rows ?? [])), [rows, texts, words]);
   const filter = (value: string) => {
-    setText(value);
+    setText(() => value);
     setLimit(PAGE);
   };
   useEffect(() => {

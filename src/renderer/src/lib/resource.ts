@@ -74,6 +74,8 @@ export interface Write {
   form?: boolean;
   /** Values that Cloudflare shows only once. The last one is the secret, those before it belong to it. With a file name, the value can also be saved to a file. */
   reveal?: [path: string, label: string, fileName?: string][];
+  /** Why it did not work, for an answer that says so although it is no error. */
+  failed?: (result: any) => string | undefined;
 }
 
 /** What has to be shown once from an answer. Nothing if the secret is missing or hidden behind stars, because Cloudflare repeats the rest every time. */
@@ -229,6 +231,9 @@ function encode(field: Field, value: Form[string], old: unknown): unknown {
   return out !== undefined && field.to ? field.to(out as never, old) : out;
 }
 
+/** The label in a sentence. One that can stand for several things is marked as a name, because "Hostnames is required" is no English. */
+const named = ({ label, type }: Field) => (type === 'lines' || type === 'checks' || /^\w+s\b/.test(label) ? `\u201c${label}\u201d` : label);
+
 /** The first problem with the entered values, or null. A field that was already empty in `row` may stay empty, because Cloudflare allows more than new items need. */
 export function formProblem(fields: Field[], form: Form, mode: 'create' | 'edit', row?: Row): string | null {
   const before = mode === 'edit' && row ? toForm(fields, row) : undefined;
@@ -238,7 +243,7 @@ export function formProblem(fields: Field[], form: Form, mode: 'create' | 'edit'
     if (value === null || f.type === 'switch') continue;
     const empty = Array.isArray(value) ? !value.length : !String(value).trim();
     // Cloudflare never returns secrets, so an empty one means "unchanged" when editing.
-    if (empty && !f.optional && !wasEmpty.has(f) && !(mode === 'edit' && f.type === 'secret')) return `${f.label} is required.`;
+    if (empty && !f.optional && !wasEmpty.has(f) && !(mode === 'edit' && f.type === 'secret')) return `${named(f)} is required.`;
     if (!empty && f.type === 'number' && !Number.isFinite(Number(value))) return `${f.label} must be a number.`;
     if (!empty && f.type === 'json') {
       try {

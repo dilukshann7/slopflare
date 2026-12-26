@@ -85,9 +85,13 @@ describe('visible and formProblem', () => {
     expect(problem({}, 'edit')).toBeNull();
   });
   it.each([
-    [{ name: '  ' }, 'name is required.'], [{ list: [] }, 'list is required.'], [{ kind: '' }, 'kind is required.'], [{ name: 'web' }, 'path is required.'],
+    [{ name: '  ' }, 'name is required.'], [{ list: [] }, '“list” is required.'], [{ kind: '' }, 'kind is required.'], [{ name: 'web' }, 'path is required.'],
     [{ size: '12px' }, 'size must be a number.'], [{ size: '1e999' }, 'size must be a number.'], [{ extra: '{oops' }, 'extra is not valid JSON.'], [{ token: '' }, 'token is required.'],
   ])('explains %j', (change, message) => expect(problem(change)).toBe(message));
+  it('stays right for a label that stands for several things', () => {
+    const ask = (label: string, more: Partial<Field> = {}) => formProblem([field('x', { label, ...more })], { x: '' }, 'create');
+    expect([ask('Hostnames', { type: 'lines' }), ask('Matches', { type: 'select' }), ask('Address'), ask('Place of the user name')]).toEqual(['“Hostnames” is required.', '“Matches” is required.', '“Address” is required.', 'Place of the user name is required.']);
+  });
   it('does not ask for a secret again, for fields that are hidden, or for values it cannot show', () => {
     expect(problem({ token: '', kind: '', name: null, size: null }, 'edit')).toBeNull();
     expect(problem({ delay: '' }, 'edit')).toBe('delay is required.');

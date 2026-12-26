@@ -4,6 +4,8 @@ import { APP_TYPES, deletedApp, isBuiltIn, opensTo, type App } from '../lib/acce
 import { DECISIONS } from '../lib/access-rules.ts';
 import { MEANING_MODELS } from '../lib/ai-search-forms.ts';
 import { hasClient, loginBody } from '../lib/zerotrust.ts';
+import { monitorName, type Monitor } from '../lib/server-checks.ts';
+import { limitsEffect, limitsProblem, type Room } from '../lib/waiting-rooms.ts';
 import { officeProblem } from '../lib/zt-gateway.ts';
 import { ACTIONS, KINDS } from '../lib/zt-policy.ts';
 import { labels, schemas, tokenConfigs, tokenRules } from './api-shield.ts';
@@ -147,7 +149,7 @@ const platforms: Resource = {
 };
 
 const workerDomains: Resource = {
-  id: 'domains', title: 'Worker domains', noun: 'domain', about: 'A custom domain sends all of its traffic to one Worker.', path: 'workers/domains', paging: 'none', key: 'id', name: 'hostname', needs: 'Workers Scripts', link: 'hostname',
+  id: 'domains', title: 'Custom domains', noun: 'domain', about: 'A custom domain sends all of its traffic to one Worker.', path: 'workers/domains', paging: 'none', key: 'id', name: 'hostname', needs: 'Workers Scripts', link: 'hostname',
   columns: [{ label: 'Hostname', path: 'hostname' }, { label: 'Worker', path: 'service' }, { label: 'Domain', path: 'zone_name' }],
   fields: [
     { path: 'zone_id', label: 'Domain', type: 'select', from: ZONES },
@@ -265,7 +267,7 @@ const vectorize: Resource = {
 const aiSearch: Resource = {
   id: 'ai-search', title: 'Namespaces', noun: 'namespace', about: 'A namespace keeps instances apart, for example by customer.', path: 'ai-search/namespaces', perPage: 100, key: 'name', name: 'name', needs: 'AI Search',
   columns: [{ label: 'Name', path: 'name', sub: 'description' }, { label: 'Created', path: 'created_at', as: 'date' }],
-  fields: [{ ...NAME, on: 'create' }, NOTE], create: {}, remove: { warning: 'The namespace and its search instances are deleted.', typed: true },
+  fields: [{ ...NAME, on: 'create' }, NOTE], create: {}, remove: { warning: 'Cloudflare only deletes an empty namespace, so delete its instances first.', typed: true, when: (row) => row.name !== 'default' },
   child: (namespace) => ({
     id: 'instances', title: 'Search instances', noun: 'instance', about: 'An instance reads files, a website, a bucket or a database, and answers questions about them.',
     path: `ai-search/namespaces/${encodeURIComponent(namespace.name)}/instances`, perPage: 100, key: 'id', name: 'id', needs: 'AI Search', opens: true,
@@ -517,7 +519,7 @@ const pools: Resource = {
 };
 const monitors: Resource = {
   id: 'monitors', title: 'Monitors', noun: 'monitor', about: 'A monitor tests regularly whether the servers of a pool are healthy. Without one, visitors are sent to servers that are down.', path: 'load_balancers/monitors', perPage: 100, key: 'id', name: 'description', needs: 'Load Balancing: Monitors and Pools', opens: true,
-  columns: [{ label: 'Name', path: 'description', or: 'id' }, { label: 'Type', path: 'type', labels: { http: 'HTTP', https: 'HTTPS', tcp: 'TCP', udp_icmp: 'UDP', icmp_ping: 'Ping', smtp: 'Mail server' } }, { label: 'Path', path: 'path', as: 'mono' }, { label: 'Expects', path: 'expected_codes' }, { label: 'Every', path: 'interval', as: 'seconds' }],
+  columns: [{ label: 'Name', path: 'description', or: 'id', note: (m) => (m.description ? undefined : monitorName(m as Monitor)) }, { label: 'Type', path: 'type', labels: { http: 'HTTP', https: 'HTTPS', tcp: 'TCP', udp_icmp: 'UDP', icmp_ping: 'Ping', smtp: 'Mail server' } }, { label: 'Path', path: 'path', as: 'mono' }, { label: 'Expects', path: 'expected_codes' }, { label: 'Every', path: 'interval', as: 'seconds' }],
 };
 
 /* ---------- Account ---------- */
@@ -624,11 +626,18 @@ const healthchecks: Resource = {
   tidy: (check) => { if (check.status === 'suspended') check.status = 'off'; },
   edit: { method: 'PATCH' }, toggle: { path: 'suspended', label: 'On', on: false, off: true },
 };
+/** Stops before Cloudflare refuses the limits. A room can have odd ones already, so they count only if one of them was changed. */
+const roomLimits = (body: Row, { row }: { row?: Row }): Row => {
+  const names = ['total_active_users', 'new_users_per_minute', 'session_duration'], [total, perMinute, session] = names.map((name) => String(body[name] ?? row?.[name] ?? 5));
+  const problem = names.some((name) => name in body) && limitsProblem(total, perMinute, session);
+  if (problem) throw new Error(problem);
+  return body;
+};
 const waitingRooms: Resource = {
   id: 'waiting', title: 'Waiting rooms', noun: 'waiting room', about: 'A waiting room holds visitors back when too many arrive at once.', scope: Z, path: 'waiting_rooms', perPage: 100, key: 'id', name: 'name', needs: 'Waiting Rooms', opens: true,
   columns: [{ label: 'Name', path: 'name', sub: 'description' }, { label: 'Host', path: 'host', as: 'mono', sub: 'path' }, { label: 'Visitors at once', path: 'total_active_users', as: 'num' }, { label: 'New per minute', path: 'new_users_per_minute', as: 'num' }],
   fields: [{ ...NAME, hint: 'Letters, numbers, hyphens and underscores' }, NOTE, { path: 'host', label: 'Host', placeholder: 'shop.example.com' }, { path: 'path', label: 'Path', value: '/' }, { path: 'total_active_users', label: 'Visitors at once', type: 'number', value: '200' }, { path: 'new_users_per_minute', label: 'New visitors per minute', type: 'number', value: '200' }, { path: 'session_duration', label: 'Session length in minutes', type: 'number', value: '5' }],
-  create: {}, edit: { method: 'PATCH' }, toggle: { path: 'suspended', label: 'On', on: false, off: true, warnOff: 'Everybody who waits is let in at once.' }, remove: { warning: 'Waiting visitors are let in at once.', typed: true },
+  create: { prepare: roomLimits }, edit: { method: 'PATCH', prepare: roomLimits, confirm: (body, row) => (row && !row.suspended && limitsEffect(row as Room, body.total_active_users ?? row.total_active_users, body.new_users_per_minute ?? row.new_users_per_minute)) || undefined }, toggle: { path: 'suspended', label: 'On', on: false, off: true, warnOff: 'Everybody who waits is let in at once.' }, remove: { warning: 'Waiting visitors are let in at once.', typed: true },
 };
 const customHostnames: Resource = {
   id: 'hostnames', title: 'Custom hostnames', noun: 'hostname', about: "Serve your app on your customers' own domains.", scope: Z, path: 'custom_hostnames', perPage: 100, max: 5000, key: 'id', name: 'hostname', needs: 'SSL and Certificates', link: 'hostname', opens: true,
@@ -658,7 +667,7 @@ const snippets: Resource = {
 };
 const errorPages: Resource = {
   // The same permission as for the rules that show these pages.
-  id: 'error-pages', title: 'Error page assets', noun: 'asset', about: 'Cloudflare copies a page from your site, and rules show it for errors. This needs a Pro plan or higher.', scope: Z, path: 'custom_pages/assets', perPage: 100, key: 'name', name: 'name', needs: 'Custom Errors',
+  id: 'error-pages', title: 'Saved error pages', noun: 'saved page', about: 'Cloudflare copies a page from your site, and rules show it for errors. This needs a Pro plan or higher.', scope: Z, path: 'custom_pages/assets', perPage: 100, key: 'name', name: 'name', needs: 'Custom Errors',
   columns: [{ label: 'Name', path: 'name', sub: 'description', as: 'mono' }, { label: 'Copied from', path: 'url', as: 'mono' }, { label: 'Size', path: 'size_bytes', as: 'bytes' }, { label: 'Changed', path: 'last_updated', as: 'date' }],
   fields: [{ path: 'name', label: 'Name', placeholder: '500_error_template', hint: 'Letters, numbers and underscores', on: 'create' }, { path: 'description', label: 'Description' }, { path: 'url', label: 'Address of the page to copy', placeholder: 'https://example.com/errors/500.html', hint: 'Cloudflare copies the page once. After you change it, choose “Copy the page again” in the list.' }],
   create: {}, edit: { method: 'PUT', keep: ['description', 'url'] },
