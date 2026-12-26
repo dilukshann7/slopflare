@@ -2,6 +2,7 @@ import { CalendarClock, Captions, Download, ExternalLink, Link2, LockOpen, Lock,
 import { useState } from 'react';
 import { useAccount } from '../lib/account';
 import { bridge, call, enc, get, saveAs, useAction, useApi } from '../lib/api';
+import { fresh, useOpened } from '../lib/careful';
 import { ago, bytes, dash, dateTime, num } from '../lib/format';
 import { leave } from '../lib/leave';
 import { go } from '../lib/route';
@@ -281,18 +282,15 @@ function Settings({ video: v, path }: Props) {
     </div>
   );
 }
-const saveTo = (path: string) => (body: Record<string, unknown>) => call({ method: 'POST', path, body });
+/** Cloudflare replaces each property as a whole, also everything that other programs keep in `meta`. */
+const saveTo = (path: string, seen: Video) => async (body: Record<string, unknown>) => { await fresh(path, seen, body, 'video'); await call({ method: 'POST', path, body }); };
 
-function NameDialog({ video: v, path, refresh, onClose }: Edit) {
-  const [name, setName] = useState(String(v.meta?.name ?? '')), [creator, setCreator] = useState(v.creator ?? '');
+function NameDialog({ video, path, refresh, onClose }: Edit) {
+  const v = useOpened(video), [name, setName] = useState(String(v.meta?.name ?? '')), [creator, setCreator] = useState(v.creator ?? '');
   return (
     <EditDialog
-      title="Change name" action="Save name" needs={STREAM} success="Name saved" refresh={refresh} onClose={onClose} save={async (body) => {
-        // Cloudflare replaces everything that is stored with the video, so what other programs keep there is read again first.
-        const now = body.meta ? (await get<Video>(path)).meta : undefined;
-        await saveTo(path)(body.meta ? { ...body, meta: { ...now, name: name.trim() } } : body);
-      }}
-      problem={() => null} body={() => { const b = { ...(name.trim() !== String(v.meta?.name ?? '') && { meta: { name: name.trim() } }), ...(creator.trim() !== (v.creator ?? '') && { creator: creator.trim() }) }; return Object.keys(b).length ? b as Record<string, unknown> : null; }}
+      title="Change name" action="Save name" needs={STREAM} success="Name saved" refresh={refresh} onClose={onClose} save={saveTo(path, v)}
+      problem={() => null} body={() => { const b = { ...(name.trim() !== String(v.meta?.name ?? '') && { meta: { ...v.meta, name: name.trim() } }), ...(creator.trim() !== (v.creator ?? '') && { creator: creator.trim() }) }; return Object.keys(b).length ? b as Record<string, unknown> : null; }}
     >
       <Field label="Name" hint="Viewers see it in the player, if the page with the player has no title of its own."><input value={name} onChange={(e) => setName(e.target.value)} /></Field>
       <Field label="Creator (optional)" hint="An ID of your own, up to 64 characters, for example of the person who uploaded it. The figures can be split by it."><input value={creator} maxLength={64} spellCheck={false} onChange={(e) => setCreator(e.target.value)} /></Field>
@@ -300,11 +298,11 @@ function NameDialog({ video: v, path, refresh, onClose }: Edit) {
   );
 }
 
-function AccessDialog({ video: v, path, refresh, onClose }: Edit) {
-  const [isPrivate, setPrivate] = useState(!!v.requireSignedURLs), [origins, setOrigins] = useState((v.allowedOrigins ?? []).join('\n'));
+function AccessDialog({ video, path, refresh, onClose }: Edit) {
+  const v = useOpened(video), [isPrivate, setPrivate] = useState(!!v.requireSignedURLs), [origins, setOrigins] = useState((v.allowedOrigins ?? []).join('\n'));
   return (
     <EditDialog
-      title="Who can watch" action="Save access" needs={STREAM} success="Access saved" refresh={refresh} onClose={onClose} save={saveTo(path)} problem={() => originsProblem(origins)}
+      title="Who can watch" action="Save access" needs={STREAM} success="Access saved" refresh={refresh} onClose={onClose} save={saveTo(path, v)} problem={() => originsProblem(origins)}
       body={() => { const list = changedOrigins(origins, v.allowedOrigins), b = { ...(isPrivate !== !!v.requireSignedURLs && { requireSignedURLs: isPrivate }), ...(list && { allowedOrigins: list }) }; return Object.keys(b).length ? b as Record<string, unknown> : null; }}
       sure={async (b) => b.requireSignedURLs === undefined || ask(b.requireSignedURLs ? { title: 'Make this video private?', body: 'It stops playing on every website and page that uses its plain address. Only signed links play it from then on.', action: 'Make private' } : { title: 'Let everybody watch?', body: 'Everybody who knows the address can play this video, without a signed link.', action: 'Make public' })}
     >
@@ -314,10 +312,10 @@ function AccessDialog({ video: v, path, refresh, onClose }: Edit) {
   );
 }
 
-function StillDialog({ video: v, path, refresh, onClose }: Edit) {
-  const total = v.duration!, [part, setPart] = useState(v.thumbnailTimestampPct ?? 0), second = Math.min(total, part * total), shown = Math.round(second);
+function StillDialog({ video, path, refresh, onClose }: Edit) {
+  const v = useOpened(video), total = v.duration!, [part, setPart] = useState(v.thumbnailTimestampPct ?? 0), second = Math.min(total, part * total), shown = Math.round(second);
   return (
-    <EditDialog title="Choose the still picture" action="Use this moment" needs={STREAM} success="Still picture saved" refresh={refresh} onClose={onClose} save={saveTo(path)} problem={() => null} body={() => (part === (v.thumbnailTimestampPct ?? 0) ? null : { thumbnailTimestampPct: Number(part.toFixed(6)) })}>
+    <EditDialog title="Choose the still picture" action="Use this moment" needs={STREAM} success="Still picture saved" refresh={refresh} onClose={onClose} save={saveTo(path, v)} problem={() => null} body={() => (part === (v.thumbnailTimestampPct ?? 0) ? null : { thumbnailTimestampPct: Number(part.toFixed(6)) })}>
       <Still key={shown} id={['moment', v.uid, shown]} load={v.thumbnail && !v.requireSignedURLs ? () => webPicture(stillOf(v.thumbnail!, 360, shown)) : undefined} icon={v.requireSignedURLs ? Lock : VideoIcon} alt={`The video at ${length(second)}`} className="md-wide" />
       <Field label={`Moment: ${part ? length(second) : '0:00'}`} hint={`The video is ${length(total)} long.`}><input type="range" className="md-moment" min={0} max={1} step={Math.max(0.0001, 0.5 / total)} value={part} aria-valuetext={part ? length(second) : 'the start'} onChange={(e) => setPart(Number(e.target.value))} /></Field>
       {v.thumbnail && !v.requireSignedURLs && <p className="small"><Web to={stillOf(v.thumbnail, 720, shown)}>Look at this moment in the browser</Web></p>}
@@ -325,10 +323,10 @@ function StillDialog({ video: v, path, refresh, onClose }: Edit) {
   );
 }
 
-function PageDialog({ video: v, path, refresh, onClose }: Edit) {
-  const [d, setDraft] = useState(() => shareDraft(v.publicDetails)), set = (key: keyof typeof d) => (e: { target: { value: string } }) => setDraft({ ...d, [key]: e.target.value });
+function PageDialog({ video, path, refresh, onClose }: Edit) {
+  const v = useOpened(video), [d, setDraft] = useState(() => shareDraft(v.publicDetails)), set = (key: keyof typeof d) => (e: { target: { value: string } }) => setDraft({ ...d, [key]: e.target.value });
   return (
-    <EditDialog title="Page with the player" action="Save page" needs={STREAM} success="Page saved" refresh={refresh} onClose={onClose} save={saveTo(path)} problem={() => shareProblem(d)} body={() => shareBody(d, v.publicDetails) as Record<string, unknown> | null}>
+    <EditDialog title="Page with the player" action="Save page" needs={STREAM} success="Page saved" refresh={refresh} onClose={onClose} save={saveTo(path, v)} problem={() => shareProblem(d)} body={() => shareBody(d, v.publicDetails) as Record<string, unknown> | null}>
       <p className="muted small">The player shows this to viewers.</p>
       <Field label="Title (optional)"><input value={d.title} onChange={set('title')} /></Field>
       <Field label="Page that is shared (optional)" hint="Where people get to when they share the video."><input inputMode="url" value={d.share_link} placeholder="https://example.com/videos/welcome" onChange={set('share_link')} /></Field>
@@ -338,11 +336,11 @@ function PageDialog({ video: v, path, refresh, onClose }: Edit) {
   );
 }
 
-function DeletionDialog({ video: v, path, refresh, onClose }: Edit) {
-  const old = dayOf(v.scheduledDeletion), [day, setDay] = useState(old), uploaded = v.uploaded ?? v.created;
+function DeletionDialog({ video, path, refresh, onClose }: Edit) {
+  const v = useOpened(video), old = dayOf(v.scheduledDeletion), [day, setDay] = useState(old), uploaded = v.uploaded ?? v.created;
   return (
     <EditDialog
-      title="Delete on a day" action="Save day" needs={STREAM} success="Day saved" refresh={refresh} onClose={onClose} save={saveTo(path)} problem={() => deletionProblem(day, uploaded)} body={() => (day === old ? null : { scheduledDeletion: deletionTime(day) })}
+      title="Delete on a day" action="Save day" needs={STREAM} success="Day saved" refresh={refresh} onClose={onClose} save={saveTo(path, v)} problem={() => deletionProblem(day, uploaded)} body={() => (day === old ? null : { scheduledDeletion: deletionTime(day) })}
       sure={() => ask({ title: `Delete ${nameOf(v)} on ${new Date(deletionTime(day)).toLocaleDateString(undefined, { dateStyle: 'long' })}?`, body: 'Cloudflare deletes the video on its own, without asking again. Until then, you can take this back here.', action: 'Set this day' })}
     >
       <Field label="Day" hint="The video is there until the end of this day."><input type="date" min={firstDeletion(uploaded)} value={day} onChange={(e) => setDay(e.target.value)} /></Field>
@@ -357,8 +355,13 @@ function ClipDialog({ video: v, path, refresh, onClose }: Edit) {
   return (
     <EditDialog
       title="Cut out a part" action="Make new video" needs={STREAM} success="Cloudflare is cutting the new video" refresh={refresh} onClose={onClose} problem={() => clipProblem(start, end, v.duration)}
-      body={() => ({ clippedFromVideoUID: v.uid, startTimeSeconds: from, endTimeSeconds: to, meta: { name: name.trim() }, ...(v.requireSignedURLs && { requireSignedURLs: true }), ...(v.allowedOrigins?.length && { allowedOrigins: v.allowedOrigins }), ...(v.creator && { creator: v.creator }) }) as Record<string, unknown>}
-      save={async (body) => { const { result } = await call<Video>({ method: 'POST', path: path.replace(/[^/]+$/, 'clip'), body }); if (result?.uid) openVideo(result.uid); }}
+      body={() => ({ clippedFromVideoUID: v.uid, startTimeSeconds: from, endTimeSeconds: to, meta: { name: name.trim() } })}
+      save={async (body) => {
+        // A video that was made private meanwhile must not get a public part.
+        const now = await get<Video>(path), access = { ...(now.requireSignedURLs && { requireSignedURLs: true }), ...(now.allowedOrigins?.length && { allowedOrigins: now.allowedOrigins }), ...(now.creator && { creator: now.creator }) };
+        const { result } = await call<Video>({ method: 'POST', path: path.replace(/[^/]+$/, 'clip'), body: { ...body, ...access } });
+        if (result?.uid) openVideo(result.uid);
+      }}
     >
       <div className="cols">
         <Field label="Starts at" hint="Minutes and seconds"><input inputMode="numeric" value={start} onChange={(e) => setStart(e.target.value)} /></Field>

@@ -2,10 +2,13 @@ import { keepPreviousData, useInfiniteQuery } from '@tanstack/react-query';
 import { CalendarDays, Clapperboard, Clock, Download, Pencil, Plus, Trash2 } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { useAccount } from '../lib/account';
+import { plural } from '../lib/ai-search';
 import { bridge, call, enc, get, useAction, useApi, type CfError } from '../lib/api';
+import { differences } from '../lib/careful';
 import { ANALYTICS, figures, today } from '../lib/data-metrics';
 import { ago, bytes, dash, dateTime, num } from '../lib/format';
 import { byDay, canDownload, eventName, KIT, KIT_EVENTS, KIT_PAGE, lastDays, minutes, monthStart, morePages, recordingState, webhookProblem, type KitAnswer, type KitApp, type KitDays, type KitMeeting, type KitPerson, type KitRecording, type KitSession, type KitWebhook, type Minutes } from '../lib/realtime';
+import { changedSince } from '../lib/resource';
 import { go } from '../lib/route';
 import { length } from '../lib/stream';
 import { Figures } from '../ui/figures';
@@ -69,7 +72,7 @@ function Usage({ id, path }: { id: string; path: string }) {
           <Trends>
             <Trend title="Minutes in sessions" icon={Clock} value={exact(s.sessions_minutes_consumed ?? 0)} note="Last 30 days, all people together" bars points={names} lines={[{ name: 'Minutes', values: byDay(days, s.day_stats, 'total_session_minutes') }]} />
             <Trend title="Sessions" icon={CalendarDays} value={num(s.sessions_count ?? 0)} note="Last 30 days" bars points={names} lines={[{ name: 'Sessions', values: byDay(days, s.day_stats, 'total_sessions') }]} />
-            <Trend title="Recorded minutes" icon={Clapperboard} value={exact(r.recording_minutes_consumed ?? 0)} note={`${num(r.recording_count ?? 0)} recordings in 30 days`} bars points={names} lines={[{ name: 'Recorded minutes', values: byDay(days, r.day_stats, 'total_recording_minutes'), color: 'var(--series-2)' }]} />
+            <Trend title="Recorded minutes" icon={Clapperboard} value={exact(r.recording_minutes_consumed ?? 0)} note={`${plural(r.recording_count ?? 0, 'recording')} in 30 days`} bars points={names} lines={[{ name: 'Recorded minutes', values: byDay(days, r.day_stats, 'total_recording_minutes'), color: 'var(--series-2)' }]} />
           </Trends>
         )}
       </Async>
@@ -255,8 +258,13 @@ function WebhookDialog({ hook: h, path, refresh, onClose }: { hook?: KitWebhook;
   const now = { name: name.trim(), url: url.trim(), events }, old = { name: h?.name ?? '', url: h?.url ?? '', events: h?.events ?? [] };
   return (
     <EditDialog
-      title={h ? 'Change webhook' : 'Add webhook'} action={h ? 'Save webhook' : 'Add webhook'} needs={NEEDS} success={h ? 'Webhook saved' : 'Webhook added'} refresh={refresh} onClose={onClose} problem={() => webhookProblem(now)} body={() => (h && JSON.stringify(now) === JSON.stringify(old) ? null : now)}
-      save={(body) => call({ method: h ? 'PATCH' : 'POST', path: `${path}/webhooks${h ? `/${enc(h.id)}` : ''}`, body })}
+      title={h ? 'Change webhook' : 'Add webhook'} action={h ? 'Save webhook' : 'Add webhook'} needs={NEEDS} success={h ? 'Webhook saved' : 'Webhook added'} refresh={refresh} onClose={onClose} problem={() => webhookProblem(now)} body={() => { const change = h ? differences(old, now) : now; return Object.keys(change).length ? change : null; }}
+      save={async (body) => {
+        if (!h) return call({ method: 'POST', path: `${path}/webhooks`, body });
+        const at = `${path}/webhooks/${enc(h.id)}`, { data } = await get<KitAnswer<KitWebhook>>(at);
+        if (data && changedSince(h as object, data as object, body, {})) throw new Error('This webhook was changed elsewhere after you opened it, so nothing was saved. Close this window and open it again, so that the other change is not lost.');
+        return call({ method: 'PATCH', path: at, body });
+      }}
     >
       <Field label="Name"><input value={name} onChange={(e) => setName(e.target.value)} /></Field>
       <Field label="Address of your server"><input inputMode="url" value={url} placeholder="https://example.com/hooks" onChange={(e) => setUrl(e.target.value)} /></Field>

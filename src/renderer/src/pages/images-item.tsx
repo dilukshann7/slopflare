@@ -2,6 +2,7 @@ import { Download, ExternalLink, Image as ImageIcon, KeyRound, Link2, Pencil, Pl
 import { useState } from 'react';
 import { useAccount } from '../lib/account';
 import { bridge, call, enc, get, saveAs, useAction, useApi } from '../lib/api';
+import { fresh, useOpened } from '../lib/careful';
 import { ago, bytes, dash, dateTime } from '../lib/format';
 import { baseOf, LINK_TIMES, metaBody, META_LIMIT, metaProblem, metaRows, pictureName, signed, variantOf, variantSize, type MetaRow, type Picture } from '../lib/images';
 import { leave } from '../lib/leave';
@@ -131,8 +132,8 @@ function Settings({ picture: p, path }: Props) {
   );
 }
 
-function AccessDialog({ picture: p, path, refresh, onClose }: Edit) {
-  const [isPrivate, setPrivate] = useState(!!p.requireSignedURLs), route = useRoute();
+function AccessDialog({ picture, path, refresh, onClose }: Edit) {
+  const p = useOpened(picture), [isPrivate, setPrivate] = useState(!!p.requireSignedURLs), route = useRoute();
   return (
     <EditDialog
       title="Who can see it" action="Save access" needs={IMAGES} success="Access saved" refresh={refresh} onClose={onClose} problem={() => null} body={() => (isPrivate === !!p.requireSignedURLs ? null : isPrivate)}
@@ -149,16 +150,17 @@ function AccessDialog({ picture: p, path, refresh, onClose }: Edit) {
   );
 }
 
-function DetailsDialog({ picture: p, path, refresh, onClose }: Edit) {
-  const [rows, setRows] = useState<MetaRow[]>(() => [...metaRows(p.meta), ...(p.meta && Object.keys(p.meta).length ? [] : [['', ''] as MetaRow])]), [creator, setCreator] = useState(p.creator ?? '');
+function DetailsDialog({ picture, path, refresh, onClose }: Edit) {
+  const p = useOpened(picture), [rows, setRows] = useState<MetaRow[]>(() => [...metaRows(p.meta), ...(p.meta && Object.keys(p.meta).length ? [] : [['', ''] as MetaRow])]), [creator, setCreator] = useState(p.creator ?? '');
   const set = (at: number, part: 0 | 1, value: string) => setRows(rows.map((r, i) => (i === at ? (part ? [r[0], value] : [value, r[1]]) : r)));
   return (
     <EditDialog
       wide title="Details" action="Save details" needs={IMAGES} success="Details saved" refresh={refresh} onClose={onClose} problem={() => metaProblem(rows, p.meta)}
       body={() => { const metadata = metaBody(rows, p.meta), b = { ...(JSON.stringify(metadata) !== JSON.stringify(p.meta ?? {}) && { metadata }), ...(creator.trim() !== (p.creator ?? '') && { creator: creator.trim() }) }; return Object.keys(b).length ? b as Record<string, unknown> : null; }}
       save={async (body) => {
-        // Cloudflare replaces all details, so a change from elsewhere must not get lost.
-        if (body.metadata && JSON.stringify((await get<Picture>(path)).meta ?? {}) !== JSON.stringify(p.meta ?? {})) throw new Error('The details were changed elsewhere after you opened this picture. Close this window and open it again.');
+        // Cloudflare replaces all details, so a change from elsewhere must not get lost. It takes them under another name than it gives them.
+        const { metadata, ...rest } = body;
+        await fresh(path, p, { ...rest, ...(metadata ? { meta: metadata } : {}) }, 'picture');
         await call({ method: 'PATCH', path, body });
       }}
     >

@@ -2,6 +2,7 @@ import { Info, KeyRound, Pencil, Plus, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { useAccount } from '../lib/account';
 import { call, CfError, enc, get, useAction, useApi } from '../lib/api';
+import { useOpened } from '../lib/careful';
 import { ago, dateTime } from '../lib/format';
 import { ask, Async, Button, Card, Empty, Field, IconButton } from '../ui/kit';
 import { RevealDialog } from '../ui/resource';
@@ -13,21 +14,22 @@ import { STREAM } from './stream';
 export const StreamSettings = () => <div className="stack"><Webhook /><SigningKeys /></div>;
 
 interface Hook { notificationUrl?: string; notification_url?: string; modified?: string; secret?: string }
+/** The secret comes with every answer, so it is taken out before anything is kept. */
+async function loadHook(path: string): Promise<{ url?: string; modified?: string }> {
+  try { const { notificationUrl, notification_url, modified } = (await get<Hook | null>(path)) ?? {}; return { url: notificationUrl ?? notification_url, modified }; }
+  catch (e) { if (e instanceof CfError && e.status === 404) return {}; throw e; }
+}
 
 function Webhook() {
   const account = useAccount(), path = `/accounts/${account.id}/stream/webhook`, key = ['stream-webhook', account.id], [open, setOpen] = useState(false);
-  // The secret comes with every answer, so it is taken out before anything is kept.
-  const query = useApi(key, async () => {
-    try { const { notificationUrl, notification_url, modified } = (await get<Hook | null>(path)) ?? {}; return { url: notificationUrl ?? notification_url, modified }; }
-    catch (e) { if (e instanceof CfError && e.status === 404) return {}; throw e; }
-  });
+  const query = useApi(key, () => loadHook(path));
   const secret = useSecret(async () => (await get<Hook>(path)).secret ?? '', STREAM);
   const remove = useAction(() => call({ method: 'DELETE', path }), { success: 'Address removed', refresh: [key], needs: STREAM, onDone: secret.hide });
-  const hook: { url?: string; modified?: string } | undefined = query.data;
+  const hook = query.data;
   return (
     <Card title="Messages about videos" actions={hook?.url && <><SecretButton of="the messages" what="signing secret" busy={secret.busy} shown={secret.value !== null} onShow={secret.show} onHide={secret.hide} /><Button onClick={() => setOpen(true)}><Pencil size={14} /> Change address</Button><IconButton label="Remove the address" danger disabled={remove.isPending} onClick={async () => { if (await ask({ title: 'Remove this address?', body: 'Your server no longer hears when a video is ready or has failed.', action: 'Remove address' })) remove.mutate(); }}><Trash2 size={15} /></IconButton></>}>
       <Async query={query} needs={STREAM} rows={2}>
-        {({ url, modified }: { url?: string; modified?: string }) => !url ? <Empty title="No address yet" action={<Button kind="primary" onClick={() => setOpen(true)}><Plus size={15} /> Set address</Button>}>Cloudflare can call your server when a video is ready to play, and when one has failed.</Empty> : (
+        {({ url, modified }) => !url ? <Empty title="No address yet" action={<Button kind="primary" onClick={() => setOpen(true)}><Plus size={15} /> Set address</Button>}>Cloudflare can call your server when a video is ready to play, and when one has failed.</Empty> : (
           <>
             <div className="md-lines"><Line label="Address" value={url} />{secret.value !== null && <Line label="Signing secret" value={secret.value} secret />}</div>
             <p className="small muted md-text">{modified && <span title={dateTime(modified)}>Changed {ago(modified)}. </span>}With the secret, your server can check that a message really comes from Cloudflare. <Web to="https://developers.cloudflare.com/stream/manage-video-library/using-webhooks/">How to do it</Web></p>
@@ -39,10 +41,14 @@ function Webhook() {
   );
 }
 
-function HookDialog({ path, old, refresh, onClose }: { path: string; old: string; refresh: unknown[][]; onClose: () => void }) {
-  const [url, setUrl] = useState(old), now = url.trim();
+function HookDialog({ path, old: given, refresh, onClose }: { path: string; old: string; refresh: unknown[][]; onClose: () => void }) {
+  const old = useOpened(given), [url, setUrl] = useState(old), now = url.trim();
+  const save = async (notificationUrl: string) => {
+    if (((await loadHook(path)).url ?? '') !== old) throw new Error('This address was changed elsewhere after you opened it, so nothing was saved. Close this window and open it again.');
+    await call({ method: 'PUT', path, body: { notificationUrl } });
+  };
   return (
-    <EditDialog title={old ? 'Change address' : 'Set address'} action="Save address" needs={STREAM} success="Address saved" refresh={refresh} onClose={onClose} problem={() => (/^https?:\/\/[^\s/]+/i.test(now) && URL.canParse(now) ? null : 'Enter a full address, such as https://example.com/stream.')} body={() => (now === old ? null : now)} save={(notificationUrl) => call({ method: 'PUT', path, body: { notificationUrl } })}>
+    <EditDialog title={old ? 'Change address' : 'Set address'} action="Save address" needs={STREAM} success="Address saved" refresh={refresh} onClose={onClose} problem={() => (/^https?:\/\/[^\s/]+/i.test(now) && URL.canParse(now) ? null : 'Enter a full address, such as https://example.com/stream.')} body={() => (now === old ? null : now)} save={save}>
       <Field label="Address of your server" hint="Cloudflare sends a POST request there for every video that is ready or has failed."><input inputMode="url" value={url} placeholder="https://example.com/stream" onChange={(e) => setUrl(e.target.value)} /></Field>
     </EditDialog>
   );

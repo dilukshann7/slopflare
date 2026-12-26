@@ -1,11 +1,14 @@
 import { Activity, Pencil } from 'lucide-react';
 import { useState } from 'react';
 import { useAccount, useZones } from '../lib/account';
+import { plural } from '../lib/ai-search';
 import { call, get, graphql, useApi } from '../lib/api';
+import { useOpened } from '../lib/careful';
 import { ANALYTICS, compares, delta, deltaNote, figures, today } from '../lib/data-metrics';
 import { ago, bytes, num } from '../lib/format';
 import { hasOwn, monthSoFar, originList, overviewName, PRICES, SOURCE_NAMES, sourceName, sourceProblem, sourcesBody, sourcesOf, type Sources, type TransformConfig } from '../lib/images';
 import { course, pct, pointNames, pointNote, rangeOf, share, split, top, total, type Range, type RangeId } from '../lib/ranges';
+import { changedSince } from '../lib/resource';
 import { go } from '../lib/route';
 import type { Zone } from '../lib/types';
 import { BarList } from '../ui/chart';
@@ -60,7 +63,8 @@ function Month() {
 
 interface State { cf_zone_tag: string; value: string; editable?: boolean; modified_on?: string | null }
 export const configKey = (zone: string) => ['transformations', zone];
-const useConfig = (zone: string, enabled = true) => useApi(configKey(zone), async () => (await get<{ value?: TransformConfig }>(`/zones/${zone}/settings/transformations_config`)).value ?? {}, { enabled });
+const configPath = (zone: string) => `/zones/${zone}/settings/transformations_config`, loadConfig = async (zone: string) => (await get<{ value?: TransformConfig }>(configPath(zone))).value ?? {};
+const useConfig = (zone: string, enabled = true) => useApi(configKey(zone), () => loadConfig(zone), { enabled });
 const SHOWN = 20;
 
 function TransformingDomains() {
@@ -109,8 +113,8 @@ export function SourcesDialog({ zone, onClose }: { zone: Zone; onClose: () => vo
   if (query.data) return <SourcesForm zone={zone} config={query.data} onClose={onClose} />;
   return <EditDialog title={`Transformations of ${zone.name}`} action="Save" needs={NEEDS} success="" refresh={[]} problem={() => 'The settings are not loaded yet.'} body={() => null} save={async () => {}} onClose={onClose}><Async query={query} bare needs={NEEDS} rows={3}>{() => null}</Async></EditDialog>;
 }
-function SourcesForm({ zone, config, onClose }: { zone: Zone; config: TransformConfig; onClose: () => void }) {
-  const account = useAccount(), before = sourcesOf(config), old = originList(config.allowed_origins).filter((o) => o !== '*');
+function SourcesForm({ zone, config: given, onClose }: { zone: Zone; config: TransformConfig; onClose: () => void }) {
+  const account = useAccount(), config = useOpened(given), before = sourcesOf(config), old = originList(config.allowed_origins).filter((o) => o !== '*');
   const [sources, setSources] = useState<Sources>(before), [list, setList] = useState(old.length ? old.join('\n') : `${zone.name}\n*.${zone.name}`), [c2pa, setC2pa] = useState(config.c2pa === 'on');
   const lacksOwn = sources === 'list' && !sourceProblem(list) && !hasOwn(list.split('\n').map((l) => l.trim().toLowerCase()), zone.name);
   return (
@@ -123,7 +127,10 @@ function SourcesForm({ zone, config, onClose }: { zone: Zone; config: TransformC
         if (before === 'any' && sources !== 'any') return ask({ title: 'Allow fewer websites?', body: 'Pictures from all other websites stop loading if a page asks for them through this domain.', action: 'Allow fewer' });
         return true;
       }}
-      save={(body) => call({ method: 'PATCH', path: `/zones/${zone.id}/settings/transformations_config`, body })}
+      save={async (body) => {
+        if (changedSince(config as object, await loadConfig(zone.id) as object, body.value, {})) throw new Error('These settings were changed elsewhere after you opened them, so nothing was saved. Close this window and open it again, so that the other change is not lost.');
+        await call({ method: 'PATCH', path: configPath(zone.id), body });
+      }}
     >
       <Choices label="Which pictures may be transformed?" value={sources} onChange={setSources} options={[['off', SOURCE_NAMES.off, 'Addresses with /cdn-cgi/image/ do not work.'], ['own', SOURCE_NAMES.own, `Pictures on ${zone.name} and its subdomains.`], ['list', SOURCE_NAMES.list, 'Only pictures from websites on your list, such as your storage.'], ['any', SOURCE_NAMES.any, 'Everybody can use your domain for any picture. This can cost money.']]} />
       {sources === 'list' && <Field label="Websites" hint="One per line, such as images.example.net, *.example.net or example.net/shop. Add only websites that you trust: if one of them forwards to another website, that picture is allowed too."><textarea rows={4} value={list} spellCheck={false} onChange={(e) => setList(e.target.value)} /></Field>}
@@ -153,7 +160,7 @@ export function TransformedPictures({ zone }: { zone: Zone }) {
       <div className="grow">
         <h3>Image transformations</h3>
         <p>Resizes and converts pictures through addresses that start with /cdn-cgi/image/.</p>
-        {kind && <p className="break">{kind === 'off' ? 'Off.' : <>On for {kind === 'list' ? originList(config.data!.allowed_origins).join(', ') : SOURCE_NAMES[kind].toLowerCase()}.</>}{on && query.data && (all ? <> In the last 7 days {num(all)} times, {bytes(add('resizedBytes'))} in place of {bytes(add('originalBytes'))}.{wrong.length > 0 && ` ${num(add('requests', wrong))} could not be made.`}</> : ' Not used in the last 7 days.')}</p>}
+        {kind && <p className="break">{kind === 'off' ? 'Off.' : <>On for {kind === 'list' ? originList(config.data!.allowed_origins).join(', ') : SOURCE_NAMES[kind].toLowerCase()}.</>}{on && query.data && (all ? <> In the last 7 days {plural(all, 'time')}, {bytes(add('resizedBytes'))} in place of {bytes(add('originalBytes'))}.{wrong.length > 0 && ` ${num(add('requests', wrong))} could not be made.`}</> : ' Not used in the last 7 days.')}</p>}
         {error && <p style={{ color: 'var(--bad-ink)' }}>{error.denied ? 'Your API token cannot read this setting.' : error.message}</p>}
       </div>
       <Button disabled={!config.data} aria-label="Change image transformations" onClick={() => setOpen(true)}>Change</Button>

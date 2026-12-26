@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { SECTIONS } from '../data/resources';
 import { useAccount } from '../lib/account';
 import { bridge, call, enc, get, useAction, useApi } from '../lib/api';
+import { useOpened } from '../lib/careful';
 import { ANALYTICS, bits, figures, ms } from '../lib/data-metrics';
 import { ago, dash, dateTime, num } from '../lib/format';
 import { leave } from '../lib/leave';
@@ -192,8 +193,8 @@ function Settings({ input: i, path }: Props) {
 
 const TITLES = { name: ['Rename live input', 'Rename', 'Name saved'], recording: ['Watching and recording', 'Save recording', 'Recording saved'], access: ['Who can watch', 'Save access', 'Access saved'] } as const;
 
-function LiveDialog({ part, input, path, refresh, onClose }: Props & { part: 'name' | 'recording' | 'access'; refresh: unknown[][]; onClose: () => void }) {
-  const [d, setDraft] = useState(() => liveDraft(input)), set = (change: Partial<LiveDraft>) => setDraft((old) => ({ ...old, ...change })), [title, action, success] = TITLES[part];
+function LiveDialog({ part, input: given, path, refresh, onClose }: Props & { part: 'name' | 'recording' | 'access'; refresh: unknown[][]; onClose: () => void }) {
+  const input = useOpened(given), [d, setDraft] = useState(() => liveDraft(input)), set = (change: Partial<LiveDraft>) => setDraft((old) => ({ ...old, ...change })), [title, action, success] = TITLES[part];
   return (
     <EditDialog
       title={title} action={action} needs={STREAM} success={success} refresh={refresh} onClose={onClose} problem={() => liveProblem(d)} body={() => (liveBody(input, d) ? d : null)}
@@ -201,7 +202,7 @@ function LiveDialog({ part, input, path, refresh, onClose }: Props & { part: 'na
       save={async (draft) => {
         // Cloudflare replaces all settings of the input, so they are read again right before.
         const now = withoutKeys(await get<LiveInput>(path));
-        if (JSON.stringify(liveDraft(now)) !== JSON.stringify(liveDraft(input))) throw new Error('This live input was changed elsewhere after you opened it. Close this window and open it again, so that the other change is not lost.');
+        if (JSON.stringify(liveDraft(now)) !== JSON.stringify(liveDraft(input))) throw new Error('This live input was changed elsewhere after you opened it, so nothing was saved. Close this window and open it again, so that the other change is not lost.');
         await call({ method: 'PUT', path, body: liveBody(now, draft) });
       }}
     >

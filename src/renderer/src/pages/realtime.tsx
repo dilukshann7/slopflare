@@ -2,6 +2,7 @@ import { ArrowDownToLine, ArrowUpFromLine, KeyRound, Pencil, Trash2, Users } fro
 import { useState } from 'react';
 import { useAccount } from '../lib/account';
 import { call, enc, get, useAction, useApi } from '../lib/api';
+import { useOpened } from '../lib/careful';
 import { ANALYTICS, compares, delta, deltaNote, figures } from '../lib/data-metrics';
 import { ago, bytes, country, num } from '../lib/format';
 import { leave } from '../lib/leave';
@@ -93,8 +94,8 @@ function Settings({ item, path, kind }: { item: Item; path: string; kind: Kind }
     </div>
   );
 }
-export function Rename({ name: old, path, method = 'PUT', max, refresh, onClose }: { name: string; path: string; method?: 'PUT' | 'PATCH'; max?: number; refresh: unknown[][]; onClose: () => void }) {
-  const [name, setName] = useState(old), now = name.trim();
+export function Rename({ name: given, path, method = 'PUT', max, refresh, onClose }: { name: string; path: string; method?: 'PUT' | 'PATCH'; max?: number; refresh: unknown[][]; onClose: () => void }) {
+  const old = useOpened(given), [name, setName] = useState(old), now = name.trim();
   return (
     <EditDialog title="Rename" action="Rename" needs="Realtime" success="Name saved" refresh={refresh} onClose={onClose} problem={() => (now ? null : 'Enter a name.')} body={() => (now === old ? null : now)} save={(n) => call({ method, path, body: { name: n } })}>
       <Field label="Name"><input value={name} maxLength={max} onChange={(e) => setName(e.target.value)} /></Field>
