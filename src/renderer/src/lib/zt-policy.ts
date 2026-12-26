@@ -408,13 +408,23 @@ export interface Note { level: 'bad' | 'warn'; text: string }
 /** What else has to be on for a policy to do anything. Undefined while it is not known. */
 export interface Around { /** HTTPS is inspected. */ inspects?: boolean; /** Devices send their connections through Gateway. */ proxies?: boolean }
 const WEB_PORTS = new Set(['443', '80']);
-const always = (groups: Groups | null) => !!groups && groups.some((g) => g.every((c) => c.op === 'like' && /^\^?\.[*+]\??\$?$/.test(c.values[0])));
+/** Whether a condition fits everything: any text, every port, or all addresses. With `nearly`, those of one version of IP are enough. */
+function fitsAll({ field, op, values }: Condition, nearly: boolean): boolean {
+  if (op === 'like') return /^(?:\^?(?:\.[*+]?\??)?|(?:\.[*+]?\??)?\$|\^\.[*+]\??\$)$/.test(values[0]);
+  if (op === 'over') return Number(values[0]) <= 1;
+  if (op === 'under') return Number(values[0]) >= 65_535;
+  if (op !== 'is') return false;
+  if (field === 'port') return values.some((v) => { const [from, to] = v.split('..').map(Number); return from <= 1 && to >= 65_535; });
+  const open = selectorOf(field).raw === 'ip' ? values.filter((v) => v.endsWith('/0')) : [];
+  return nearly ? open.length > 0 : open.some((v) => v.includes(':')) && open.some((v) => !v.includes(':'));
+}
+const always = (groups: Groups | null, nearly: boolean) => !!groups && groups.some((g) => g.every((c) => fitsAll(c, nearly)));
 
 /** Whether it counts for everything and everybody. */
-export const countsForAll = (p: Pick<Policy, Part>) => PARTS.every((part) => !p[part]?.trim() || always(read(p[part])));
+export const countsForAll = (p: Pick<Policy, Part>, nearly = false) => PARTS.every((part) => !p[part]?.trim() || always(read(p[part]), nearly));
 export function notesOf(p: Pick<Policy, 'action' | 'filters' | 'traffic' | 'identity' | 'device_posture' | 'schedule' | 'expiration'>, around: Around = {}): Note[] {
   const kind = kindOf(p), out: Note[] = [], groups = read(p.traffic), block = p.action === 'block';
-  if (block && countsForAll(p)) out.push({ level: 'bad', text: `This blocks all ${KINDS[kind].all} of every device and every office${kind === 'dns' ? ', so nothing on the internet opens any more' : ''}.` });
+  if (block && countsForAll(p, true)) out.push({ level: 'bad', text: `This blocks all ${KINDS[kind].all} of every device and every office${kind === 'dns' ? ', so nothing on the internet opens any more' : ''}.` });
   else if (block && kind === 'l4' && !p.identity?.trim() && !p.device_posture?.trim() && groups?.some((g) => g.length > 0 && g.every((c) => (c.field === 'port' && c.op === 'is' && c.values.some((v) => WEB_PORTS.has(v))) || (c.field === 'protocol' && c.op === 'is')))) out.push({ level: 'bad', text: 'This closes what every website uses, for everybody.' });
   if (kind === 'http' && around.inspects === false && p.action !== 'off') out.push({ level: 'warn', text: 'Gateway does not inspect HTTPS now, so this policy only sees the few pages without encryption. Turn on the inspection under Settings.' });
   if ((kind === 'http' || kind === 'l4') && around.proxies === false) out.push({ level: 'warn', text: 'Your devices only send DNS lookups to Gateway now, so this policy does not count for them. Change this under Devices, Settings.' });
@@ -426,12 +436,12 @@ export function notesOf(p: Pick<Policy, 'action' | 'filters' | 'traffic' | 'iden
 
 /* ---------- The order ---------- */
 
-/** The rounds in which web policies are looked at. The others have one. */
-const round = (p: Policy) => (kindOf(p) !== 'http' ? 0 : p.action === 'off' || p.action === 'on' ? 0 : p.action === 'isolate' || p.action === 'noisolate' ? 1 : p.action === 'forward' ? 3 : 2);
+/** The rounds in which web policies are looked at. DNS policies have two: those that need the answer count after those that only need the question. */
+const round = (p: Pick<Policy, 'action' | 'filters' | 'traffic'>) => (kindOf(p) === 'dns' ? Number(/\bdns\.(?:resolved_|dst\.geo|authoritative|response|cname)/.test(p.traffic ?? '')) : kindOf(p) !== 'http' ? 0 : p.action === 'off' || p.action === 'on' ? 0 : p.action === 'isolate' || p.action === 'noisolate' ? 1 : p.action === 'forward' ? 3 : 2);
 /** Policies that the organization shares count before all others, whatever their number is, and cannot be moved. */
 export const inOrder = (rows: Policy[], kind: Kind) => rows.filter((p) => kindOf(p) === kind).sort((a, b) => Number(!!b.read_only) - Number(!!a.read_only) || (a.precedence ?? 0) - (b.precedence ?? 0));
-/** The policy that decides about everything before this one is reached. */
-export const hiddenBy = (list: Policy[], p: Policy, now = Date.now()) => list.slice(0, list.indexOf(p)).find((x) => x.enabled && ['allow', 'block', 'off'].includes(x.action) && round(x) === round(p) && countsForAll(x) && !saySchedule(x.schedule) && !isOver(x, now));
+/** The policy that decides about everything before this one is reached. A lookup that was blocked has no answer, so that also hides the DNS policies for answers, wherever they stand. */
+export const hiddenBy = (list: Policy[], p: Policy, now = Date.now()) => list.find((x, i) => x.enabled && (round(x) === round(p) ? i < list.indexOf(p) && ['allow', 'block', 'off'].includes(x.action) : kindOf(x) === 'dns' && kindOf(p) === 'dns' && x.action === 'block' && round(x) < round(p)) && countsForAll(x) && !saySchedule(x.schedule) && !isOver(x, now));
 /** The list with one of them at another place. */
 export function moved<T>(list: T[], from: number, to: number): T[] {
   const rest = list.filter((_, i) => i !== from);
@@ -448,6 +458,29 @@ export function orderBody(rows: Policy[], ids: string[]): { id: string; preceden
 }
 /** The number for a new policy: behind all others of its kind. */
 export const lastNumber = (rows: Policy[]) => Math.max(0, ...rows.map((p) => p.precedence ?? 0)) + 1000;
+/**
+ * A number for a new policy directly before another one. Cloudflare takes no number twice, also not for another kind of traffic.
+ * Without a free one, the policies from there on get later numbers first, which leaves their order as it is.
+ */
+export function numberBefore(rows: Policy[], p: Policy): { precedence: number; away: { id: string; precedence: number }[] } {
+  const own = inOrder(rows, kindOf(p)).filter((x) => !x.read_only), at = own.indexOf(p), taken = new Set(rows.map((x) => x.precedence)), low = own[at - 1]?.precedence ?? 0, high = p.precedence ?? 0, middle = Math.floor((low + high) / 2);
+  for (let step = 0; step <= high - low; step++) for (const n of [middle - step, middle + step]) if (n > low && n < high && !taken.has(n)) return { precedence: n, away: [] };
+  const later = own.slice(at);
+  return { precedence: high, away: later.map((x, i) => ({ id: x.id, precedence: later[i + 1]?.precedence ?? lastNumber(rows) })) };
+}
+export interface Place extends ReturnType<typeof numberBefore> { text: string; notes: Note[] }
+/** Where a new policy goes: behind all others, or before the one that decided about the entry with which it began (`decided` is its ID). */
+export function placeFor(rows: Policy[], p: Pick<Policy, 'action' | 'filters' | 'traffic' | 'identity' | 'device_posture'>, decided?: string, now = Date.now()): Place {
+  const kind = kindOf(p), by = rows.find((x) => x.id === decided), notes: Note[] = [], warn = (text: string) => { notes.push({ level: 'warn', text }); };
+  if (decided && !by) warn('The policy that decided about this is gone, so this one goes to the end. Look whether another policy decides about it before.');
+  const same = by && kindOf(by) === kind, before = same && !by.read_only && round(by) >= round(p) ? by : undefined;
+  if (same && by.read_only) warn(`${by.name} decided about this. It comes from your organization and counts before all others, so this policy cannot change that.`);
+  else if (same && !before) warn(kind === 'http' && round(by) ? `${by.name} decided about this, and it counts before this policy, wherever you put it.` : kind === 'http' ? `${by.name} keeps Gateway from looking into this, and it counts before this policy, wherever you put it. So this policy cannot change that.` : `${by.name} decided about this. It looks at the question and this policy at the answer, so this one counts later.`);
+  const to = before ? numberBefore(rows, before) : { precedence: lastNumber(rows), away: [] }, moves = new Map(to.away.map((x) => [x.id, x.precedence]));
+  const me: Policy = { ...p, id: '', name: '', enabled: true, precedence: to.precedence }, list = inOrder([...rows.map((x) => ({ ...x, precedence: moves.get(x.id) ?? x.precedence })), me], kind), hidden = hiddenBy(list, me, now);
+  if (hidden) warn(`This policy is never reached, because ${hidden.name} decides about everything before.`);
+  return { ...to, notes, text: before ? `It goes directly before ${before.name}, which decided about this.` : list.length > 1 ? `It goes behind your other policies for ${KINDS[kind].all}.` : '' };
+}
 
 /* ---------- Saving ---------- */
 
@@ -506,8 +539,11 @@ export function settingsBody(kind: Kind, action: string, s: Settings, old: Row =
   if (action === 'redirect') put('redirect', { ...old.redirect, target_uri: s.to.trim(), preserve_path_and_query: s.path });
   if (action === 'quarantine') put('quarantine', { ...old.quarantine, file_types: s.files });
   if (kind === 'dns_resolver' && (s.servers.trim() || !s.other)) {
-    const known = [...list(old.dns_resolvers?.ipv4), ...list(old.dns_resolvers?.ipv6)] as Row[];
-    const servers = rowsOf(s.servers).map(serverOf).map(({ ip, port }) => { const { port: _port, ...rest } = known.find((r) => r.ip === ip) ?? { ip }; return { ...rest, ip, ...(port ? { port: Number(port) } : {}) } as Row; });
+    // Two servers can have the same address in different virtual networks, so each old one is used only once, first where the port fits too.
+    const known = [...list(old.dns_resolvers?.ipv4), ...list(old.dns_resolvers?.ipv6)] as Row[], wanted = s.servers.split(/[\s,;]+/).filter(Boolean).map(serverOf);
+    const take = (fits: (r: Row) => boolean) => { const at = known.findIndex(fits); return at < 0 ? undefined : known.splice(at, 1)[0]; };
+    const exact = wanted.map(({ ip, port }) => take((r) => r.ip === ip && Number(r.port ?? 53) === Number(port ?? 53)));
+    const servers = wanted.map(({ ip, port }, i) => { const { port: _port, ...rest } = exact[i] ?? take((r) => r.ip === ip) ?? { ip }; return { ...rest, ip, ...(port ? { port: Number(port) } : exact[i]?.port ? { port: exact[i].port } : {}) } as Row; }).filter((r, i, all) => !!exact[i] || all.findIndex((x) => x.ip === r.ip && x.port === r.port) === i);
     const four = servers.filter((r) => !r.ip.includes(':')), six = servers.filter((r) => r.ip.includes(':'));
     put('dns_resolvers', { ...(four.length ? { ipv4: four } : {}), ...(six.length ? { ipv6: six } : {}) });
     put('resolve_dns_through_cloudflare', undefined);

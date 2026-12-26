@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { actionOf, conditionProblem, countsForAll, hiddenBy, inOrder, isAddress, isOver, KIND_IDS, lastNumber, moved, notesOf, OFFERED, opsOf, orderBody, policyBody, read, sayPart, sayPolicy, saySchedule, scheduleOf, selectorOf, SELECTORS, settingsBody, settingsOf, settingsProblem, timesProblem, write, type Condition, type Kind, type Names, type Op, type Policy, type Settings } from '../../src/renderer/src/lib/zt-policy';
+import { actionOf, conditionProblem, countsForAll, hiddenBy, inOrder, isAddress, isOver, KIND_IDS, lastNumber, moved, notesOf, numberBefore, OFFERED, opsOf, orderBody, placeFor, policyBody, read, sayPart, sayPolicy, saySchedule, scheduleOf, selectorOf, SELECTORS, settingsBody, settingsOf, settingsProblem, timesProblem, write, type Condition, type Kind, type Names, type Op, type Policy, type Settings } from '../../src/renderer/src/lib/zt-policy';
 import { SEEDS } from '../mock/seeds.mjs';
 
 const LIST = '01302951-49f9-47c9-a400-0297e60b6a10';
@@ -96,6 +96,12 @@ describe('what is worth a word', () => {
     for (const fine of [{ action: 'allow' }, { traffic: 'host == "a.example"' }, { identity: 'identity.email == "a@example.com"' }, { filters: ['l4'], traffic: 'net.dst.port == 443', identity: 'identity.email == "a@example.com"' }, { filters: ['l4'], traffic: 'net.dst.port == 22' }] as Partial<Policy>[]) expect(bad(fine)).toEqual([]);
     expect([countsForAll(policy()), countsForAll(policy({ identity: 'identity.email == "a@example.com"' }))]).toEqual([true, false]);
   });
+  it('a policy that blocks everything in other words', () => {
+    for (const traffic of ['net.dst.ip in {0.0.0.0/0}', 'net.dst.ip in {10.0.0.0/8 ::/0}', 'net.src.ip in {0.0.0.0/0}', 'net.dst.port >= 1', 'net.dst.port >= 0', 'net.dst.port <= 65535', 'net.dst.port in {1..65535}', ...['.', '', '^', '.*', '.+', '^.*$', '.$'].map((p) => `host matches "${p}"`)]) expect(bad({ filters: ['l4'], traffic }), traffic).toHaveLength(1);
+    for (const traffic of ['net.dst.ip in {10.0.0.0/8}', 'not(net.dst.ip in {0.0.0.0/0})', 'net.dst.port >= 1024', 'net.dst.port in {1..1024}', 'host matches "^$"', 'host matches "^.$"', 'host matches "ads"', 'net.dst.ip in {0.0.0.0/0} and net.dst.port == 22']) expect(bad({ filters: ['l4'], traffic }), traffic).toEqual([]);
+    // Without the other version of IP, something is left for the policies below.
+    expect([countsForAll(policy({ traffic: 'net.dst.ip in {0.0.0.0/0}' })), countsForAll(policy({ traffic: 'net.dst.ip in {0.0.0.0/0 ::/0}' }))]).toEqual([false, true]);
+  });
   it('a policy that does nothing until something else is turned on', () => {
     const texts = (extra: Partial<Policy>, around: object) => notesOf(policy({ traffic: 'host == "a.example"', ...extra }), around).map((n) => n.text).join(' ');
     expect(texts({ filters: ['http'] }, { inspects: false, proxies: false })).toMatch(/does not inspect HTTPS.*only send DNS lookups/);
@@ -130,7 +136,51 @@ describe('the order', () => {
     const web = [policy({ id: 'off', filters: ['http'], action: 'off' }), policy({ id: 'block', filters: ['http'], traffic: 'host == "x.example"' })];
     expect(hiddenBy(web, web[1])).toBeUndefined();
   });
+  it('knows that a blocked lookup has no answer, so that no policy for answers is reached, wherever it stands', () => {
+    const block = policy({ id: 'block', action: 'block', precedence: 2000 }), answer = policy({ id: 'answer', action: 'allow', traffic: 'dns.dst.geo.country == "DE"', precedence: 1000 }), list = inOrder([block, answer], 'dns');
+    expect([hiddenBy(list, answer)?.id, hiddenBy(list, block)]).toEqual(['block', undefined]);
+    // An allowed lookup does get its answer.
+    expect(hiddenBy([{ ...block, action: 'allow' }, answer], answer)).toBeUndefined();
+    expect(placeFor([block], answer).notes.map((n) => n.text)).toEqual([`This policy is never reached, because ${block.name} decides about everything before.`]);
+  });
   it('puts new ones behind all others', () => expect([lastNumber(rows), lastNumber([])]).toEqual([4000, 1000]));
+
+  const allow = (host: string, extra: Partial<Policy> = {}) => policy({ id: '', action: 'allow', traffic: `host == "${host}"`, ...extra });
+  /** What Cloudflare has afterwards, in its order. Two policies with one number are refused. */
+  const after = (all: Policy[], p: Policy, decided?: string) => {
+    const { precedence, away } = placeFor(all, p, decided), next = [...all.map((x) => ({ ...x, precedence: away.find((a) => a.id === x.id)?.precedence ?? x.precedence })), { ...p, id: 'new', precedence }];
+    expect(new Set(next.map((x) => x.precedence)).size).toBe(next.length);
+    return ids(inOrder(next, 'dns'));
+  };
+  it('puts one that begins in the log before the policy that decided there', () => {
+    expect(after(rows, allow('y.example'), 'b')).toEqual(['a', 'new', 'b', 'c']);
+    expect(after(rows, allow('y.example'), 'a')).toEqual(['new', 'a', 'b', 'c']);
+    expect(after(rows, allow('y.example'))).toEqual(['a', 'b', 'c', 'new']);
+    expect(placeFor(rows, allow('y.example'), 'b')).toMatchObject({ away: [], text: 'It goes directly before A, which decided about this.' });
+    // The number in the middle belongs to a policy for the web.
+    expect(numberBefore([policy({ id: 'x', precedence: 1000 }), policy({ id: 'web', filters: ['http'], precedence: 1500 }), policy({ id: 'y', precedence: 2000 })], policy({ id: 'n' })).precedence).not.toBe(1500);
+  });
+  it('makes room where no number is free, and leaves the order as it is', () => {
+    const close = [policy({ id: 'a', precedence: 1 }), policy({ id: 'web', filters: ['http'], precedence: 2 }), policy({ id: 'b', precedence: 3 }), policy({ id: 'c', precedence: 4 })];
+    expect(after(close, allow('y.example'), 'a')).toEqual(['new', 'a', 'b', 'c']);
+    expect(after(close, allow('y.example'), 'b')).toEqual(['a', 'new', 'b', 'c']);
+    expect(after(close, allow('y.example'), 'c')).toEqual(['a', 'b', 'new', 'c']);
+    expect(placeFor(close, allow('y.example'), 'b').away.map((x) => x.id)).toEqual(['b', 'c']);
+  });
+  it('says when the new one cannot change what was decided', () => {
+    const said = (all: Policy[], p: Policy, decided?: string) => placeFor(all, p, decided).notes.map((n) => n.text).join(' '), web = (id: string, extra: Partial<Policy>) => policy({ id, name: id, filters: ['http'], traffic: 'host == "x.example"', ...extra });
+    expect(said(rows, allow('y.example'), 'a')).toBe('');
+    expect(said(rows, allow('y.example'), 'b')).toBe('This policy is never reached, because A decides about everything before.');
+    expect(said(rows, allow('y.example'), 'gone')).toContain('is gone');
+    expect(said([policy({ id: 's', name: 'Shared', read_only: true, traffic: 'host == "x.example"' })], allow('x.example'), 's')).toMatch(/^Shared decided about this. It comes from your organization/);
+    expect(said([web('Bank', { action: 'off' })], web('', { action: 'block' }), 'Bank')).toMatch(/keeps Gateway from looking/);
+    expect(said([web('Bank', { action: 'off' })], web('', { action: 'off' }), 'Bank')).toBe('');
+    expect(said([policy({ id: 'q', name: 'Q', traffic: 'host == "x.example"' })], allow('', { traffic: 'any(dns.dst.geo.country[*] == "DE")' }), 'q')).toContain('looks at the question and this policy at the answer');
+    // Also without the log: behind one that decides about everything, nothing is reached.
+    expect(said(rows, allow('y.example'))).toBe('This policy is never reached, because A decides about everything before.');
+    // With another kind of traffic, what decided no longer matters.
+    expect(placeFor(rows, allow('y.example', { filters: ['l4'] }), 'b')).toMatchObject({ precedence: 4000, notes: [], text: '' });
+  });
 });
 
 describe('saving', () => {
@@ -158,6 +208,13 @@ describe('saving', () => {
     expect(s.servers).toBe('10.0.0.53:5353\n[2001:db8::53]:54');
     expect(settingsBody('dns_resolver', 'resolve', s, old)).toEqual(old);
     expect(settingsBody('dns_resolver', 'resolve', { ...s, servers: '10.0.0.53\n1.1.1.1' }, old).dns_resolvers).toEqual({ ipv4: [{ ip: '10.0.0.53', vnet_id: 'v', route_through_private_network: true }, { ip: '1.1.1.1' }] });
+  });
+  it('keeps servers with the same address apart', () => {
+    const both = { dns_resolvers: { ipv4: [{ ip: '10.0.0.53', vnet_id: 'a' }, { ip: '10.0.0.53', vnet_id: 'b' }] } }, ports = { dns_resolvers: { ipv4: [{ ip: '10.0.0.53', port: 5353, vnet_id: 'a' }, { ip: '10.0.0.53', port: 53 }] } }, s = settingsOf({ rule_settings: both }), t = settingsOf({ rule_settings: ports });
+    expect(settingsBody('dns_resolver', 'resolve', s, both)).toEqual(both);
+    expect(settingsBody('dns_resolver', 'resolve', t, ports)).toEqual(ports);
+    expect(settingsBody('dns_resolver', 'resolve', { ...t, servers: '10.0.0.53\n10.0.0.53:5353' }, ports).dns_resolvers).toEqual({ ipv4: [{ ip: '10.0.0.53', port: 53 }, { ip: '10.0.0.53', port: 5353, vnet_id: 'a' }] });
+    expect(settingsBody('dns_resolver', 'resolve', { ...s, servers: '1.1.1.1\n1.1.1.1' }, {}).dns_resolvers).toEqual({ ipv4: [{ ip: '1.1.1.1' }] });
   });
   it('checks what an action needs', () => {
     const s = settingsOf();

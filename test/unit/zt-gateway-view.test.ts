@@ -44,7 +44,7 @@ const [device] = SEEDS['devices/devices'] as { id: string }[], [profile] = SEEDS
 describe('Gateway', () => {
   it('opens with what it saw, what it blocked, and why', async () => {
     const words = await clean('gateway');
-    for (const part of ['DNS lookups', 'Web requests', 'Network connections', 'Policies blocked', 'Domains that were blocked login-check.phishing.example.net', 'Policies that decide most', 'Block malware and phishing', 'People who were blocked most', 'Why they were blocked Malware', 'Countries that it came from', 'Sri Lanka']) expect(words).toContain(part);
+    for (const part of ['DNS lookups', 'Web requests', 'Network connections', 'Gateway blocked', 'Domains that were blocked login-check.phishing.example.net', 'Policies that decide most', 'Block malware and phishing', 'People who were blocked most', 'Kinds that were blocked Malware', 'Countries that it came from', 'Sri Lanka']) expect(words).toContain(part);
   });
   it.each([['http', ['Websites that were blocked', 'Customer data stays here', 'Most data', 'files and found', 'opened in an isolated browser']], ['l4', ['Servers that were blocked 10.0.8.14, port 22', 'Protocols', 'No SSH to production', 'Countries of the servers']]])('has figures for %s', async (kind, parts) => { const words = await clean('gateway', 'overview', kind); for (const part of parts) expect(words).toContain(part); });
   it('says how to begin when nothing arrives', async () => {

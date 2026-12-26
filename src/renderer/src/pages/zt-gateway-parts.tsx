@@ -73,7 +73,7 @@ export function useSaveConfig(seen: Config, success: string, { inline, onDone }:
   const account = useAccount(), path = `/accounts/${account.id}/gateway/configuration`, load = async () => (await get<{ settings?: Config } | null>(path))?.settings ?? {};
   return useAction(async (change: Row) => {
     const now = await load(), names = Object.keys(change);
-    if (configMoved(seen, now, names)) throw new Error('This was changed elsewhere after you opened it, so nothing was saved. It is loaded again, so look at it first.');
+    if (configMoved(seen, now, names)) throw new Error(`This was changed elsewhere after you opened it, so nothing was saved. ${inline ? 'Close this window and open it again.' : 'It is loaded again, so look at it first.'}`);
     await call({ method: 'PATCH', path, body: configBody(now, change) });
     const after = await load(), odd = names.some((n) => { const want = change[n], got = after[n]; return want && typeof want === 'object' ? Object.entries(want).some(([k, v]) => typeof v !== 'object' && !(!v && !got?.[k]) && got?.[k] !== v) : (want ?? null) !== (got ?? null); });
     if (odd) throw new Error('Cloudflare did not save this as you chose. Your plan may leave it out. Look at it in Cloudflare.');

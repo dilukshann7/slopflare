@@ -12,7 +12,7 @@ import { go } from '../lib/route';
 import { permissionName } from '../lib/token';
 import type { LogKind } from '../lib/zt-gateway';
 import { isHidden } from '../lib/zt-figures';
-import { detailOf, factsOf, isPerson, keyOf, loadLog, LOG_KINDS, LOG_PAGE, logFields, personIn, resultOf, startFrom, subjectOf, together } from '../lib/zt-logs';
+import { detailOf, factsOf, isPerson, keyOf, loadLog, LOG_KINDS, LOG_PAGE, logFields, notByPolicy, personIn, resultOf, startFrom, subjectOf, together } from '../lib/zt-logs';
 import { inOrder, type Policy } from '../lib/zt-policy';
 import { RangePicker } from '../ui/figures';
 import { Filters } from '../ui/filters';
@@ -53,12 +53,11 @@ export function GatewayLog({ kind, policy, head }: { kind: LogKind; /** Only wha
   useEffect(() => { wanted = undefined; }, []);
   const loaded = useResource(RULES).query.data?.rows as Policy[] | undefined, rules = loaded ?? [], lost = loaded ? 'A policy that is gone' : 'A policy', names = useGatewayNames(kind === 'dns' ? ['locations'] : []), policies = inOrder(rules, kind).map((p): [string, string] => [p.id, p.name]);
   const asked = [...filters, ...(policy ? [{ field: 'policy', op: 'is', value: policy } as Filter] : [])];
-  const query = useInfiniteQuery<{ rows: Row[]; since: string; until: string }, CfError, Row[], unknown[], { since: string; until: string } | undefined>({
+  const query = useInfiniteQuery<{ rows: Row[]; since: string; until: string }, CfError, Row[], unknown[], { since: string; until: string; after: Row } | undefined>({
     queryKey: ['gateway-log', account.id, kind, range, asked], gcTime: 0,
-    queryFn: async ({ pageParam }) => { const { since, until } = pageParam ?? rangeOf(range); return { rows: await loadLog(account.id, kind, { since, until }, asked), since, until }; },
+    queryFn: async ({ pageParam }) => { const { since, until } = pageParam ?? rangeOf(range); return { rows: await loadLog(account.id, kind, { since, until }, asked, pageParam?.after), since, until }; },
     initialPageParam: undefined,
-    // The next page begins with the time at which this one ends, because several entries can have the same.
-    getNextPageParam: ({ rows, since, until }) => { const last = rows.at(-1)?.datetime; return rows.length < LOG_PAGE || !last || last === until ? undefined : { since, until: last }; },
+    getNextPageParam: ({ rows, since, until }) => (rows.length < LOG_PAGE ? undefined : { since, until, after: rows.at(-1)! }),
     select: (data) => together(kind, data.pages.map((p) => p.rows)),
     placeholderData: (old, before) => (before?.queryKey[2] === kind ? old : undefined),
   });
@@ -95,7 +94,7 @@ export function GatewayLog({ kind, policy, head }: { kind: LogKind; /** Only wha
         {rows.length > 0 && <div className="table-foot"><span>{hidden ? `Names and IP addresses are hidden. To see them, add the permission “${permissionName(PII)}” to your API token.` : 'Only shown here, and not kept on this computer.'}</span>{query.hasNextPage && <Button busy={query.isFetchingNextPage} onClick={() => query.fetchNextPage()}>Load more</Button>}</div>}
       </Card>
       {at && <Entry key={open} kind={kind} entry={at} rule={ruleOf(at)} lost={lost} onMake={() => { setOpen(null); setMaking(at); }} onClose={() => setOpen(null)} onNewer={open! > 0 ? () => setOpen(open! - 1) : undefined} onOlder={open! < rows.length - 1 ? () => setOpen(open! + 1) : undefined} />}
-      {making && <PolicyDialog start={{ kind, action: resultOf(kind, making).status === 'blocked' ? 'allow' : 'block', name: `${resultOf(kind, making).status === 'blocked' ? 'Allow' : 'Block'} ${subjectOf(kind, making)}`, conditions: startFrom(kind, making) }} onSaved={(id) => go('gateway', 'rules', id)} onClose={() => setMaking(null)} />}
+      {making && <PolicyDialog start={{ kind, action: resultOf(kind, making).status === 'blocked' ? 'allow' : 'block', name: `${resultOf(kind, making).status === 'blocked' ? 'Allow' : 'Block'} ${subjectOf(kind, making)}`, conditions: startFrom(kind, making), decided: making.policyId || making.ruleId || undefined, remark: notByPolicy(kind, making) }} onSaved={(id) => go('gateway', 'rules', id)} onClose={() => setMaking(null)} />}
     </div>
   );
 }

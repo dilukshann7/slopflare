@@ -4,8 +4,8 @@ import type { Row } from '../../src/renderer/src/lib/resource';
 const request = vi.fn();
 vi.stubGlobal('window', { slopflare: { request } });
 const { addressesOf, answers, configBody, configMoved, daysLeft, endpointsOf, gatewayTodos, loggedOf, loggingBody, officeProblem, placeBody, reviewBody, reviewOf, scoreOf } = await import('../../src/renderer/src/lib/zt-gateway');
-const { detailOf, factsOf, keyOf, loadLog, logFields, logFilter, personIn, resultOf, startFrom, subjectOf, together } = await import('../../src/renderer/src/lib/zt-logs');
-const { loadDetails, loadExtra, loadPolicy, wasBlocked } = await import('../../src/renderer/src/lib/zt-figures');
+const { detailOf, factsOf, keyOf, loadLog, logFields, logFilter, notByPolicy, personIn, resultOf, startFrom, subjectOf, together } = await import('../../src/renderer/src/lib/zt-logs');
+const { loadDetails, loadExtra, loadHits, loadPolicy, wasBlocked } = await import('../../src/renderer/src/lib/zt-figures');
 const { rangeOf } = await import('../../src/renderer/src/lib/ranges');
 const { problems } = await import('../mock/graphql.mjs');
 afterEach(() => request.mockReset());
@@ -88,6 +88,22 @@ describe('the logs', () => {
       expect(query).not.toContain(value === '12' ? '"12"' : `"${value}"`);
     }
   });
+  it('go on after the last entry, also when many have the same time', async () => {
+    answer([]);
+    for (const [kind, key] of [['dns', 'queryId'], ['http', 'requestId'], ['l4', 'sessionId']] as const) {
+      await loadLog('acc', kind, rangeOf('24h'), [{ field: 'policy', op: 'is', value: 'p' }], { datetime: '2026-12-20T00:00:00Z', [key]: 'last' });
+      const { query, variables } = asked();
+      expect(problems(query, variables)).toEqual([]);
+      expect(query).toContain(`{ OR: [{ datetime_lt: $at }, { datetime: $at, ${key}_lt: $after }] }`);
+      expect(variables).toMatchObject({ at: '2026-12-20T00:00:00Z', after: 'last' });
+    }
+  });
+  it('say what a new policy cannot change', () => {
+    expect(notByPolicy('dns', { resolverDecision: 'blockedAlwaysCategory', blocked: 1, policyId: '' })).toContain('None of your policies');
+    expect(notByPolicy('dns', { resolverDecision: 'allowedOnNoLocation', blocked: 0 })).toContain('no location');
+    expect(notByPolicy('http', { action: 'block', ruleId: 'r', blockedFileReason: 'avScan' })).toContain('a file in it');
+    expect([notByPolicy('http', { action: 'block', ruleId: 'r', blockedFileReason: 'none' }), notByPolicy('dns', { resolverDecision: 'allowedOnNoPolicyMatch', blocked: 0 })]).toEqual([undefined, undefined]);
+  });
   it('put values beside the question, not into it', () => {
     expect(logFilter('dns', [{ field: 'domain', op: 'has', value: '50%_x"' }, { field: 'result', op: 'is', value: 'blocked' }, { field: 'later', op: 'is', value: 'x' }])).toEqual({ text: ['{ queryName_like: $f0 }', '{ blocked: 1, overridden: 0 }'], types: ['$f0: string!'], values: { f0: '%50\\%\\_x"%' } });
     expect(logFilter('l4', [{ field: 'port', op: 'not', value: '22' }])).toEqual({ text: ['{ destinationPort_neq: $f0 }'], types: ['$f0: uint16!'], values: { f0: 22 } });
@@ -133,6 +149,19 @@ describe('figures', () => {
     }
     for (const [{ body }] of request.mock.calls) expect(problems(body.query, body.variables)).toEqual([]);
     expect(request.mock.calls).toHaveLength(16);
+  });
+  it('count policies of the resolver too, and compare a period with one that was counted in the same way', async () => {
+    const data = (rows: Row) => request.mockResolvedValue({ ok: true, status: 200, ms: 1, errors: [], result: { data: { viewer: { accounts: [rows] } } } }), body = () => request.mock.calls.at(-1)![0].body as { query: string; variables: Row };
+    data({ dns: [{ count: 2, dimensions: { id: 'a' } }], resolver: [{ count: 5, dimensions: { id: 'r' } }], web: [], network: [] });
+    expect(await loadHits('acc', rangeOf('7d'))).toEqual({ a: 2, r: 5 });
+    expect(problems(body().query, body().variables)).toEqual([]);
+    expect(body().query).toContain('id: resolverPolicyId');
+    data({});
+    await loadDetails('acc', rangeOf('7d'), 'dns');
+    const shape = (name: string) => new RegExp(`\\b${name}: (\\w+)\\(limit: 50, filter: \\{[^}]*\\}[^)]*\\) (\\{.*\\})`).exec(body().query)?.slice(1);
+    expect(shape('now')).toEqual(shape('before'));
+    // The kind of a domain is only a reason where a kind was blocked.
+    expect(body().query).toMatch(/gatewayResolverByCategoryAdaptiveGroups\([^)]*resolverDecision_in: \[3, 6\]/);
   });
   it('know what was blocked', () => expect([{ resolverDecision: 3 }, { resolverDecision: 10 }, { action: 'block' }, { action: 'allow' }, { action: '' }].map(wasBlocked)).toEqual([true, false, true, false, false]));
 });

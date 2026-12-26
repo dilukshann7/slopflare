@@ -53,14 +53,19 @@ export function logFilter(kind: LogKind, filters: Filter[]): { text: string[]; t
   }
   return { text, types, values };
 }
-/** The next page begins at the time of the last entry, because several can have the same. `known` are those that were there already. */
-export async function loadLog(account: string, kind: LogKind, range: Pick<Range, 'since' | 'until'>, filters: Filter[], until = range.until): Promise<Row[]> {
+/** One page, newest first. The next one begins after the last entry, by its time and its ID, because several can have the same time. */
+export async function loadLog(account: string, kind: LogKind, range: Pick<Range, 'since' | 'until'>, filters: Filter[], after?: Row): Promise<Row[]> {
   const { name, key, fields } = SETS[kind], { text, types, values } = logFilter(kind, filters);
+  if (after) {
+    text.push(`{ OR: [{ datetime_lt: $at }, { datetime: $at, ${key}_lt: $after }] }`);
+    types.push('$at: Time!', '$after: string!');
+    Object.assign(values, { at: after.datetime, after: after[key] });
+  }
   const data = await figures<{ rows: Row[] }>(account, `query GatewayLog(${['$account: string!', '$since: Time!', '$until: Time!', ...types].join(', ')}) {
     viewer { accounts(filter: { accountTag: $account }) {
       rows: ${name}(limit: ${LOG_PAGE}, filter: { datetime_geq: $since, datetime_leq: $until${text.length ? `, AND: [${text.join(', ')}]` : ''} }, orderBy: [datetime_DESC, ${key}_DESC]) { ${fields} }
     } }
-  }`, { since: range.since, until, ...values });
+  }`, { since: range.since, until: range.until, ...values });
   return data?.rows ?? [];
 }
 /** Entries of several pages, each one once. */
@@ -110,6 +115,13 @@ export function factsOf(kind: LogKind, r: Row, known: Known): Facts {
   return [['What', full(what)], ['From', full(who)]];
 }
 
+/** What no policy of yours decided. Another policy may not change that, so whoever makes one from here has to know. */
+export function notByPolicy(kind: LogKind, r: Row): string | undefined {
+  if (kind === 'dns' && r.resolverDecision === 'allowedOnNoLocation') return 'This lookup came from no location that you have entered, so no policy counts for it.';
+  if (resultOf(kind, r).status !== 'blocked') return undefined;
+  if (r.blockedFileReason && r.blockedFileReason !== 'none') return 'This was blocked because of a file in it. A policy that allows the website does not change that.';
+  return r.policyId || r.ruleId ? undefined : 'None of your policies blocked this, so a policy that allows it may change nothing.';
+}
 /** The condition with which a new policy about this entry begins. */
 export function startFrom(kind: LogKind, r: Row): Condition[] {
   if (kind === 'dns') return [{ field: 'domain', op: 'is', values: [String(r.queryName).replace(/\.$/, '')] }];

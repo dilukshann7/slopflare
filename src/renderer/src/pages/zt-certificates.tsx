@@ -15,12 +15,13 @@ const STEPS = 'Make one, put it on your devices, and only then use it for the in
 
 /** The certificates with which Gateway looks into encrypted traffic, from making one to using it. */
 export function CertificateList() {
-  const account = useAccount(), base = `/accounts/${account.id}/gateway/certificates`, { key, query } = useResource(CERTIFICATES), rows = (query.data?.rows ?? []) as Certificate[], config = useConfig().data, inspects = !!config?.tls_decrypt?.enabled, [making, setMaking] = useState(false);
+  const account = useAccount(), base = `/accounts/${account.id}/gateway/certificates`, { key, query } = useResource(CERTIFICATES), rows = (query.data?.rows ?? []) as Certificate[], config = useConfig(), /** Undefined while it is not known. */ inspects = config.data && !!config.data.tls_decrypt?.enabled, [making, setMaking] = useState(false);
   const refresh = [key, configKey(account.id)], waiting = rows.some((c) => c.binding_status?.startsWith('pending'));
   usePolling('gateway-certificates', waiting, 5000, query.refetch);
   const turn = useAction(({ c, on }: { c: Certificate; on: boolean }) => call({ method: 'POST', path: `${base}/${enc(c.id)}/${on ? 'activate' : 'deactivate'}` }), { success: ({ on }) => (on ? 'Cloudflare gets the certificate ready' : 'Cloudflare withdraws the certificate'), refresh, needs: NEEDS });
-  const use = useAction(async (c: Certificate) => {
+  const use = useAction(async ({ c, off }: { c: Certificate; /** The question said that nothing changes yet. */ off: boolean }) => {
     const path = `/accounts/${account.id}/gateway/configuration`, now = (await get<{ settings?: Config } | null>(path))?.settings ?? {};
+    if (off && now.tls_decrypt?.enabled) throw new Error('Somebody turned the inspection on meanwhile, so nothing was changed. This certificate would count for all devices at once.');
     await call({ method: 'PATCH', path, body: configBody(now, { certificate: { id: c.id } }) });
   }, { success: 'Gateway uses this certificate now', refresh, needs: NEEDS });
   const remove = useAction((c: Certificate) => call({ method: 'DELETE', path: `${base}/${enc(c.id)}` }), { success: 'Certificate deleted', refresh, needs: NEEDS });
@@ -32,7 +33,7 @@ export function CertificateList() {
     else if (res) throw new Error(res.error ?? 'The file could not be saved.');
   });
   const busy = turn.isPending || use.isPending || remove.isPending, add = <Button kind="primary" onClick={() => setMaking(true)}><Plus size={15} /> New certificate</Button>;
-  const askUse = () => ask({ title: 'Use this certificate for the inspection?', action: 'Use it', typeToConfirm: inspects ? 'use' : undefined, safe: !inspects, body: inspects ? <div className="stack tight"><p><b>Gateway inspects HTTPS now, so this counts at once.</b> Every device that does not have the new certificate shows a warning on almost every website, and many apps stop working.</p><p>Save the certificate and put it on all of your devices first.</p></div> : 'Gateway does not inspect HTTPS now, so nothing changes for your devices yet. Put the certificate on them before you turn the inspection on.' });
+  const askUse = () => ask({ title: 'Use this certificate for the inspection?', action: 'Use it', typeToConfirm: inspects === false ? undefined : 'use', safe: inspects === false, body: inspects !== false ? <div className="stack tight"><p><b>{inspects ? 'Gateway inspects HTTPS now, so this counts at once.' : 'It could not be read whether Gateway inspects HTTPS now. If it does, this counts at once.'}</b> Every device that does not have the new certificate shows a warning on almost every website, and many apps stop working.</p><p>Save the certificate and put it on all of your devices first.</p></div> : 'Gateway does not inspect HTTPS now, so nothing changes for your devices yet. Put the certificate on them before you turn the inspection on.' });
   return (
     <>
       <Card title={<><h2>Certificates</h2>{rows.length > 0 && <span className="count">{num(rows.length)}</span>}</>} actions={rows.length > 0 && add}>
@@ -50,7 +51,7 @@ export function CertificateList() {
                       <td title={dateTime(c.expires_on)}>{over ? <Badge status="expired" /> : Number.isFinite(left) ? <>{new Date(c.expires_on!).toLocaleDateString(undefined, { dateStyle: 'medium' })}{left < 60 && <div className="small muted">In {num(left)} days</div>}</> : 'Not known'}</td>
                       <td><div className="row" style={{ justifyContent: 'flex-end' }}>
                         {c.binding_status === 'inactive' && !over && <Button disabled={busy} onClick={() => turn.mutate({ c, on: true })}>Get it ready</Button>}
-                        {ready && !c.in_use && !over && <Button disabled={busy} onClick={async () => { if (await askUse()) use.mutate(c); }}>Use for the inspection</Button>}
+                        {ready && !c.in_use && !over && <Button disabled={busy || config.isLoading} onClick={async () => { if (await askUse()) use.mutate({ c, off: inspects === false }); }}>Use for the inspection</Button>}
                         {ready && !c.in_use && <Button disabled={busy} onClick={async () => { if (await ask({ title: `Withdraw ${name}?`, body: 'It can no longer be chosen for the inspection. You can get it ready again later.', action: 'Withdraw', safe: true })) turn.mutate({ c, on: false }); }}>Withdraw</Button>}
                         <IconButton label={`Save the certificate ${name} to a file`} disabled={save.isPending} onClick={() => save.mutate(c)}><Download size={15} /></IconButton>
                         {c.binding_status === 'inactive' && <IconButton danger label={`Delete the certificate ${name}`} disabled={busy} onClick={async () => { if (await ask({ title: `Delete ${name}?`, body: 'It is not in use. If it is still on devices, take it off there as well.', action: 'Delete certificate' })) remove.mutate(c); }}><Trash2 size={15} /></IconButton>}

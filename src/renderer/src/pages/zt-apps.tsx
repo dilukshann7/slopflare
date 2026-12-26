@@ -7,7 +7,7 @@ import { bytes, dash, num } from '../lib/format';
 import { rangeOf, type RangeId } from '../lib/ranges';
 import { go } from '../lib/route';
 import { reviewBody, reviewOf, REVIEWS, scoreOf, type Review, type Reviews } from '../lib/zt-gateway';
-import { loadApps } from '../lib/zt-figures';
+import { loadApps, MOST_APPS } from '../lib/zt-figures';
 import { Figures, RangePicker, Tile, useRange } from '../ui/figures';
 import { ask, Async, Button, Card, Empty, SearchBox, Segmented } from '../ui/kit';
 import { RANGES } from './access-figures';
@@ -46,11 +46,13 @@ function Used({ range }: { range: RangeId }) {
       {(all) => {
         const apps = all.filter((a) => a.dimensions.applicationId);
         if (!apps.length) return <Card><Empty title="No apps were seen in this period" action={<Button onClick={() => go('gateway', 'settings')}>Open the settings</Button>}>Gateway recognizes apps in the web traffic of your devices. The Cloudflare client has to send their traffic through Gateway, and HTTPS has to be inspected.</Empty></Card>;
+        // More may be in use than were asked for.
+        const cut = all.length >= MOST_APPS ? '+' : '', count = (n?: number | false) => (typeof n === 'number' ? `${num(n)}${cut}` : dash);
         const open = reviews && apps.filter((a) => reviewOf(reviews, a.dimensions.applicationId) === 'unreviewed').length, bad = reviews && apps.filter((a) => reviewOf(reviews, a.dimensions.applicationId) === 'unapproved').length;
         return (
           <div className="stack">
-            <Figures query={query} what="the apps">{() => <div className="tiles"><Tile label="Apps in use" value={num(apps.length)} note="Recognized by Cloudflare" /><Tile label="Not looked at" value={num(open)} note="Nobody has decided about them" /><Tile label="Not approved" value={num(bad)} note="And used all the same" /></div>}</Figures>
-            <Card title={<><h2>Used by your people</h2><span className="count">{num(apps.length)}</span></>}>
+            <Figures query={query} what="the apps">{() => <div className="tiles"><Tile label="Apps in use" value={count(apps.length)} note={cut ? 'Only the busiest are listed' : 'Recognized by Cloudflare'} /><Tile label="Not looked at" value={count(open)} note="Nobody has decided about them" /><Tile label="Not approved" value={count(bad)} note="And used all the same" /></div>}</Figures>
+            <Card title={<><h2>Used by your people</h2><span className="count">{count(apps.length)}</span></>}>
               <div className="table-wrap"><table>
                 <thead><tr><th>App</th><th className="num">People</th><th className="num">Requests</th><th className="num">Sent</th><th className="num">Received</th><th>Your decision</th></tr></thead>
                 <tbody>{apps.map((a) => { const name = nameOf(a.dimensions.applicationId); return <tr key={a.dimensions.applicationId}><td><div className="cell">{name}</div><div className="small faint">{kindOf(a.dimensions.applicationTypeId)}</div></td><td className="num">{num(a.uniq.users)}</td><td className="num">{num(a.sum.requests)}</td><td className="num">{bytes(a.sum.bodyBytesSent)}</td><td className="num">{bytes(a.sum.bodyBytesRcvd)}</td><td><Decide id={a.dimensions.applicationId} name={name} /></td></tr>; })}</tbody>

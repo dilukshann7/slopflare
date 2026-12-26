@@ -6,6 +6,8 @@ export type FigureKind = 'dns' | 'http' | 'l4';
 type By<D> = { count: number; dimensions: D };
 type Decided = { resolverDecision?: number; action?: string };
 export interface Details {
+  /** All of the period, and of the one before, in the same way, so that they can be compared. */
+  now: By<Decided>[];
   before: By<Decided>[];
   blocked: By<Record<string, string | number>>[];
   policies: By<{ id: string; name?: string } & Decided>[];
@@ -17,6 +19,8 @@ export interface Details {
 const DNS = 'gatewayResolverQueriesAdaptiveGroups', WEB = 'gatewayL7RequestsAdaptiveGroups', NETWORK = 'gatewayL4SessionsAdaptiveGroups';
 /** By name, by category, one of the categories that are always blocked, or by a rule. */
 export const BLOCKED = [2, 3, 6, 9];
+/** Those that were blocked for their kind. The others have kinds too, but these are not the reason. */
+const BY_KIND = [3, 6];
 export const wasBlocked = (d: Decided) => (d.action === undefined ? BLOCKED.includes(Number(d.resolverDecision)) : /^block/i.test(d.action));
 
 /** What stands out in one kind of traffic. A policy asks only about itself. */
@@ -27,14 +31,15 @@ export async function loadDetails(account: string, range: Range, kind: FigureKin
   const data = await figures<Details>(account, `query GatewayDetails($account: string!, $since: Time!, $until: Time!${compare ? ', $before: Time!' : ''}) {
     viewer { accounts(filter: { accountTag: $account }) {
       ${compare ? `before: ${set}(limit: 50, filter: { datetime_geq: $before, datetime_lt: $since }) { count dimensions { ${way} } }` : ''}
+      now: ${list(50, way)}
       blocked: ${list(25, { dns: 'name: queryName', http: 'name: httpHost', l4: 'name: destinationIp port: destinationPort' }[kind], stopped)}
       policies: ${list(50, kind === 'dns' ? `id: policyId name: policyName ${way}` : `id: ruleId ${way}`, kind === 'dns' ? 'policyId_neq: ""' : 'ruleId_neq: ""')}
       places: ${list(50, kind === 'l4' ? 'country: dstIpCountry' : 'country: srcIpCountry')}
-      ${kind === 'dns' ? `kinds: gatewayResolverByCategoryAdaptiveGroups(limit: 50, filter: { ${now}, ${stopped} }, orderBy: [count_DESC]) { count dimensions { kind: categoryId } }` : `people: ${list(25, 'email', stopped)}`}
+      ${kind === 'dns' ? `kinds: gatewayResolverByCategoryAdaptiveGroups(limit: 50, filter: { ${now}, resolverDecision_in: [${BY_KIND.join(', ')}] }, orderBy: [count_DESC]) { count dimensions { kind: categoryId } }` : `people: ${list(25, 'email', stopped)}`}
       ${kind === 'l4' ? `kinds: ${list(25, 'kind: detectedProtocol')}` : ''}
     } }
   }`, { since, until, ...(compare && { before }) });
-  return { range, kind, before: [], blocked: [], policies: [], places: [], ...data };
+  return { range, kind, now: [], before: [], blocked: [], policies: [], places: [], ...data };
 }
 
 export interface Extra { people?: { sum: { queries: number }; dimensions: { email: string } }[]; hosts?: { sum: { bodyBytesRcvd: number; bodyBytesSent: number }; dimensions: { httpHost: string } }[]; files?: { sum: { filesScanned: number; avBlockedFiles: number; isolatedRequests: number } }[] }
@@ -55,11 +60,11 @@ export async function loadExtra(account: string, range: Range, kind: FigureKind)
 /** How often each policy fitted, by its ID. For the list of policies. */
 export async function loadHits(account: string, range: Range): Promise<Record<string, number>> {
   const now = 'datetime_geq: $since, datetime_leq: $until', one = (alias: string, set: string, id: string) => `${alias}: ${set}(limit: 1000, filter: { ${now}, ${id}_neq: "" }, orderBy: [count_DESC]) { count dimensions { id: ${id} } }`;
-  const data = await figures<Record<'dns' | 'web' | 'network', By<{ id: string }>[]>>(account, `query GatewayHits($account: string!, $since: Time!, $until: Time!) {
-    viewer { accounts(filter: { accountTag: $account }) { ${one('dns', DNS, 'policyId')} ${one('web', WEB, 'ruleId')} ${one('network', NETWORK, 'ruleId')} } }
+  const data = await figures<Record<'dns' | 'resolver' | 'web' | 'network', By<{ id: string }>[]>>(account, `query GatewayHits($account: string!, $since: Time!, $until: Time!) {
+    viewer { accounts(filter: { accountTag: $account }) { ${one('dns', DNS, 'policyId')} ${one('resolver', DNS, 'resolverPolicyId')} ${one('web', WEB, 'ruleId')} ${one('network', NETWORK, 'ruleId')} } }
   }`, { since: range.since, until: range.until });
   const hits: Record<string, number> = {};
-  for (const g of [...(data?.dns ?? []), ...(data?.web ?? []), ...(data?.network ?? [])]) hits[g.dimensions.id] = (hits[g.dimensions.id] ?? 0) + g.count;
+  for (const g of [...(data?.dns ?? []), ...(data?.resolver ?? []), ...(data?.web ?? []), ...(data?.network ?? [])]) hits[g.dimensions.id] = (hits[g.dimensions.id] ?? 0) + g.count;
   return hits;
 }
 
@@ -85,9 +90,11 @@ export async function loadPlace(account: string, range: Range, id: string) {
 }
 
 interface AppUse { sum: { requests: number; bodyBytesSent: number; bodyBytesRcvd: number }; uniq: { users: number }; dimensions: { applicationId: number; applicationTypeId: number } }
+/** So many apps are asked for at once. With exactly as many in the answer, there can be more. */
+export const MOST_APPS = 1000;
 /** Which services people use, the busiest first. */
 export const loadApps = async (account: string, range: Range) => (await figures<{ apps: AppUse[] }>(account, `query GatewayApps($account: string!, $since: Time!, $until: Time!) {
-  viewer { accounts(filter: { accountTag: $account }) { apps: shadowIt1hGroups(limit: 200, filter: { datetime_geq: $since, datetime_leq: $until }, orderBy: [sum_requests_DESC]) { sum { requests bodyBytesSent bodyBytesRcvd } uniq { users } dimensions { applicationId applicationTypeId } } } }
+  viewer { accounts(filter: { accountTag: $account }) { apps: shadowIt1hGroups(limit: ${MOST_APPS}, filter: { datetime_geq: $since, datetime_leq: $until }, orderBy: [sum_requests_DESC]) { sum { requests bodyBytesSent bodyBytesRcvd } uniq { users } dimensions { applicationId applicationTypeId } } } }
 }`, { since: range.since, until: range.until }))?.apps ?? [];
 
 /** Cloudflare writes this instead of a name when the token may not see personal data. */

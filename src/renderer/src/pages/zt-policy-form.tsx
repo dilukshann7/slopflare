@@ -4,7 +4,7 @@ import { useAccount } from '../lib/account';
 import { call, enc, get, useAction, useApi } from '../lib/api';
 import { dateTime } from '../lib/format';
 import { changedSince, type Row } from '../lib/resource';
-import { actionOf, DAYS, groupsProblem, isOver, KEEP, KIND_IDS, kindOf, KINDS, lastNumber, notesOf, OFFERED, OPS, opsOf, PARTS, policyBody, read, sayPolicy, scheduleOf, selectorOf, selectorsFor, settingsBody, settingsOf, settingsProblem, single, timesProblem, valueName, write, type Condition, type Groups, type Kind, type Names, type Op, type Part, type Policy, type Schedule, type Source } from '../lib/zt-policy';
+import { actionOf, DAYS, groupsProblem, isOver, KEEP, KIND_IDS, kindOf, KINDS, notesOf, OFFERED, OPS, opsOf, PARTS, placeFor, policyBody, read, sayPolicy, scheduleOf, selectorOf, selectorsFor, settingsBody, settingsOf, settingsProblem, single, timesProblem, valueName, write, type Condition, type Groups, type Kind, type Names, type Note, type Op, type Part, type Policy, type Schedule, type Source } from '../lib/zt-policy';
 import { ask, Async, Button, Dialog, Field, FormError, IconButton } from '../ui/kit';
 import { useResource } from '../ui/resource';
 import { allCountries } from '../ui/rule-editor';
@@ -14,7 +14,7 @@ import './rules.css';
 
 export const policyKey = (account: string, id?: string) => ['gateway-policy', account, ...(id ? [id] : [])];
 /** With what a new policy begins. */
-export interface Start { name?: string; kind: Kind; action?: string; conditions?: Condition[] }
+export interface Start { name?: string; kind: Kind; action?: string; conditions?: Condition[]; /** The policy that decided about the entry of the log with which it begins. The new one has to stand before it. */ decided?: string; /** What a policy cannot change about that entry. */ remark?: string }
 /** What Cloudflare blocks in its own examples: everything dangerous, and nothing that people could miss. */
 export const DANGEROUS: Start = { name: 'Block dangerous websites', kind: 'dns', action: 'block', conditions: [{ field: 'security', op: 'is', values: ['68', '178', '80', '83', '176', '175', '117', '131', '134', '151', '153'] }] };
 
@@ -134,7 +134,7 @@ export function PolicyDialog(props: Props) {
 
 function PolicyForm({ policy: given, start, onSaved, onClose }: Props & { policy?: Policy }) {
   // As it was when the window opened. It may be loaded again meanwhile.
-  const [policy] = useState(given), account = useAccount(), base = `/accounts/${account.id}/gateway/rules`, { key, reload } = useResource(RULES), around = useAround();
+  const [policy] = useState(given), account = useAccount(), base = `/accounts/${account.id}/gateway/rules`, { key, query: all, reload } = useResource(RULES), around = useAround();
   const [name, setName] = useState(policy?.name ?? start?.name ?? ''), [note, setNote] = useState(policy?.description ?? ''), [kind, setKind] = useState<Kind>(policy ? kindOf(policy) : (start?.kind ?? 'dns')), [action, setAction] = useState(policy?.action ?? start?.action ?? 'block'), [on, setOn] = useState(policy?.enabled ?? true);
   const [drafts, setDrafts] = useState<Record<Part, Draft>>(() => ({ traffic: policy ? draftOf(policy.traffic) : { groups: start?.conditions ? [start.conditions] : [], text: '' }, identity: draftOf(policy?.identity), device_posture: draftOf(policy?.device_posture) }));
   const [settings, setSettings] = useState(() => settingsOf(policy)), set = (change: Partial<typeof settings>) => setSettings((old) => ({ ...old, ...change }));
@@ -154,8 +154,9 @@ function PolicyForm({ policy: given, start, onSaved, onClose }: Props & { policy
   const now = { ...policy, action, filters: [kind], ...expressions, rule_settings: settingsBody(kind, action, settings, policy?.action === action ? (policy.rule_settings ?? {}) : {}), schedule: schedule() };
   const wanted = offered.map((part) => drafts[part].groups ?? []).flat(2).flatMap((c): Source[] => (c.op.endsWith('list') ? ['lists'] : selectorOf(c.field).from ? [selectorOf(c.field).from!] : []));
   const names = useGatewayNames([...new Set([...sourcesIn([now]), ...wanted])]), listsOf = useListTypes(PARTS.some((part) => drafts[part].groups?.flat().some((c) => c.op.endsWith('list')))), notes = notesOf(now, around);
+  const place = !policy && all.data ? placeFor(all.data.rows as Policy[], now, start?.decided) : undefined, warnings: Note[] = [...(start?.remark && kind === start.kind ? [{ level: 'warn' as const, text: start.remark }] : []), ...(place?.notes ?? []), ...notes];
 
-  const problem = (): string | null => (!name.trim() ? 'Enter a name.' : settingsProblem(kind, action, settings) ?? offered.map((part) => drafts[part].groups && groupsProblem(drafts[part].groups!)).find(Boolean)
+  const problem = (): string | null => (!name.trim() ? 'Enter a name.' : start?.decided && !place ? (all.error ? 'Your other policies could not be read, so it is not known where this one has to stand. Close this window and try it again.' : 'Your other policies are still loading. Try it again in a moment.') : settingsProblem(kind, action, settings) ?? offered.map((part) => drafts[part].groups && groupsProblem(drafts[part].groups!)).find(Boolean)
     ?? (dns && timed ? (!Object.keys(days).length ? 'Choose at least one day, or let the policy count all the time.' : DAYS.map(([d, label]) => { const p = d in days && timesProblem(days[d].replace(/\s/g, '')); return p ? `${label}: ${p}` : null; }).find(Boolean)) : null)
     ?? (kind === 'dns' && end === 'date' && !(Date.parse(date) > Date.now()) ? 'Choose an end in the future.' : null) ?? (kind === 'dns' && end === 'keep' && on && isOver(policy!) ? 'The end of this policy is over, so it does nothing. Choose a new end, or none.' : null) ?? null);
   const save = useAction(async () => {
@@ -166,9 +167,13 @@ function PolicyForm({ policy: given, start, onSaved, onClose }: Props & { policy
       await call({ method: 'PUT', path: `${base}/${enc(policy.id)}`, body: policyBody(fresh, { ...change, rule_settings: settingsBody(kind, action, settings, policyBody(fresh, { action }).rule_settings) }) });
       return onSaved?.(policy.id, kind);
     }
-    const { result } = await call<Policy>({ method: 'POST', path: base, body: policyBody({}, { ...change, rule_settings: settingsBody(kind, action, settings), precedence: lastNumber((await reload()).rows as Policy[]) }) });
+    const { precedence, away, text, notes: said } = placeFor((await reload()).rows as Policy[], now, start?.decided);
+    if (start?.decided && JSON.stringify([text, said]) !== JSON.stringify([place?.text, place?.notes])) throw new Error('Somebody else changed your policies meanwhile, so nothing was saved. Look at the place of this one again, then add it.');
+    // Without a free number, the others make room first. Their order stays the same.
+    if (away.length) await call({ method: 'PATCH', path: base, body: away });
+    const { result } = await call<Policy>({ method: 'POST', path: base, body: policyBody({}, { ...change, rule_settings: settingsBody(kind, action, settings), precedence }) });
     if (result?.id) onSaved?.(result.id, kind);
-  }, { success: policy ? 'Policy saved' : on ? 'Policy added. It counts now' : 'Policy added, but not turned on', refresh: [key, policyKey(account.id)], needs: NEEDS, inline: true, onDone: onClose });
+  }, { success: policy ? 'Policy saved' : on ? 'Policy added' : 'Policy added, but not turned on', refresh: [key, policyKey(account.id)], needs: NEEDS, inline: true, onDone: onClose });
   const submit = async () => {
     if (save.isPending) return;
     const text = problem(), bad = notes.filter((n) => n.level === 'bad');
@@ -197,7 +202,7 @@ function PolicyForm({ policy: given, start, onSaved, onClose }: Props & { policy
         </div>
       </details>
       <SwitchLine title="On" about={on ? 'It counts as soon as you save it.' : 'It is saved, but does nothing until you turn it on.'} checked={on} onChange={setOn} />
-      <section className="ac-preview" aria-live="polite"><h3>In plain words</h3><p>{offered.some((part) => drafts[part].groups && groupsProblem(drafts[part].groups!)) ? 'Fill in the conditions. What the policy does then stands here.' : sayPolicy(now, names)}</p><Notes list={notes} /></section>
+      <section className="ac-preview" aria-live="polite"><h3>In plain words</h3><p>{offered.some((part) => drafts[part].groups && groupsProblem(drafts[part].groups!)) ? 'Fill in the conditions. What the policy does then stands here.' : sayPolicy(now, names)}</p>{place?.text && <p className="small muted">{place.text}</p>}<Notes list={warnings} /></section>
       <FormError error={wrong ?? save.error} attempt={attempt} />
     </Dialog>
   );

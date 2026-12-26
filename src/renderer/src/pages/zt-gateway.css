@@ -55,8 +55,10 @@
 
 .zg-changed td:first-child { box-shadow: inset 3px 0 var(--accent); }
 
+.zg-log td:first-child { white-space: nowrap; }
+
 @media (max-width: 1000px) {
-  .zg-log .cell { max-width: 190px; }
+  .zg-log .cell { max-width: 165px; }
   .zg-condition { grid-template-columns: 26px 158px 134px minmax(0, 1fr) 30px; }
   .zg-count { min-width: 64px; }
   .zg-address { grid-template-columns: 130px minmax(0, 1fr) auto; }
