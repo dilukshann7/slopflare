@@ -1,5 +1,12 @@
+import { useState } from 'react';
 import { call, get } from './api';
 import { changedSince, type Row } from './resource';
+
+/**
+ * An item as it was when its form opened. Lists load again in the background, and a form that is filled once must not
+ * be compared with the newer item: then a change made elsewhere would look like one of the person at the form.
+ */
+export const useOpened = <T,>(item: T): T => useState(item)[0];
 
 /** What an item is at Cloudflare now. Stops if somebody else changed one of the same properties after `seen` was loaded. */
 export async function fresh<T extends object>(path: string, seen: T, change: object, what: string): Promise<T> {
