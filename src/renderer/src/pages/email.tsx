@@ -11,6 +11,7 @@ import type { RangeId } from '../lib/ranges';
 import { createBody, type Resource, type Row } from '../lib/resource';
 import { go } from '../lib/route';
 import { Figures, useRange } from '../ui/figures';
+import { FileInput } from '../ui/file-input';
 import { Filters } from '../ui/filters';
 import { Async, Badge, Button, Card, CopyButton, Dialog, Empty, Field, FormError, IconButton, Page, Segmented } from '../ui/kit';
 import { FormDialog, ResourceCard, useResource } from '../ui/resource';
@@ -239,7 +240,7 @@ function AddMany({ domains, onClose }: { domains: string[]; onClose: () => void 
     <Dialog wide title="Add many suppressions" stay={add.isPending} onClose={() => { if (!add.isPending) onClose(); }} onSubmit={() => !add.isPending && submit()} footer={<><Button disabled={add.isPending} onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={add.isPending}>Add {found.length ? `${num(found.length)} ${found.length === 1 ? 'address' : 'addresses'}` : 'addresses'}</Button></>}>
       <p className="muted">These addresses get no mail from this account any more. An address that is on the list already gets the note and the end that you choose here.</p>
       <Field label="Addresses" hint={`One on each line, or a CSV file.${without.length ? ` ${num(without.length)} ${without.length === 1 ? 'line has' : 'lines have'} no address and ${without.length === 1 ? 'is' : 'are'} left out: ${without.slice(0, 3).join(', ').slice(0, 120)}` : ''}`}><textarea rows={8} className="mono" value={text} spellCheck={false} placeholder={'mia@example.net\nlee@example.org'} onChange={(e) => setText(e.target.value)} /></Field>
-      <Field label="Or read them from a file"><input type="file" accept=".txt,.csv,.tsv" onChange={async (e) => { const file = e.target.files?.[0]; if (file) setText(await file.text()); }} /></Field>
+      <Field label="Or read them from a file"><FileInput accept=".txt,.csv,.tsv" onChange={async (e) => { const file = e.target.files?.[0]; if (file) setText(await file.text()); }} /></Field>
       <div className="em-sender">
         {domains.length ? (
           <Field label="Counts for"><select value={form.domain} onChange={(e) => setForm({ ...form, domain: e.target.value })}><option value="">All sending domains</option>{domains.map((d) => <option key={d} value={d}>Only mail from {d}</option>)}</select></Field>

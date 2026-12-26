@@ -13,6 +13,7 @@ import { changedSince, toCsv } from '../lib/resource';
 import type { DnsRecord, Zone } from '../lib/types';
 import { ascii } from '../lib/tunnel';
 import { useWantedRow } from '../lib/wanted';
+import { FileInput } from '../ui/file-input';
 import { ask, Async, Badge, Button, Card, Dialog, Empty, ErrorBox, Field, FormError, IconButton, SearchBox, Segmented, Switch } from '../ui/kit';
 import { RowPin } from '../ui/pin';
 import { toast } from '../ui/toast';
@@ -413,7 +414,7 @@ function ImportDialog({ zone, existing, onScan, onClose }: { zone: Zone; existin
       {/* A segmented button is a submit button, so it would start the import. */}
       <div onClick={(e) => e.preventDefault()}><Segmented label="Format" value={kind} onChange={setKind} options={[['zone', 'Zone file'], ['csv', 'CSV']]} /></div>
       <Field label={kind === 'zone' ? 'Choose a zone file (BIND), or paste its contents' : 'Choose a CSV file, or paste its contents'} hint={kind === 'csv' ? `The first line names the columns: ${CSV_COLUMNS.join(', ')}. Only the first three are needed. A line with the ID of a record changes that record, all others are new.` : undefined}>
-        <input type="file" accept={kind === 'zone' ? '.txt,.zone,.db,.bind' : '.csv,.tsv,.txt'} onChange={(e) => read(e.target.files?.[0])} />
+        <FileInput accept={kind === 'zone' ? '.txt,.zone,.db,.bind' : '.csv,.tsv,.txt'} onChange={(e) => read(e.target.files?.[0])} />
       </Field>
       <textarea rows={9} aria-label={kind === 'zone' ? 'Zone file contents' : 'CSV contents'} value={text} spellCheck={false} placeholder={kind === 'zone' ? 'www  300  IN  A  203.0.113.10' : 'type,name,content,ttl\nA,www,203.0.113.10,auto'} onChange={(e) => setText(e.target.value)} />
       {kind === 'zone' && <div className="row between"><strong className="label">Proxy imported records where possible</strong><Switch label="Proxy imported records where possible" checked={proxied} onChange={setProxied} /></div>}

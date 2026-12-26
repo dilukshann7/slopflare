@@ -5,6 +5,7 @@ import { patch } from '../lib/careful';
 import { dateTime, num } from '../lib/format';
 import type { Zone } from '../lib/types';
 import { eventBody, eventForm, eventProblem, eventState, methodName, METHODS, type EventForm, type Room, type RoomEvent } from '../lib/waiting-rooms';
+import { DateInput } from '../ui/date-input';
 import { ask, Async, Badge, Button, Card, Empty, Field, IconButton, Switch } from '../ui/kit';
 import { ChangeDialog } from './compute-forms';
 import { roomPath } from './waiting-room';
@@ -56,7 +57,7 @@ export function Events({ zone, room }: { zone: Zone; room: Room }) {
 
 function EventDialog({ path, room, event, others, refresh, onClose }: { path: string; room: Room; event?: RoomEvent; others: RoomEvent[]; refresh: unknown[][]; onClose: () => void }) {
   const [start] = useState(() => eventForm(event)), [f, setForm] = useState<EventForm>(start), set = (c: Partial<EventForm>) => setForm((x) => ({ ...x, ...c })), running = !!event && ['Running', 'Lining up'].includes(eventState(event)[1]);
-  const time = (key: 'start' | 'end' | 'before', label: string, hint?: string) => <Field label={label} hint={hint}><input type="datetime-local" value={f[key]} onChange={(e) => set({ [key]: e.target.value })} /></Field>;
+  const time = (key: 'start' | 'end' | 'before', label: string, hint?: string) => <Field label={label} hint={hint}><DateInput type="datetime-local" value={f[key]} onChange={(e) => set({ [key]: e.target.value })} /></Field>;
   return (
     <ChangeDialog wide title={event ? `Edit ${event.name}` : 'Plan event'} action={event ? 'Save event' : 'Plan event'} success={event ? 'Event saved' : 'Event planned'} needs={NEEDS} refresh={refresh} onClose={onClose} problem={() => eventProblem(f, room, others)} same={() => !!event && JSON.stringify(f) === JSON.stringify(start)}
       sure={async () => !running || event?.suspended || ask({ title: 'Change a running event?', body: 'The new settings count within a minute, also for the visitors who wait now.', action: 'Save event' })}

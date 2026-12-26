@@ -1,7 +1,8 @@
 import { ListFilter, Plus, X } from 'lucide-react';
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { FILTER_OPS, IS_OR_NOT, withFilter, type Filter, type FilterField, type FilterOp } from '../lib/filters';
 import { Button, Dialog, Field, FormError } from './kit';
+import { SuggestInput } from './suggest-input';
 import './filters.css';
 
 /** Filters in a row. All of them have to match. */
@@ -39,7 +40,7 @@ function AddFilter({ fields, onAdd, onClose }: { fields: FilterField[]; onAdd: (
   const [op, setOp] = useState(ops[0]);
   const [text, setText] = useState(field.options?.[0]?.[0] ?? '');
   const [tried, setTried] = useState(0);
-  const listId = useId(), known = useSuggestions(field, text);
+  const known = useSuggestions(field, text);
   const value = text.trim(), wrong = !value ? 'Enter a value.' : field.check?.(value);
   const choose = (next: string) => {
     const to = fields.find((f) => f.id === next)!;
@@ -53,9 +54,8 @@ function AddFilter({ fields, onAdd, onClose }: { fields: FilterField[]; onAdd: (
       <Field label="Field"><select value={id} onChange={(e) => choose(e.target.value)}>{fields.map((f) => <option key={f.id} value={f.id}>{f.label}</option>)}</select></Field>
       <Field label="Condition"><select value={op} onChange={(e) => setOp(e.target.value as FilterOp)}>{ops.map((o) => <option key={o} value={o}>{FILTER_OPS[o]}</option>)}</select></Field>
       <Field label="Value" hint={field.hint}>
-        {field.options ? <select value={text} onChange={(e) => setText(e.target.value)}>{field.options.map(([v, label]) => <option key={v} value={v}>{label}</option>)}</select> : <input value={text} list={known.length ? listId : undefined} onChange={(e) => setText(e.target.value)} placeholder={field.placeholder} spellCheck={false} />}
+        {field.options ? <select value={text} onChange={(e) => setText(e.target.value)}>{field.options.map(([v, label]) => <option key={v} value={v}>{label}</option>)}</select> : <SuggestInput value={text} options={known} onChange={(e) => setText(e.target.value)} placeholder={field.placeholder} spellCheck={false} />}
       </Field>
-      {known.length > 0 && <datalist id={listId}>{known.map((v) => <option key={v} value={v} />)}</datalist>}
       {tried > 0 && wrong && <FormError error={wrong} attempt={tried} />}
     </Dialog>
   );

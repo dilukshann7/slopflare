@@ -6,6 +6,7 @@ import { bridge, call, enc, explainText, useAction, type CfError } from '../lib/
 import { costText, momentProblem, refName, refTarget, refText, shownValue, TABLES, type ObjectRef, type QueryAnswer, type Result } from '../lib/durable';
 import { num } from '../lib/format';
 import { changesData, quoteIdent } from '../lib/sql';
+import { DateInput } from '../ui/date-input';
 import { ask, Async, Button, Card, CopyButton, Dialog, Empty, ErrorBox, Field, FormError, SearchBox, Segmented, Switch } from '../ui/kit';
 import { Grid, SqlEditor } from '../ui/sql';
 import { Choices } from '../ui/steps';
@@ -164,7 +165,7 @@ export function ExportDialog({ namespace, at, onClose }: { namespace: string; at
     <Dialog title="Export this object" stay={save.isPending} onClose={() => { if (!save.isPending) onClose(); }} onSubmit={submit} footer={<><Button disabled={save.isPending} onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={save.isPending}>Export</Button></>}>
       <p className="muted">You get everything that the object has saved, as a ZIP file with an SQLite database. The object is not woken up.</p>
       <Choices label="Which state?" value={when} onChange={setWhen} options={[['now', 'The latest', 'What was written in the last moments can be missing if the object is busy.'], ['then', 'An earlier one', 'As it was at a moment in the last 30 days.']]} />
-      {when === 'then' && <Field label="Day and time"><input type="datetime-local" value={moment} min={local(Date.now() - 30 * 86_400_000)} max={local(Date.now())} onChange={(e) => setMoment(e.target.value)} /></Field>}
+      {when === 'then' && <Field label="Day and time"><DateInput type="datetime-local" value={moment} min={local(Date.now() - 30 * 86_400_000)} max={local(Date.now())} onChange={(e) => setMoment(e.target.value)} /></Field>}
       <p className="muted small">Keep main.sqlite and main.sqlite-wal from the ZIP file in the same folder, because the second one holds the latest changes.</p>
       <FormError error={wrong ?? save.error} attempt={attempt} />
       {save.error && !wrong && <p className="muted small">An object that has saved nothing cannot be exported. If you searched by name, check that it is written exactly as in your Worker.</p>}

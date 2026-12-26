@@ -11,6 +11,7 @@ import { leave } from '../lib/leave';
 import { getPath, type Row } from '../lib/resource';
 import { go } from '../lib/route';
 import type { PagesProject, Tunnel } from '../lib/types';
+import { DateInput } from '../ui/date-input';
 import { ask, Async, Badge, Button, Card, Dialog, Empty, Field, Page, Segmented, Switch } from '../ui/kit';
 import { useResource, type MoreColumn } from '../ui/resource';
 import { Choices } from '../ui/steps';
@@ -195,7 +196,7 @@ function Mute({ alert, onClose }: { alert: AlertPolicy; onClose: () => void }) {
       }}
     >
       <Choices label="For how long?" value={hours} onChange={setHours} options={HOURS.map(([id, label]) => [id, label])} />
-      {hours === 'own' && <Field label="Until" hint="In your local time"><input type="datetime-local" value={own} onChange={(e) => setOwn(e.target.value)} /></Field>}
+      {hours === 'own' && <Field label="Until" hint="In your local time"><DateInput type="datetime-local" value={own} onChange={(e) => setOwn(e.target.value)} /></Field>}
       <p className="muted small">Nothing is sent until then. What happened meanwhile still appears under “Sent notifications”.</p>
     </EditDialog>
   );

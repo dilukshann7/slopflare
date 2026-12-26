@@ -1,5 +1,5 @@
 import { TriangleAlert } from 'lucide-react';
-import { useState, type ReactNode } from 'react';
+import { useState, type ComponentProps, type ReactNode } from 'react';
 import { SECTIONS } from '../data/resources';
 import { useAccount } from '../lib/account';
 import { call, enc, explain, getAll, graphql, useApi } from '../lib/api';
@@ -9,6 +9,7 @@ import { usePins, type Pin } from '../lib/pins';
 import { go } from '../lib/route';
 import { Button, Dialog, FormError } from '../ui/kit';
 import { useResource } from '../ui/resource';
+import { SuggestInput } from '../ui/suggest-input';
 import { NEEDS } from './gateway-data';
 
 /** A setting with its state in words, and the way to change it at the right. */
@@ -68,7 +69,8 @@ export function useModels(): string[] {
   });
   return data ?? [];
 }
-export const ModelList = ({ id }: { id: string }) => <datalist id={id}>{useModels().map((m) => <option key={m} value={m} />)}</datalist>;
+/** A field for a model, with those that the account can use. */
+export const ModelInput = (props: Omit<ComponentProps<typeof SuggestInput>, 'options'>) => <SuggestInput {...props} options={useModels()} />;
 
 /** The pin of a row in a tab, which opens that row. */
 export function useRowPin(gateway: string, tab: string, list: string, kind: string) {

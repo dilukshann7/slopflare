@@ -9,6 +9,7 @@ import { leave } from '../lib/leave';
 import { EMPTY, isOver, jobBody, logOf, progressOf, sameNames, serviceAccount, sourceBody, sourceProblem, STATUS, targetBody, targetProblem, usesSame, vendorName, VENDORS, type Draft, type Job, type Log, type Progress } from '../lib/migration';
 import { go } from '../lib/route';
 import { Tile } from '../ui/figures';
+import { FileInput } from '../ui/file-input';
 import { ask, Async, Badge, Button, Card, Empty, Field, IconButton, Page, Segmented, Switch } from '../ui/kit';
 import { Choices, StepDialog } from '../ui/steps';
 import { toast } from '../ui/toast';
@@ -304,7 +305,7 @@ function NewJob({ onClose }: { onClose: () => void }) {
 function KeyFile({ name, onText }: { name?: string; onText: (text: string) => void }) {
   return (
     <Field label="JSON key file of a service account" hint={name ? `Key of ${name}` : undefined}>
-      <input type="file" accept=".json,application/json" onChange={async (e) => { const file = e.target.files?.[0]; if (file && file.size < 100_000) onText(await file.text()); else onText(file ? 'too large' : ''); }} />
+      <FileInput accept=".json,application/json" onChange={async (e) => { const file = e.target.files?.[0]; if (file && file.size < 100_000) onText(await file.text()); else onText(file ? 'too large' : ''); }} />
     </Field>
   );
 }

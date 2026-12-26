@@ -6,6 +6,7 @@ import { ANSWERS, canBlock, readOpenApi, type Answer, type Checks, type Endpoint
 import { bytes, dateTime, num } from '../lib/format';
 import { go } from '../lib/route';
 import type { Zone } from '../lib/types';
+import { FileInput } from '../ui/file-input';
 import { ask, Async, Button, Card, Dialog, Empty, Field, FormError, Switch } from '../ui/kit';
 import { ResourceCard, useResource } from '../ui/resource';
 import { toast } from '../ui/toast';
@@ -116,7 +117,7 @@ function UploadDialog({ zone, onClose, onDone }: { zone: Zone; onClose: () => vo
   return (
     <Dialog wide title="Upload schema" stay={save.isPending} onClose={() => { if (!save.isPending) onClose(); }} onSubmit={submit} footer={<><Button disabled={save.isPending} onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={save.isPending}>Upload schema</Button></>}>
       <p className="muted">An OpenAPI 3.0 document, as JSON or YAML. It is not used for checks until you switch it on.{room && ` Your plan can use ${room[1]} schemas at a time, with ${room[2]} together.`}</p>
-      <Field label="File"><input type="file" accept=".json,.yaml,.yml" onChange={(e) => load(e.target.files?.[0])} /></Field>
+      <Field label="File"><FileInput accept=".json,.yaml,.yml" onChange={(e) => load(e.target.files?.[0])} /></Field>
       <Field label="Or paste the schema"><textarea rows={9} value={text} spellCheck={false} onChange={(e) => { setProblem(''); setText(e.target.value); }} /></Field>
       <Field label="Name"><input value={name} spellCheck={false} autoComplete="off" placeholder="shop-api.yaml" onChange={(e) => { setProblem(''); setName(e.target.value); }} /></Field>
       {facts && (

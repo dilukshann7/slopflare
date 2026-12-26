@@ -10,6 +10,7 @@ import {
   type FieldMap, type Gateway, type LegacyDetail, type LegacyLog, type LogEntry, type Period, type Place, type TelemetryEvent, type TelemetryKey,
 } from '../lib/gateway';
 import { toCsv } from '../lib/resource';
+import { DateInput } from '../ui/date-input';
 import { Async, Badge, Button, Card, Dialog, Empty, Field, IconButton, SearchBox, Segmented } from '../ui/kit';
 import { Filters } from '../ui/filters';
 import { toast } from '../ui/toast';
@@ -140,8 +141,8 @@ function Requests({ gateway, place, onSwitch }: { gateway: Gateway; place: Place
       </div>
       {period === 'own' && (
         <div className="row wrap gw-dates">
-          <Field label="From"><input type="datetime-local" value={own.from} onChange={(e) => setOwn({ ...own, from: e.target.value })} /></Field>
-          <Field label="Until, or empty for now"><input type="datetime-local" value={own.to} onChange={(e) => setOwn({ ...own, to: e.target.value })} /></Field>
+          <Field label="From"><DateInput type="datetime-local" value={own.from} onChange={(e) => setOwn({ ...own, from: e.target.value })} /></Field>
+          <Field label="Until, or empty for now"><DateInput type="datetime-local" value={own.to} onChange={(e) => setOwn({ ...own, to: e.target.value })} /></Field>
         </div>
       )}
       {!gateway.collect_logs && entries.length > 0 && <LogsOff gateway={gateway}>This gateway keeps no new logs. The requests below were stored before, or were paid with credits: those are always stored, without their texts.</LogsOff>}

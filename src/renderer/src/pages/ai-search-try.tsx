@@ -9,7 +9,7 @@ import { useKept } from '../lib/kept';
 import { Button, Card, CopyButton, Empty, ErrorBox, Field, FormError, Segmented } from '../ui/kit';
 import { Prose } from './ai';
 import { RUN, useInstance, type SearchTabProps } from './ai-search-data';
-import { ModelList } from './gateway-parts';
+import { ModelInput } from './gateway-parts';
 
 type Kind = 'search' | 'ask';
 interface Turn { question: string; answer: string }
@@ -80,8 +80,7 @@ export function SearchTry({ instance: i, space }: SearchTabProps) {
             <Field label="Smallest score"><input inputMode="decimal" value={options.score} placeholder={String(i.score_threshold ?? 0.4)} onChange={(e) => set({ score: e.target.value.trim() })} /></Field>
           </div>
           <Field label="Sort by a second model"><Choice value={options.rerank} now={!!i.reranking} onChange={(rerank) => set({ rerank })} /></Field>
-          {kind === 'ask' && <Field label="Model for the answer" hint="Empty: the one that is set"><input list="am-models" value={options.model} placeholder={i.ai_search_model || 'Chosen by Cloudflare'} onChange={(e) => set({ model: e.target.value })} /></Field>}
-          {kind === 'ask' && <ModelList id="am-models" />}
+          {kind === 'ask' && <Field label="Model for the answer" hint="Empty: the one that is set"><ModelInput value={options.model} placeholder={i.ai_search_model || 'Chosen by Cloudflare'} onChange={(e) => set({ model: e.target.value })} /></Field>}
           {going && <Field label="Rewrite follow-up questions" hint="A model is asked first, and billed"><Choice value={options.rewrite} now={!!i.rewrite_query} onChange={(rewrite) => set({ rewrite })} /></Field>}
           <p className="ai-quiet">Nothing here changes the settings of the instance.</p>
         </section>

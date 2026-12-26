@@ -4,6 +4,7 @@ import { useAccount, useZones } from '../lib/account';
 import { call, enc, get, useAction } from '../lib/api';
 import { changesOf, differences, draftOf, EMPTY, endOf, grantsOf, limitsProblem, nameProblem, permissionsFor, permissionsProblem, risksOf, sameToken, startWith, TEMPLATES, tokenBody, toggleLevel, type ApiToken, type Block, type Draft, type Ending, type Grant, type Kind, type Owner, type Permission, type PermissionGroup } from '../lib/api-tokens';
 import { dateTime, num } from '../lib/format';
+import { DateInput } from '../ui/date-input';
 import { ask, Async, Button, Dialog, Field, IconButton, SearchBox, Segmented } from '../ui/kit';
 import { Choices, StepDialog } from '../ui/steps';
 import { toast } from '../ui/toast';
@@ -106,7 +107,7 @@ function Form({ owner, token, onMade, onClose, groups, user }: Props & { groups:
         <>
           <div className="mv-pair">
             <Field label="The token ends" hint="Afterwards it does nothing any more. You can still choose a later day."><select value={draft.ending} onChange={(e) => set({ ending: e.target.value as Ending })}>{[...(token?.expires_on ? [['same', `On ${day(token.expires_on)}, as before`] as [Ending, string]] : []), ...ENDINGS].map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></Field>
-            {draft.ending === 'date' && <Field label="Day" hint="It ends when this day begins in UTC."><input type="date" value={draft.date} onChange={(e) => set({ date: e.target.value })} /></Field>}
+            {draft.ending === 'date' && <Field label="Day" hint="It ends when this day begins in UTC."><DateInput type="date" value={draft.date} onChange={(e) => set({ date: e.target.value })} /></Field>}
           </div>
           <Field label="Works only from these IP addresses (optional)" hint="One address or range per line. Without any, it works from everywhere."><textarea rows={3} spellCheck={false} value={draft.allowed} placeholder="192.0.2.10&#10;198.51.100.0/24" onChange={(e) => set({ allowed: e.target.value })} /></Field>
           <Field label="Never works from these IP addresses (optional)" hint="Also not if they are part of a range above."><textarea rows={2} spellCheck={false} value={draft.blocked} onChange={(e) => set({ blocked: e.target.value })} /></Field>

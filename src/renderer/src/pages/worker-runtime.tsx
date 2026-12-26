@@ -9,7 +9,9 @@ import {
   type Flag, type PlacementKind, type Runtime,
 } from '../lib/worker-settings';
 import { periodStart } from '../lib/worker';
+import { DateInput } from '../ui/date-input';
 import { Button, Card, Dialog, ErrorBox, Field, FormError, IconButton } from '../ui/kit';
+import { SuggestInput } from '../ui/suggest-input';
 import { useSettingsChange } from './worker-change';
 
 type Part = 'compatibility' | 'limits' | 'placement';
@@ -74,16 +76,15 @@ export function useCompatibilityForm(start: { date: string; flags: string[] }) {
   const fields = (
     <>
       <Field label="Compatibility date" hint={date === today ? 'Today, so all new rules apply' : <>Newer dates turn on newer rules of the runtime. <button type="button" className="link go" onClick={() => setDate(today)}>Use today</button></>}>
-        <input type="date" value={date} max={today} onChange={(e) => setDate(e.target.value)} />
+        <DateInput type="date" value={date} max={today} onChange={(e) => setDate(e.target.value)} />
       </Field>
       <div>
         <div className="ws-add">
           <Field label="Add a compatibility flag" hint={typed && !flagNameOk(typed) ? <span className="wk-bad">A flag has only letters, numbers and underscores.</span> : flags.includes(typed) ? <span className="wk-bad">This flag is in the list already.</span> : (aboutFlag(typed) ?? 'A flag turns one rule on or off, whatever the date says.')}>
-            <input className="mono" list="ws-flag-names" value={text} spellCheck={false} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && typed) { e.preventDefault(); add(); } }} />
+            <SuggestInput className="mono" options={FLAG_NAMES} value={text} spellCheck={false} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && typed) { e.preventDefault(); add(); } }} />
           </Field>
           <Button disabled={!flagNameOk(typed) || flags.includes(typed)} onClick={add}>Add flag</Button>
         </div>
-        <datalist id="ws-flag-names">{FLAG_NAMES.map((n) => <option key={n} value={n} />)}</datalist>
         {flags.length > 0 && (
           <ul className="ws-list" aria-label="Compatibility flags">
             {flags.map((f) => <li key={f}><div className="grow"><span className="mono break">{f}</span><p>{flagNote(f, date) ?? aboutFlag(f)}</p></div><IconButton label={`Remove ${f}`} onClick={() => setFlags(flags.filter((x) => x !== f))}><X size={14} /></IconButton></li>)}

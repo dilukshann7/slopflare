@@ -10,6 +10,7 @@ import { usePins } from '../lib/pins';
 import { go, useRoute } from '../lib/route';
 import { asShown, changedParts, expiryQuery, JURISDICTIONS, keepLineEnds, keyExists, noteWrite, prettyJson, settled, withChanges, type ExpiryMode, type KvChange, type KvPart, type KvStored, type KvWrite } from '../lib/storage';
 import type { KvKey, KvNamespace } from '../lib/types';
+import { DateInput } from '../ui/date-input';
 import { Figures, RangePicker, useRange } from '../ui/figures';
 import { ask, Async, Button, Card, CopyButton, Dialog, Empty, Field, IconButton, Page, SearchBox, Tabs } from '../ui/kit';
 import { RowPin } from '../ui/pin';
@@ -399,7 +400,7 @@ function Editor({ path, entry, unsaved, taken, onSaved, onDelete }: { path: stri
                 </select>
               </Field>
               {mode === 'after' && <div className="row"><input inputMode="decimal" aria-label="Time until it expires" value={input.amount} readOnly={busy} onChange={(e) => setInput({ ...input, amount: e.target.value.trim() })} /><select aria-label="Unit" value={input.unit} disabled={busy} onChange={(e) => setInput({ ...input, unit: e.target.value })}>{UNITS.map(([v, label]) => <option key={v} value={v}>{label}</option>)}</select></div>}
-              {mode === 'at' && <input type="datetime-local" aria-label="Expiry date" value={input.date} readOnly={busy} onChange={(e) => setInput({ ...input, date: e.target.value })} />}
+              {mode === 'at' && <DateInput type="datetime-local" aria-label="Expiry date" value={input.date} readOnly={busy} onChange={(e) => setInput({ ...input, date: e.target.value })} />}
               {expiryProblem && <span className="small muted">{expiryProblem}</span>}
             </div>
             <Field label="Metadata as JSON (optional)" hint={metaProblem ? <span className="s-bad">{metaProblem}</span> : undefined}><textarea rows={3} value={metaNow} readOnly={busy} placeholder={'{"owner":"web"}'} spellCheck={false} onChange={(e) => setMeta(e.target.value === metaText(stored.metadata) ? null : e.target.value)} /></Field>

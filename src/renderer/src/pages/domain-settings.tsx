@@ -6,6 +6,7 @@ import { expiry, hasSecurityFile, readApo, sameFile, SECURITY_LISTS, securityBod
 import { dateTime } from '../lib/format';
 import { go } from '../lib/route';
 import type { Zone } from '../lib/types';
+import { DateInput } from '../ui/date-input';
 import { ask, Async, Badge, Button, Card, Dialog, Empty, Field, FormError, Switch } from '../ui/kit';
 import { ResourceCard, useResource } from '../ui/resource';
 import { toast } from '../ui/toast';
@@ -172,7 +173,7 @@ function SecurityDialog({ path, zone, file, load, onClose }: { path: string; zon
       <p className="muted">{old?.enabled ? 'The file is public, so changes are visible to everyone at once.' : 'The file is saved, but it is not public until you turn it on.'}</p>
       {area(SECURITY_LISTS[0])}
       <div className="domain-fields">
-        <Field label="Expires" hint="Less than a year ahead, so that people can trust it."><input type="date" value={form.expires} min={day(Date.now() + DAY)} onChange={(e) => set('expires', e.target.value)} /></Field>
+        <Field label="Expires" hint="Less than a year ahead, so that people can trust it."><DateInput type="date" value={form.expires} min={day(Date.now() + DAY)} onChange={(e) => set('expires', e.target.value)} /></Field>
         <Field label="Languages (optional)" hint="Short codes of the languages that you read, such as en, de."><input value={form.preferred_languages} placeholder="en" spellCheck={false} onChange={(e) => set('preferred_languages', e.target.value)} /></Field>
         {SECURITY_LISTS.slice(1).map(area)}
       </div>

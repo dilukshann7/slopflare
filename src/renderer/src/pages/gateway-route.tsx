@@ -15,6 +15,7 @@ import { leave, useLeaveGuard } from '../lib/leave';
 import type { Row } from '../lib/resource';
 import { go } from '../lib/route';
 import { ask, Async, Badge, Button, Card, CopyButton, Empty, Field, FormError, IconButton } from '../ui/kit';
+import { SuggestInput } from '../ui/suggest-input';
 import { toast } from '../ui/toast';
 import { NEEDS } from './gateway-data';
 import { useKeys } from './gateway-keys';
@@ -292,15 +293,14 @@ function NumberField({ label, value, unit = 1, hint, onChange }: { label: string
 }
 
 function ModelFields({ gateway, step, set }: StepProps & { gateway: Gateway }) {
-  const p = step.properties ?? {}, custom = useCustomProviders(), keys = useKeys(gateway.id).query.data, list = useId();
+  const p = step.properties ?? {}, custom = useCustomProviders(), keys = useKeys(gateway.id).query.data;
   const models = useModels().map(splitModel).filter((m) => m.provider === p.provider);
   const choices: [string, string][] = [...custom.map((c): [string, string] => [`custom-${c.slug}`, c.name]), ...PROVIDERS];
   const stored = !keys || p.provider === 'workers-ai' || !p.provider || keys.some((k) => k.provider_slug === p.provider && k.alias === STANDARD);
   return (
     <>
       <Field label="Provider" hint={stored ? undefined : gateway.byok_only ? 'It has no standard key here, so this step fails.' : 'It has no standard key here, so credits pay.'}><select value={p.provider ?? ''} onChange={(e) => set({ provider: e.target.value }, 'provider')}>{!choices.some(([id]) => id === p.provider) && <option value={p.provider ?? ''}>{p.provider || 'Choose one'}</option>}{choices.map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select></Field>
-      <Field label="Model"><input list={list} value={p.model ?? ''} spellCheck={false} onChange={(e) => set({ model: e.target.value }, 'model')} /></Field>
-      <datalist id={list}>{models.map((m) => <option key={m.model} value={m.model} />)}</datalist>
+      <Field label="Model"><SuggestInput options={models.map((m) => m.model)} value={p.model ?? ''} spellCheck={false} onChange={(e) => set({ model: e.target.value }, 'model')} /></Field>
       <div className="cols gw-pair">
         <NumberField label="Wait, in seconds" value={p.timeout} unit={1000} onChange={(timeout) => set({ timeout }, 'timeout')} />
         <NumberField label="Tries again" value={p.retries} onChange={(retries) => set({ retries }, 'retries')} />

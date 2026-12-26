@@ -8,6 +8,7 @@ import { ago, dateTime, num } from '../lib/format';
 import { bodyOf, entryProblem, exact, exampleOf, keyOf, KINDS, kindOf, losesQuery, manyQuestion, merge, notInFile, optionsOf, readMany, valueOf, writeMany, type Entry, type Kind, type Redirect } from '../lib/list-entries';
 import { go } from '../lib/route';
 import { ascii, same } from '../lib/tunnel';
+import { FileInput } from '../ui/file-input';
 import { ask, Async, Button, Card, CopyButton, Empty, Field, FormError, IconButton, Page, SearchBox, Segmented } from '../ui/kit';
 import { useResource } from '../ui/resource';
 import { toast } from '../ui/toast';
@@ -235,7 +236,7 @@ function ManyDialog({ kind, path, name, now, refresh, used, onClose }: { kind: K
     >
       <Segmented label="What to do" value={how} onChange={setHow} options={[['add', 'Add to the list'], ['replace', 'Replace the whole list']]} />
       <Field label="Entries" hint={`${words.format}${kind === 'redirect' ? '' : ' Entries that are in the list already keep their comment if their line has none.'}`}><textarea className="mono" rows={9} value={text} placeholder={words.example} spellCheck={false} onChange={(e) => setText(e.target.value)} /></Field>
-      <Field label="Or read them from a file"><input type="file" accept=".csv,.txt" onChange={async (e) => { const file = e.target.files?.[0]; if (file) setText(await file.text()); }} /></Field>
+      <Field label="Or read them from a file"><FileInput accept=".csv,.txt" onChange={async (e) => { const file = e.target.files?.[0]; if (file) setText(await file.text()); }} /></Field>
       {text.trim() && <p className="muted" role="status">{reading ? 'Reading what is in the list now' : `${facts}.`}</p>}
       <FormError error={failed} />
       {read.problems.length > 0 && <div className="ls-problems" role="status">{read.problems.slice(0, 20).map((p) => <div key={p.line}><b>Line {exact(p.line)}</b><span className="mono break">{p.text.slice(0, 120)}</span><span>{p.problem}</span></div>)}{read.problems.length > 20 && <div>and {num(read.problems.length - 20)} more</div>}</div>}

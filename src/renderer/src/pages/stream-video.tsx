@@ -1,5 +1,5 @@
 import { CalendarClock, Captions, Download, ExternalLink, Link2, LockOpen, Lock, Music, Pencil, Play, Plus, Scissors, Trash2, TriangleAlert, Upload, Video as VideoIcon } from 'lucide-react';
-import { useState } from 'react';
+import { useState, type CSSProperties } from 'react';
 import { useAccount } from '../lib/account';
 import { bridge, call, enc, get, saveAs, useAction, useApi } from '../lib/api';
 import { fresh, useOpened } from '../lib/careful';
@@ -10,8 +10,11 @@ import {
   addressesOf, changedOrigins, clipProblem, dayOf, deletionProblem, deletionTime, firstDeletion, downloadName, embedCode, helpFor, hostOf, languageName, languageProblem, length, moves, nameOf, originsProblem, plays, progress, secondsOf, shareBody, shareDraft, shareProblem, SPOKEN, stillOf,
   tokenBody, TOKEN_TIMES, vttProblem, withName, type Caption, type FileState, type Video,
 } from '../lib/stream';
+import { DateInput } from '../ui/date-input';
 import { RangePicker, useRange } from '../ui/figures';
+import { FileInput } from '../ui/file-input';
 import { ask, Async, Badge, Button, Card, CopyButton, Empty, Field, IconButton, Page, Tabs } from '../ui/kit';
+import { SuggestInput } from '../ui/suggest-input';
 import { usePolling } from './compute-parts';
 import { Code, EditDialog, Line, Setting, Still, Toggle, webPicture } from './media-parts';
 import { Web } from './moving-parts';
@@ -180,6 +183,8 @@ function CaptionList({ video: v, path, ready }: Props & { ready: boolean }) {
 
 interface CaptionProps { path: string; taken: Caption[]; refresh: unknown[][]; onClose: () => void }
 
+const LANGUAGES = ['ar', 'zh', 'hi', 'id', 'sv', 'ta', 'tr', 'uk', 'vi', ...SPOKEN].sort().map((code): [string, string] => [code, languageName(code)]);
+
 function CaptionFile({ path, taken, refresh, onClose }: CaptionProps) {
   const [language, setLanguage] = useState('en'), [file, setFile] = useState<{ text: string; size: number } | null>(null), code = language.trim(), old = taken.some((c) => c.language === code);
   return (
@@ -189,9 +194,8 @@ function CaptionFile({ path, taken, refresh, onClose }: CaptionProps) {
       sure={old ? () => ask({ title: `Replace the captions in ${languageName(code)}?`, body: 'This video has captions in this language already. The new file takes their place.', action: 'Replace captions' }) : undefined}
       save={(text) => call({ method: 'PUT', path: `${path}/captions/${enc(code)}`, files: [{ name: 'file', type: 'text/vtt', text }] })}
     >
-      <Field label="File" hint="WebVTT, up to 10 MB. Its name ends with .vtt."><input type="file" accept=".vtt,text/vtt" onChange={async (e) => { const picked = e.target.files?.[0]; setFile(picked ? { text: await picked.text(), size: picked.size } : null); }} /></Field>
-      <Field label="Code of the language" hint={languageProblem(code) ? 'For example en, de or pt-BR.' : `${languageName(code)}. The player shows this name to viewers.`}><input value={language} list="md-languages" spellCheck={false} onChange={(e) => setLanguage(e.target.value)} /></Field>
-      <datalist id="md-languages">{['ar', 'zh', 'hi', 'id', 'sv', 'ta', 'tr', 'uk', 'vi', ...SPOKEN].sort().map((l) => <option key={l} value={l}>{languageName(l)}</option>)}</datalist>
+      <Field label="File" hint="WebVTT, up to 10 MB. Its name ends with .vtt."><FileInput accept=".vtt,text/vtt" onChange={async (e) => { const picked = e.target.files?.[0]; setFile(picked ? { text: await picked.text(), size: picked.size } : null); }} /></Field>
+      <Field label="Code of the language" hint={languageProblem(code) ? 'For example en, de or pt-BR.' : `${languageName(code)}. The player shows this name to viewers.`}><SuggestInput value={language} options={LANGUAGES} spellCheck={false} onChange={(e) => setLanguage(e.target.value)} /></Field>
     </EditDialog>
   );
 }
@@ -317,7 +321,7 @@ function StillDialog({ video, path, refresh, onClose }: Edit) {
   return (
     <EditDialog title="Choose the still picture" action="Use this moment" needs={STREAM} success="Still picture saved" refresh={refresh} onClose={onClose} save={saveTo(path, v)} problem={() => null} body={() => (part === (v.thumbnailTimestampPct ?? 0) ? null : { thumbnailTimestampPct: Number(part.toFixed(6)) })}>
       <Still key={shown} id={['moment', v.uid, shown]} load={v.thumbnail && !v.requireSignedURLs ? () => webPicture(stillOf(v.thumbnail!, 360, shown)) : undefined} icon={v.requireSignedURLs ? Lock : VideoIcon} alt={`The video at ${length(second)}`} className="md-wide" />
-      <Field label={`Moment: ${part ? length(second) : '0:00'}`} hint={`The video is ${length(total)} long.`}><input type="range" className="md-moment" min={0} max={1} step={Math.max(0.0001, 0.5 / total)} value={part} aria-valuetext={part ? length(second) : 'the start'} onChange={(e) => setPart(Number(e.target.value))} /></Field>
+      <Field label={`Moment: ${part ? length(second) : '0:00'}`} hint={`The video is ${length(total)} long.`}><input type="range" style={{ '--at': `${part * 100}%` } as CSSProperties} min={0} max={1} step={Math.max(0.0001, 0.5 / total)} value={part} aria-valuetext={part ? length(second) : 'the start'} onChange={(e) => setPart(Number(e.target.value))} /></Field>
       {v.thumbnail && !v.requireSignedURLs && <p className="small"><Web to={stillOf(v.thumbnail, 720, shown)}>Look at this moment in the browser</Web></p>}
     </EditDialog>
   );
@@ -343,7 +347,7 @@ function DeletionDialog({ video, path, refresh, onClose }: Edit) {
       title="Delete on a day" action="Save day" needs={STREAM} success="Day saved" refresh={refresh} onClose={onClose} save={saveTo(path, v)} problem={() => deletionProblem(day, uploaded)} body={() => (day === old ? null : { scheduledDeletion: deletionTime(day) })}
       sure={() => ask({ title: `Delete ${nameOf(v)} on ${new Date(deletionTime(day)).toLocaleDateString(undefined, { dateStyle: 'long' })}?`, body: 'Cloudflare deletes the video on its own, without asking again. Until then, you can take this back here.', action: 'Set this day' })}
     >
-      <Field label="Day" hint="The video is there until the end of this day."><input type="date" min={firstDeletion(uploaded)} value={day} onChange={(e) => setDay(e.target.value)} /></Field>
+      <Field label="Day" hint="The video is there until the end of this day."><DateInput type="date" min={firstDeletion(uploaded)} value={day} onChange={(e) => setDay(e.target.value)} /></Field>
       <p className="muted small row"><CalendarClock size={14} /> <span>The earliest day is 30 days after the upload.</span></p>
     </EditDialog>
   );

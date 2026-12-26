@@ -8,6 +8,7 @@ import type { Filter } from '../lib/filters';
 import { filterFields, frameOf, frameProblem, KEPT, limitNote, NOTHING, SPANS, type FoundKey, type Frame, type Look, type Span, type StackBy, type UsageLimit } from '../lib/observability';
 import type { WorkerScript } from '../lib/types';
 import { logText, type LogEntry, type Observability } from '../lib/worker';
+import { DateInput } from '../ui/date-input';
 import { Button, Dialog, Field, FormError, IconButton, Segmented } from '../ui/kit';
 import { toast } from '../ui/toast';
 
@@ -88,8 +89,8 @@ function OwnRange({ first, onSave, onClose }: { first: Frame; onSave: (frame: Fr
   return (
     <Dialog loose title="Choose a time range" onClose={onClose} onSubmit={() => (wrong ? setTried(tried + 1) : onSave({ from: Math.max(frame.from, now - KEPT), to: Math.min(frame.to, now) }))} footer={<><Button onClick={onClose}>Cancel</Button><Button kind="primary" type="submit">Show this range</Button></>}>
       <div className="cols">
-        <Field label="From"><input type="datetime-local" value={from} min={local(now - KEPT)} max={local(now)} onChange={(e) => setFrom(e.target.value)} /></Field>
-        <Field label="To"><input type="datetime-local" value={to} min={local(now - KEPT)} max={local(now + 60_000)} onChange={(e) => setTo(e.target.value)} /></Field>
+        <Field label="From"><DateInput type="datetime-local" value={from} min={local(now - KEPT)} max={local(now)} onChange={(e) => setFrom(e.target.value)} /></Field>
+        <Field label="To"><DateInput type="datetime-local" value={to} min={local(now - KEPT)} max={local(now + 60_000)} onChange={(e) => setTo(e.target.value)} /></Field>
       </div>
       <p className="small muted">Your local time. Cloudflare keeps logs and traces for 7 days.</p>
       {tried > 0 && wrong && <FormError error={wrong} attempt={tried} />}

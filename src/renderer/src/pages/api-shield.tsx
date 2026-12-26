@@ -7,6 +7,7 @@ import { ago, dash, dateTime, num } from '../lib/format';
 import type { Row } from '../lib/resource';
 import { go } from '../lib/route';
 import type { Zone } from '../lib/types';
+import { FileInput } from '../ui/file-input';
 import { ask, Async, Button, Card, CopyButton, Dialog, Empty, Field, FormError, IconButton, SearchBox, Segmented } from '../ui/kit';
 import { useResource } from '../ui/resource';
 import { AddOn, answers, askAnswer, base, checksPath, Dashboard, EDIT, EndpointList, inParts, keyOf, many, MAX, saveEndpoints, useChecks, useOperations, useOwnAnswers, withoutAddOn } from './api-shield-parts';
@@ -286,7 +287,7 @@ function AddDialog({ zone, saved, onClose }: { zone: Zone; saved: Operation[]; o
           <Field label="Endpoints, one per line" hint={`Start each line with the method. A line without a host is taken for ${zone.name}. Endpoints that are saved already are left alone.`}>
             <textarea rows={7} value={text} spellCheck={false} placeholder={`GET ${zone.name}/users/{id}\nPOST ${zone.name}/orders`} onChange={(e) => { setProblem(''); setText(e.target.value); }} />
           </Field>
-          <Field label="Or read them from a file"><input type="file" accept={ENDPOINT_FILES} onChange={async (e) => { const file = e.target.files?.[0]; if (file) { setProblem(''); setText(await file.text()); } }} /></Field>
+          <Field label="Or read them from a file"><FileInput accept={ENDPOINT_FILES} onChange={async (e) => { const file = e.target.files?.[0]; if (file) { setProblem(''); setText(await file.text()); } }} /></Field>
         </>
       )}
       <FormError error={problem || save.error} attempt={tries} />

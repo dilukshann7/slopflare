@@ -12,6 +12,7 @@ import { CORS_STARTER, isPacked, JURISDICTIONS, latestUsage, lifecycleEffects, l
 import { same } from '../lib/tunnel';
 import type { Bucket, R2Object } from '../lib/types';
 import { useWanted } from '../lib/wanted';
+import { DateInput } from '../ui/date-input';
 import { RangePicker, useRange } from '../ui/figures';
 import { ask, Async, Badge, Button, Card, CopyButton, Dialog, Empty, Field, FormError, IconButton, Page, SearchBox, Segmented, Switch, Tabs } from '../ui/kit';
 import { RowPin } from '../ui/pin';
@@ -779,7 +780,7 @@ function Locks({ target }: { target: Target }) {
           <div className="cols">
             <Field label="How long"><select value={form.mode} onChange={(e) => setForm({ ...form, mode: e.target.value as LockRule['condition']['type'] })}><option value="Age">Days after upload</option><option value="Date">Until a date</option><option value="Indefinite">Until I remove the lock</option></select></Field>
             {form.mode === 'Age' && <Field label="Days"><input inputMode="numeric" value={form.days} onChange={(e) => setForm({ ...form, days: e.target.value.trim() })} /></Field>}
-            {form.mode === 'Date' && <Field label="Date"><input type="date" value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value })} /></Field>}
+            {form.mode === 'Date' && <Field label="Date"><DateInput type="date" value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value })} /></Field>}
           </div>
           <Field label="Only names that start with (optional)" hint="Leave empty for every file in the bucket."><input className="mono" value={form.prefix} placeholder="invoices/" spellCheck={false} onChange={(e) => setForm({ ...form, prefix: e.target.value })} /></Field>
         </Dialog>

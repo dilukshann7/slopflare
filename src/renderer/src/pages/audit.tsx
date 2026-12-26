@@ -13,6 +13,7 @@ import { toCsv } from '../lib/resource';
 import { go } from '../lib/route';
 import { statusName } from '../lib/zone-names';
 import { BarList } from '../ui/chart';
+import { DateInput } from '../ui/date-input';
 import { Figures } from '../ui/figures';
 import { Filters } from '../ui/filters';
 import { Async, Badge, Button, Card, Dialog, Empty, Page, SearchBox, Segmented, Tabs } from '../ui/kit';
@@ -53,7 +54,7 @@ export function AuditLog({ tab }: { tab?: string }) {
         <Segmented label="Time" value={own ? 'own' : String(when.days)} onChange={(id) => setWhen(id === 'own' ? { from: isoDay(Date.now() - 6 * 86_400_000), to: today } : { days: Number(id) })} options={PRESETS} />
         {own && (
           <span className="row audit-dates">
-            <input type="date" aria-label="From" value={when.from} max={last} onChange={(e) => setWhen({ ...when, from: e.target.value })} /> to <input type="date" aria-label="To" value={when.to} max={last} onChange={(e) => setWhen({ ...when, to: e.target.value })} />{when.utc && ' UTC'}
+            <DateInput type="date" aria-label="From" value={when.from} max={last} onChange={(e) => setWhen({ ...when, from: e.target.value })} /> to <DateInput type="date" aria-label="To" value={when.to} max={last} onChange={(e) => setWhen({ ...when, to: e.target.value })} />{when.utc && ' UTC'}
           </span>
         )}
         <Filters fields={fields} value={filters} onChange={setFilters} />

@@ -14,7 +14,7 @@ import { ask, Async, Button, Card, CopyButton, Empty, Field, IconButton } from '
 import { RowPin } from '../ui/pin';
 import { toast } from '../ui/toast';
 import { NEEDS, type GatewayTabProps } from './gateway-data';
-import { liveSteps, ModelList, NeedsToken, SaveDialog, useOf, useRoutes, useRowPin } from './gateway-parts';
+import { liveSteps, ModelInput, NeedsToken, SaveDialog, useOf, useRoutes, useRowPin } from './gateway-parts';
 import { GatewayRoute } from './gateway-route';
 
 export function GatewayRouting({ gateway, sub }: GatewayTabProps) {
@@ -80,9 +80,8 @@ function NewRoute({ gateway, path, listKey, names, onClose }: { gateway: Gateway
     <SaveDialog title="Create route" action="Create route" onSave={submit} onClose={onClose}>
       <Field label="Name" hint={`Apps ask for the model dynamic/${form.name.trim() || 'name'}.`}><input value={form.name} spellCheck={false} placeholder="support" onChange={(e) => set({ name: e.target.value })} /></Field>
       <Field label="Start with" hint={now.text}><select value={form.template} onChange={(e) => set({ template: e.target.value as Template })}>{TEMPLATES.map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}</select></Field>
-      <Field label={now.first}><input list="gw-route-models" value={form.first} spellCheck={false} placeholder="provider/model" onChange={(e) => set({ first: e.target.value })} /></Field>
-      <Field label={now.second}><input list="gw-route-models" value={form.second} spellCheck={false} placeholder="provider/model" onChange={(e) => set({ second: e.target.value })} /></Field>
-      <ModelList id="gw-route-models" />
+      <Field label={now.first}><ModelInput value={form.first} spellCheck={false} placeholder="provider/model" onChange={(e) => set({ first: e.target.value })} /></Field>
+      <Field label={now.second}><ModelInput value={form.second} spellCheck={false} placeholder="provider/model" onChange={(e) => set({ second: e.target.value })} /></Field>
       <p className="small muted">It is live at once, but nothing changes until an app asks for it. All steps can be changed afterwards.</p>
     </SaveDialog>
   );
@@ -171,14 +170,13 @@ function AliasDialog({ path, listKey, gateway, old, names, onClose }: { path: st
         <span>Models</span>
         {models.map((m, i) => (
           <div key={m.key} className="row gw-tools">
-            <input list="gw-alias-models" aria-label={`Model ${i + 1}`} value={m.model} spellCheck={false} placeholder="provider/model" onChange={(e) => set(i, e.target.value)} />
+            <ModelInput aria-label={`Model ${i + 1}`} value={m.model} spellCheck={false} placeholder="provider/model" onChange={(e) => set(i, e.target.value)} />
             {models.length > 1 && <><IconButton label={`Move model ${i + 1} up`} disabled={!i} onClick={() => move(i, -1)}><ArrowUp size={14} /></IconButton><IconButton label={`Move model ${i + 1} down`} disabled={i === models.length - 1} onClick={() => move(i, 1)}><ArrowDown size={14} /></IconButton><IconButton label={`Remove model ${i + 1}`} onClick={() => setModels(models.filter((_, n) => n !== i))}><X size={14} /></IconButton></>}
           </div>
         ))}
         <div><Button disabled={models.length >= 50} onClick={() => setModels([...models, { model: '', key: Math.max(-1, ...models.map((m) => m.key)) + 1 }])}><Plus size={14} /> Add model</Button></div>
         {models.some((m) => m.providers?.length) && <span className="hint">{models.filter((m) => m.providers?.length).map((m) => `${m.model} only goes to ${m.providers!.join(', ')}`).join('. ')}. That stays as long as you do not change the model.</span>}
       </div>
-      <ModelList id="gw-alias-models" />
       {models.length > 1 && <Field label="Which one answers" hint={WHICH.find(([id]) => id === which)![2]}><select value={which} onChange={(e) => setWhich(e.target.value as Which)}>{WHICH.map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></Field>}
     </SaveDialog>
   );

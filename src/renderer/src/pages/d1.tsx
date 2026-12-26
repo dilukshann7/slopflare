@@ -13,6 +13,7 @@ import { changesData, LIST_TABLES, quoteIdent } from '../lib/sql';
 import { JURISDICTIONS, locationName } from '../lib/storage';
 import type { D1Database, D1Raw } from '../lib/types';
 import { useWantedRow } from '../lib/wanted';
+import { DateInput } from '../ui/date-input';
 import { RangePicker, useRange } from '../ui/figures';
 import { ask, Async, Button, Card, CopyButton, Dialog, Empty, ErrorBox, Field, IconButton, Page, SearchBox, Segmented, Switch, Tabs } from '../ui/kit';
 import { RowPin } from '../ui/pin';
@@ -420,7 +421,7 @@ function TimeTravel({ id, path, info, restoring: { undo, restore } }: { id: stri
           <div className="note-box s-note"><Undo2 size={15} /><div className="grow break">The database was restored. To undo that, go back to the bookmark <span className="mono">{undo}</span></div><Button busy={restore.isPending} onClick={async () => { if (await ask({ title: 'Undo the restore?', body: 'The database goes back to how it was right before you restored it. Everything written since then is removed.', action: 'Undo restore' })) restore.mutate({ to: undo }); }}>Undo restore</Button></div>
         )}
         <Segmented label="Restore to" value={by} onChange={setBy} options={[['time', 'A time'], ['bookmark', 'A bookmark']]} />
-        {by === 'time' ? <Field label="Go back to" hint={at && !past ? 'Choose a time in the past.' : 'In the time zone of this computer.'}><input type="datetime-local" value={time} onChange={(e) => setTime(e.target.value)} /></Field>
+        {by === 'time' ? <Field label="Go back to" hint={at && !past ? 'Choose a time in the past.' : 'In the time zone of this computer.'}><DateInput type="datetime-local" value={time} onChange={(e) => setTime(e.target.value)} /></Field>
           : <Field label="Bookmark"><input className="mono" value={bookmark} spellCheck={false} onChange={(e) => setBookmark(e.target.value)} /></Field>}
         <div><Button type="submit" kind="danger" busy={finding || restore.isPending} disabled={!info || (by === 'time' ? !past : !bookmark.trim())}><History size={14} /> Restore database</Button></div>
         <div className="field">

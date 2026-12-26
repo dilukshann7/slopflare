@@ -7,6 +7,7 @@ import { bridge, call, get, getAll, useApi } from '../lib/api';
 import { bytes, num, percent } from '../lib/format';
 import { useKept as useKeptState } from '../lib/kept';
 import { go } from '../lib/route';
+import { FileInput } from '../ui/file-input';
 import { Async, Badge, Button, Card, CopyButton, Empty, ErrorBox, Field, FormError, IconButton, Page, SearchBox, Segmented, Tabs } from '../ui/kit';
 import { CodeFor } from './ai-code';
 import './ai.css';
@@ -637,7 +638,7 @@ function JsonForm({ model, schema, start, about, toForm }: { model: Model; schem
         <Card title="Input" actions={toForm && <FormSwitch json onChange={toForm} />} pad>
           <form className="stack" onSubmit={(e) => { e.preventDefault(); if (!state.busy) void send(); }}>
             {input === 'other' && <div className="note-box">This model needs a file in a form that Slopflare cannot send yet. You can call it from a Worker or through the API.</div>}
-            {takes && <Field label={takes.name === 'audio' ? 'Sound file' : 'Picture'} hint={`Sent as “${takes.name}” with the request body. At most ${bytes(FILE_LIMIT)}.`}><input type="file" accept={`${takes.name}/*`} onChange={(e) => setFile(e.target.files?.[0])} /></Field>}
+            {takes && <Field label={takes.name === 'audio' ? 'Sound file' : 'Picture'} hint={`Sent as “${takes.name}” with the request body. At most ${bytes(FILE_LIMIT)}.`}><FileInput accept={`${takes.name}/*`} onChange={(e) => setFile(e.target.files?.[0])} /></Field>}
             <Field label="Request body" hint={toForm ? 'Sent to the model exactly as written.' : 'There is no form for this model, so its input is written as JSON.'}><textarea rows={9} autoFocus spellCheck={false} value={text} onChange={(e) => setText(e.target.value)} /></Field>
             <FormError error={problem} attempt={tries} />
             <div className="row wrap"><Button type="submit" kind="primary" busy={state.busy}>Run</Button><span className="ai-quiet grow"><Cost /></span></div>

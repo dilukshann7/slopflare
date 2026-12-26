@@ -8,6 +8,7 @@ import { same } from '../lib/tunnel';
 import type { Bucket, D1Database, KvNamespace, Queue, WorkerScript } from '../lib/types';
 import { bindingDetail, BINDINGS, bindingLabel, bindingTarget, type Binding } from '../lib/worker';
 import { Button, Dialog, ErrorBox, Field, FormError } from '../ui/kit';
+import { SuggestInput } from '../ui/suggest-input';
 
 const VARIABLE = /^[A-Za-z_$][\w$]*$/;
 export const nameHint = (name: string, taken: string[]) => (!name ? 'Your code reads it as env.NAME' : !VARIABLE.test(name) ? 'Use letters, numbers and underscores, and do not start with a number.' : taken.includes(name) ? `${name} already exists.` : `Your code reads it as env.${name}`);
@@ -121,9 +122,8 @@ function Service({ draft, set, note }: FieldsProps) {
     <>
       <Choice kind="service" label={BINDINGS.service.label} value={draft.target} onChange={(target) => set({ target, entrypoint: '' })} />
       <Field label="Entrypoint" hint={named.length ? `Optional. This Worker exports ${named.slice(0, 5).map((h) => h.name).join(', ')}.` : 'Optional. The name of a class that the other Worker exports. Leave it empty for the usual one.'}>
-        <input className="mono" list="wk-entrypoints" value={draft.entrypoint} spellCheck={false} onChange={(e) => set({ entrypoint: e.target.value.trim() })} />
+        <SuggestInput className="mono" options={named.map((h) => h.name!)} value={draft.entrypoint} spellCheck={false} onChange={(e) => set({ entrypoint: e.target.value.trim() })} />
       </Field>
-      <datalist id="wk-entrypoints">{named.map((h) => <option key={h.name} value={h.name!} />)}</datalist>
       <p className="muted small">{note}</p>
     </>
   );

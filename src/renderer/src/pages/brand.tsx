@@ -5,6 +5,7 @@ import { useAccount } from '../lib/account';
 import { call, useAction } from '../lib/api';
 import { bytes } from '../lib/format';
 import { go } from '../lib/route';
+import { FileInput } from '../ui/file-input';
 import { Button, Dialog, Field, FormError } from '../ui/kit';
 import { useResource } from '../ui/resource';
 import './brand.css';
@@ -63,7 +64,7 @@ function LogoDialog({ onClose }: { onClose: () => void }) {
     <Dialog title="Add logo" stay={save.isPending} onClose={() => { if (!save.isPending) onClose(); }} onSubmit={() => save.mutate()} footer={<><Button disabled={save.isPending} onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={save.isPending} disabled={!tag.trim() || !picture}>Add</Button></>}>
       <p className="muted">Cloudflare also searches the pictures that it has already seen. The first results can take a while.</p>
       <Field label="Name" hint="Only for you. Each one can be used once."><input value={tag} placeholder="My shop" autoComplete="off" onChange={(e) => setTag(e.target.value)} /></Field>
-      <Field label="Picture" hint="PNG or JPEG. You may only watch logos that are yours."><input type="file" accept=".png,.jpg,.jpeg" onChange={(e) => choose(e.target.files?.[0])} /></Field>
+      <Field label="Picture" hint="PNG or JPEG. You may only watch logos that are yours."><FileInput accept=".png,.jpg,.jpeg" onChange={(e) => choose(e.target.files?.[0])} /></Field>
       {picture && <img className="brand-logo" src={picture} alt="The chosen logo" />}
       <Field label="Least similarity"><select value={closeness} onChange={(e) => setCloseness(e.target.value)}>{CLOSE.map(([v, label]) => <option key={v} value={v}>{label}</option>)}</select></Field>
       <FormError error={problem || save.error} attempt={save.submittedAt} />

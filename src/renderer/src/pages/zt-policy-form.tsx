@@ -1,13 +1,15 @@
 import { Plus, X } from 'lucide-react';
-import { useId, useState } from 'react';
+import { useState } from 'react';
 import { useAccount } from '../lib/account';
 import { call, enc, get, useAction, useApi } from '../lib/api';
 import { dateTime } from '../lib/format';
 import { changedSince, type Row } from '../lib/resource';
 import { actionOf, DAYS, groupsProblem, isOver, KEEP, KIND_IDS, kindOf, KINDS, notesOf, OFFERED, OPS, opsOf, PARTS, placeFor, policyBody, read, sayPolicy, scheduleOf, selectorOf, selectorsFor, settingsBody, settingsOf, settingsProblem, single, timesProblem, valueName, write, type Condition, type Groups, type Kind, type Names, type Note, type Op, type Part, type Policy, type Schedule, type Source } from '../lib/zt-policy';
+import { DateInput } from '../ui/date-input';
 import { ask, Async, Button, Dialog, Field, FormError, IconButton } from '../ui/kit';
 import { useResource } from '../ui/resource';
 import { allCountries } from '../ui/rule-editor';
+import { SuggestInput } from '../ui/suggest-input';
 import { Notes, SwitchLine } from './access-parts';
 import { NEEDS, RULES, sourcesIn, useAround, useGatewayNames, useListTypes } from './zt-gateway-parts';
 import './rules.css';
@@ -23,7 +25,7 @@ export const DANGEROUS: Start = { name: 'Block dangerous websites', kind: 'dns',
 /** From so many choices on, typing is faster than looking through a list. */
 const MANY = 40;
 function Values({ condition, options, names, onChange }: { condition: Condition; options?: [string, string][]; names: Names; onChange: (values: string[]) => void }) {
-  const [typed, setTyped] = useState(''), listId = useId(), s = selectorOf(condition.field), { values } = condition, one = single(condition), full = one && values.length > 0;
+  const [typed, setTyped] = useState(''), s = selectorOf(condition.field), { values } = condition, one = single(condition), full = one && values.length > 0;
   const nameOf = (v: string) => options?.find(([id]) => id === v)?.[1] ?? valueName(condition, v, names), left = options?.filter(([id]) => !values.includes(id)) ?? [];
   const add = (list: string[]) => { const clean = list.map((v) => v.trim()).filter(Boolean); if (clean.length) onChange(one ? clean.slice(0, 1) : [...new Set([...values, ...clean])]); setTyped(''); };
   const found = (text: string) => { const t = text.trim().toLowerCase(), exact = left.find(([, name]) => name.toLowerCase() === t); return exact ?? (left.filter(([, name]) => name.toLowerCase().includes(t)).length === 1 ? left.find(([, name]) => name.toLowerCase().includes(t)) : undefined); };
@@ -36,8 +38,8 @@ function Values({ condition, options, names, onChange }: { condition: Condition;
         <select aria-label={s.label} value="" onChange={(e) => add([e.target.value])}><option value="">{values.length ? 'Add another' : 'Choose one'}</option>{left.map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select>
       )) : (
         <>
-          <input
-            aria-label={s.label} value={typed} list={options ? listId : undefined} spellCheck={false} autoComplete="off" placeholder={values.length ? 'Add another' : options ? 'Type to search' : `${s.placeholder}${one ? '' : ', then press Enter'}`}
+          <SuggestInput
+            aria-label={s.label} value={typed} options={options ? left.map(([, name]) => name) : []} spellCheck={false} placeholder={values.length ? 'Add another' : options ? 'Type to search' : `${s.placeholder}${one ? '' : ', then press Enter'}`}
             onChange={(e) => { const text = e.target.value, hit = options && left.find(([, name]) => name === text); if (hit) add([hit[0]]); else setTyped(text); }}
             onBlur={() => { if (!typed.trim()) return; if (options) { const hit = found(typed); if (hit) add([hit[0]]); } else add(cut(typed)); }}
             onKeyDown={(e) => {
@@ -45,7 +47,6 @@ function Values({ condition, options, names, onChange }: { condition: Condition;
               if (e.key === 'Backspace' && !typed) onChange(values.slice(0, -1));
             }}
           />
-          {options && <datalist id={listId}>{left.map(([id, name]) => <option key={id} value={name} />)}</datalist>}
         </>
       )}
     </div>
@@ -197,7 +198,7 @@ function PolicyForm({ policy: given, start, onSaved, onClose }: Props & { policy
           {dns && <Field label="When it counts"><select value={timed ? 'own' : ''} onChange={(e) => { const v = e.target.value; setTimed(!!v); if (TEMPLATES[v]) setDays(TEMPLATES[v]); }}><option value="">All the time</option><option value="work">On workdays from 8 to 18</option><option value="weekend">On weekends</option><option value="night">At night from 22 to 6</option><option value="own">At these times</option></select></Field>}
           {dns && timed && <Times days={days} zone={zone} onDays={setDays} onZone={setZone} />}
           {kind === 'dns' && <Field label="Ends" hint="The policy turns itself off then."><select value={end} onChange={(e) => { setEnd(e.target.value); if (e.target.value === 'date' && !date) setDate(local(new Date(Date.now() + 86_400_000).toISOString())); }}>{oldEnd && <option value="keep">{isOver(policy!) ? `It ended ${dateTime(oldEnd)}` : `As it is: ${dateTime(oldEnd)}`}</option>}{ENDS.map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></Field>}
-          {kind === 'dns' && end === 'date' && <Field label="End"><input type="datetime-local" value={date} onChange={(e) => setDate(e.target.value)} /></Field>}
+          {kind === 'dns' && end === 'date' && <Field label="End"><DateInput type="datetime-local" value={date} onChange={(e) => setDate(e.target.value)} /></Field>}
           <Field label="Description (optional)"><input value={note} onChange={(e) => setNote(e.target.value)} /></Field>
         </div>
       </details>

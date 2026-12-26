@@ -16,7 +16,7 @@ import { ask, Async, Badge, Button, Card, Dialog, Empty, Field, FormError, IconB
 import { RowPin } from '../ui/pin';
 import { toast } from '../ui/toast';
 import { NEEDS, type GatewayTabProps } from './gateway-data';
-import { Effects, ModelList, SaveDialog, useCustomProviders, useOf, useRowPin } from './gateway-parts';
+import { Effects, ModelInput, SaveDialog, useCustomProviders, useOf, useRowPin } from './gateway-parts';
 
 const DOCS = 'https://developers.cloudflare.com/ai-gateway/features/policies/';
 const ROW = 'gateway-policies';
@@ -242,8 +242,7 @@ function TestDialog({ path, policies, onClose }: { path: string; policies: Polic
   return (
     <Dialog loose title="Test the policies" onClose={onClose} onSubmit={run} footer={<><Button onClick={onClose}>Close</Button><Button type="submit" kind="primary" busy={busy}>Test</Button></>}>
       <p className="muted">Nothing is sent to a provider, and nothing is charged. What was spent so far does not count here.</p>
-      <Field label="Model"><input list="gw-test-models" value={form.model} spellCheck={false} placeholder="provider/model" onChange={(e) => set({ model: e.target.value })} /></Field>
-      <ModelList id="gw-test-models" />
+      <Field label="Model"><ModelInput value={form.model} spellCheck={false} placeholder="provider/model" onChange={(e) => set({ model: e.target.value })} /></Field>
       <div className="cols">
         <Field label="Mail address (optional)"><input value={form.email} spellCheck={false} placeholder="mara@example.com" onChange={(e) => set({ email: e.target.value })} /></Field>
         <Field label="Country (optional)"><input value={form.country} spellCheck={false} placeholder="US" onChange={(e) => set({ country: e.target.value })} /></Field>
