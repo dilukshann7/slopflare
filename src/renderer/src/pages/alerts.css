@@ -1,0 +1,15 @@
+/* Notifications. */
+.al-half { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(360px, 100%), 1fr)); gap: 16px; align-items: stretch; }
+.al-facts { margin-top: 12px; }
+.al-none { padding: 2px 20px 18px; }
+.al-to { margin: 0; padding: 0 20px 12px; list-style: none; }
+.al-to li { display: flex; align-items: center; gap: 12px; padding: 9px 0; }
+.al-to li + li { border-top: 1px solid var(--line); }
+.al-to b { display: block; font-weight: 500; }
+.al-to small { color: var(--ink-2); font-size: 12.5px; }
+.al-muted { align-items: center; }
+.al-tools select { width: auto; max-width: 230px; min-height: 34px; padding: 0 12px; border-radius: 99px; font-size: 13px; }
+.al-when { white-space: nowrap; }
+.al-text { display: -webkit-box; max-width: 52ch; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.al-message { white-space: pre-line; overflow-wrap: anywhere; user-select: text; }
+.al-json { align-self: flex-start; font-size: 13px; }

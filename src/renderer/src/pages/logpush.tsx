@@ -10,10 +10,11 @@ import { canDropAttacks, changedJob, DATASET_NAMES, DATASETS, destinationOf, des
 import { toggleBody, type Row } from '../lib/resource';
 import { go } from '../lib/route';
 import type { Zone } from '../lib/types';
-import { ask, Async, Badge, Button, Card, Dialog, Empty, Field, FormError, IconButton, Page, SearchBox, Segmented, Switch } from '../ui/kit';
+import { ask, Async, Badge, Button, Card, Dialog, Empty, Field, FormError, IconButton, Page, SearchBox, Segmented, Switch, Tabs } from '../ui/kit';
 import { ResourceCard, useResource } from '../ui/resource';
 import { Choices, StepDialog } from '../ui/steps';
 import { toast } from '../ui/toast';
+import { healthColumns, JobHealth, LogpushMonth } from './logpush-health';
 import { BucketFields, Code, KeyFields, NotKept, R2KeyHelp, Web } from './moving-parts';
 
 const NEEDS = 'Logs';
@@ -30,18 +31,19 @@ function usePlace(zone?: Zone) {
 const Open = ({ to }: { to: string }) => <Button onClick={() => bridge.openExternal(to)}><ArrowUpRight size={14} /> Open in Cloudflare</Button>;
 
 /** Logpush of the account. */
-export function Logpush({ id }: { id?: string }) {
+export function Logpush({ id, tab }: { id?: string; tab?: string }) {
   const { def, at, dashboard } = usePlace();
   const { query } = useResource(def, undefined, !!id);
   const job = query.data?.rows.find((r) => String(r.id) === id) as JobRow | undefined;
-  if (id) return <Page title={job ? jobTitle(job) : '\u00a0'} back={{ label: 'Logpush', onClick: () => go(at[0]) }} sub={job && <State job={job} />}><Job key={id} id={id} /></Page>;
+  if (id) return <Page title={job ? jobTitle(job) : '\u00a0'} back={{ label: 'Logpush', onClick: () => go(at[0]) }} sub={job && <State job={job} />} part={JOB_TABS.find(([t]) => t === tab)?.[1]}><Job key={id} id={id} tab={tab} onTab={(t) => go(...at, id, ...(t === 'health' ? [] : [t]))} /></Page>;
   return <Page title="Logpush" actions={<Open to={dashboard} />}><Jobs /></Page>;
 }
 
 /** Logpush of one domain, as a tab of its page. */
 export function LogsTab({ zone, part, onPart }: { zone: Zone; part?: string; onPart: (part: string) => void }) {
+  const [tab, setTab] = useState<string>();
   if (!part) return <Jobs zone={zone} onOpen={onPart} />;
-  return <div className="stack tight"><div><button className="crumb" onClick={() => go('zones', zone.id, 'logs')}><ChevronLeft size={14} /> All Logpush jobs</button></div><Job key={part} zone={zone} id={part} /></div>;
+  return <div className="stack tight"><div><button className="crumb" onClick={() => go('zones', zone.id, 'logs')}><ChevronLeft size={14} /> All Logpush jobs</button></div><Job key={part} zone={zone} id={part} tab={tab} onTab={setTab} /></div>;
 }
 
 const jobTitle = (job: JobRow) => job.name || DATASET_NAMES[job.dataset] || job.dataset;
@@ -50,11 +52,12 @@ const State = ({ job }: { job: JobRow }) => <Badge status={!job.enabled ? 'off' 
 function Jobs({ zone, onOpen }: { zone?: Zone; onOpen?: (id: string) => void }) {
   const { def, at, dashboard } = usePlace(zone);
   const { query } = useResource(def, zone);
-  const [creating, setCreating] = useState(false);
+  const [creating, setCreating] = useState(false), [columns] = useState(() => healthColumns(zone));
   const add = <Button kind="primary" onClick={() => setCreating(true)}><Plus size={15} /> Add job</Button>;
   return (
     <>
-      <ResourceCard def={def} zone={zone} onOpen={onOpen ?? ((id) => go(...at, id))} toolbar={query.data && <>{zone && <Open to={dashboard} />}{add}</>} />
+      {!zone && query.data && <LogpushMonth />}
+      <ResourceCard def={def} zone={zone} onOpen={onOpen ?? ((id) => go(...at, id))} more={columns} toolbar={query.data && <>{zone && <Open to={dashboard} />}{add}</>} />
       {query.data && <p className="muted small">Cloudflare sends new logs only. What is written while a job is off or fails is lost. Above a monthly amount, Cloudflare charges for the logs that it sends. <Web to={PRICES}>See the prices</Web></p>}
       {creating && <NewJob zone={zone} onClose={() => setCreating(false)} />}
     </>
@@ -304,8 +307,10 @@ function NewJob({ zone, onClose }: { zone?: Zone; onClose: () => void }) {
 
 const Line = ({ title, children, action }: { title: string; children: ReactNode; action?: ReactNode }) => <div className="setting"><div className="grow"><h3>{title}</h3><div className="small muted break">{children}</div></div>{action}</div>;
 
-function Job({ zone, id }: { zone?: Zone; id: string }) {
-  const { def, base, at } = usePlace(zone);
+const JOB_TABS: [string, string][] = [['health', 'Health'], ['settings', 'Settings']];
+
+function Job({ zone, id, tab, onTab }: { zone?: Zone; id: string; tab?: string; onTab: (tab: string) => void }) {
+  const { def, base, at, dashboard } = usePlace(zone);
   const { query, key, reload } = useResource(def, zone);
   const job = query.data?.rows.find((r) => String(r.id) === id) as JobRow | undefined;
   const path = `${base}/jobs/${enc(id)}`;
@@ -316,11 +321,13 @@ function Job({ zone, id }: { zone?: Zone; id: string }) {
     <Async query={query} bare needs={NEEDS}>
       {() => {
         if (!job) return <Card><Empty title="This job no longer exists">It may have been deleted since the list was loaded.</Empty></Card>;
-        const o = optionsOf(job), fields = job.output_options?.field_names, title = jobTitle(job);
+        const o = optionsOf(job), fields = job.output_options?.field_names, title = jobTitle(job), open = JOB_TABS.find(([t]) => t === tab)?.[0] ?? 'health';
         return (
           <div className="stack">
+            <Tabs tabs={JOB_TABS} value={open} onChange={onTab} />
             {job.error_message && <div className="mv-warn mv-bad" role="status"><CircleAlert size={16} /><div className="grow"><b>Cloudflare cannot deliver these logs</b><div>{job.error_message}</div><div className="muted small">{job.last_error && `Last tried ${ago(job.last_error)}. `}Logs that are not delivered are lost. Check that the destination exists and that its key still works.</div></div></div>}
-            <Card title={<><h2>{zone ? title : 'Delivery'}</h2>{zone && <State job={job} />}</>}>
+            {open === 'health' && <JobHealth zone={zone} job={job} />}
+            {open === 'settings' && <><Card title={<><h2>{zone ? title : 'Delivery'}</h2>{zone && <State job={job} />}</>}>
               <Line title="Send these logs" action={<Switch label={`On: ${title}`} checked={job.enabled} disabled={turn.isPending} onChange={async (on) => {
                 if (on || (await ask({ title: `Turn off the job ${title}?`, body: def.toggle!.warnOff as string, action: 'Turn off job' }))) turn.mutate(on);
               }} />}>{job.last_complete ? <span title={dateTime(job.last_complete)}>Last sent {ago(job.last_complete)}</span> : 'Nothing was sent yet'}</Line>
@@ -332,7 +339,8 @@ function Job({ zone, id }: { zone?: Zone; id: string }) {
               <Line title={fields ? `${num(fields.length)} fields` : 'Fields'}>{fields ? <span className="mv-code">{fields.join(', ')}</span> : job.logpull_options ? 'This job uses an old format for its fields. Change them in Cloudflare.' : 'Cloudflare did not list them.'}</Line>
               <Line title="Conditions" action={<Button onClick={() => setDialog('filter')}>Replace</Button>}>{job.filter ? <span className="mv-code">{job.filter}</span> : 'Cloudflare does not say here whether this job has conditions.'}</Line>
               <Line title="Share and format">{o.sample === '100' ? 'All logs' : `${o.sample}% of the logs`}, {o.type === 'csv' ? 'CSV' : 'JSON'}{o.attack && ', without DDoS attacks'}{[o.seconds && `${o.seconds} seconds`, o.records && `${num(Number(o.records))} lines`, o.megabytes && `${o.megabytes} MB`].filter(Boolean).length > 0 && `. A file ends at ${[o.seconds && `${o.seconds} seconds`, o.records && `${num(Number(o.records))} lines`, o.megabytes && `${o.megabytes} MB`].filter(Boolean).join(' or ')}`}</Line>
-            </Card>
+              <Line title="Change logs before they are sent" action={<Open to={dashboard} />}>Transformers rewrite logs with SQL, for example to take out IP addresses. They are made in the Cloudflare dashboard. A job has either conditions or a transformer.</Line>
+            </Card></>}
             {dialog === 'edit' && <EditJob job={job} base={base} path={path} refresh={key} reload={reload} onClose={() => setDialog(null)} />}
             {dialog === 'filter' && <ReplaceFilter job={job} base={base} path={path} refresh={key} onClose={() => setDialog(null)} />}
             {dialog === 'destination' && <ChangeDestination job={job} base={base} path={path} refresh={key} onClose={() => setDialog(null)} />}

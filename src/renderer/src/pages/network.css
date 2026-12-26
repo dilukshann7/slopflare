@@ -24,7 +24,6 @@
 .net-foot { margin-top: 16px; gap: 8px 20px; }
 @media (max-width: 1080px) { .net-command { flex-direction: column; align-items: stretch; } .net-command .row { justify-content: flex-end; } }
 
-.audit-tools select { min-height: 34px; padding: 0 12px; border-radius: 99px; font-size: 13px; max-width: 200px; }
 .audit-time { white-space: nowrap; }
 .audit-more { padding: 10px 20px; }
 

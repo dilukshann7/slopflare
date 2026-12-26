@@ -1,0 +1,17 @@
+/* A registered domain. */
+.rg-lead { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; padding: 0 20px 14px; }
+.rg-lead b { font-size: 34px; font-weight: 400; line-height: 1.15; letter-spacing: -0.035em; }
+.rg-lead span { color: var(--ink-2); }
+.rg-lead strong { color: var(--bad-ink); font-weight: 500; }
+.note-box.rg-bad { background: var(--bad-soft); color: var(--ink); }
+.note-box.rg-bad svg { color: var(--bad); }
+.rg-change { align-items: center; margin: 0 20px 16px; }
+.rg-people { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr)); gap: 12px; padding: 0 20px 14px; }
+.rg-people section { padding: 14px 16px; border-radius: 14px; background: var(--raised); overflow-wrap: anywhere; user-select: text; }
+.rg-people header { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; user-select: none; }
+.rg-people b { font-weight: 500; }
+.rg-people address { margin: 6px 0; color: var(--ink-2); font-style: normal; }
+.rg-foot { padding: 0 20px 18px; }
+.rg-steps { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0 20px 12px; list-style: none; color: var(--ink-2); font-size: 13.5px; }
+.rg-steps li { display: flex; gap: 9px; }
+.rg-steps svg { flex: none; margin-top: 4px; color: var(--good); }

@@ -1,0 +1,16 @@
+/* The audit log. */
+.audit-dates { gap: 8px; color: var(--ink-2); font-size: 13px; }
+.audit-dates input { width: 150px; min-height: 34px; padding: 0 12px; border-radius: 99px; font-size: 13px; }
+.audit-only { margin-left: 6px; font-family: var(--sans); font-size: 12.5px; }
+.audit-history { display: flex; flex-direction: column; gap: 2px; max-height: 210px; overflow-y: auto; margin: 0 -8px; }
+.audit-change { display: flex; align-items: center; justify-content: space-between; gap: 4px 16px; padding: 7px 10px; border: 0; border-radius: 10px; background: none; color: inherit; font: inherit; font-size: 13px; text-align: left; cursor: pointer; transition: background var(--ease); }
+.audit-change:hover { background: var(--hover); }
+.audit-change[aria-pressed='true'] { background: var(--accent-soft); }
+.audit-change > span { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.audit-change b { overflow: hidden; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.audit-change small { flex: none; color: var(--ink-2); font-size: 12.5px; }
+.audit-compare { max-height: 300px; overflow-y: auto; }
+.audit-compare td { vertical-align: top; overflow-wrap: anywhere; user-select: text; }
+.audit-compare :is(del, ins) { padding: 1px 6px; border-radius: 5px; font: 12.5px var(--mono); text-decoration: none; }
+.audit-compare del { background: var(--bad-soft); }
+.audit-compare ins { background: var(--accent-soft); }

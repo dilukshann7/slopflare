@@ -62,3 +62,8 @@
 details.mv-more > summary { width: fit-content; color: var(--link); font-size: 13px; font-weight: 500; cursor: pointer; }
 details.mv-more[open] > summary { margin-bottom: 12px; }
 @media (max-width: 1080px) { .mv-meter { min-width: 100px; } }
+
+/* Health of a Logpush job. */
+.lh-fine { display: flex; align-items: center; gap: 8px; padding: 0 20px 18px; color: var(--ink-2); }
+.lh-fine svg { color: var(--good); }
+.lh-advice { max-width: 46ch; color: var(--ink-2); font-size: 13px; }
