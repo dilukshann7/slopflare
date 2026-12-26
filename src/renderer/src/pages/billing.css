@@ -1,0 +1,19 @@
+/* Costs, bills and how they are paid. */
+.bl-unpaid ul { margin: 6px 0 0; padding-left: 18px; }
+.bl-bills li + li { margin-top: 3px; }
+.bl-tiles .value small { font-size: 15px; letter-spacing: 0; color: var(--ink-2); }
+.bl-tiles .note { margin-top: 2px; }
+.bl-budget.stack { gap: 6px; }
+.bl-budget .mv-track { display: block; }
+.bl-add { display: inline-flex; align-items: center; gap: 5px; }
+.bl-last { flex-wrap: wrap; gap: 4px 8px; }
+.bl-pair { display: grid; gap: 16px; align-items: start; grid-template-columns: minmax(0, 7fr) minmax(0, 3fr); }
+.bl-cost { font-weight: 500; }
+.bl-quiet { opacity: 0.5; }
+.bl-receipt.btn { min-height: 28px; padding: 0 11px; font-size: 12.5px; }
+.bl-facts { padding: 4px 20px 20px; }
+.bl-methods { margin: 0 20px 10px; padding: 0; list-style: none; }
+.bl-methods li { display: flex; align-items: center; gap: 12px; min-height: 54px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.bl-methods li:last-child { border-bottom: 0; }
+.bl-methods b { font-weight: 500; }
+@media (max-width: 1060px) { .bl-pair { grid-template-columns: minmax(0, 1fr); } }

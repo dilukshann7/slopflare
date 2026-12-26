@@ -1,7 +1,6 @@
 import { ArrowUpRight, Info, Pencil, Plus, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { spending } from '../data/pipelines';
-import { SECTIONS } from '../data/resources';
 import { useAccount } from '../lib/account';
 import { bridge, call, CfError, enc, get, useAction, useApi } from '../lib/api';
 import { ago, dateTime, num } from '../lib/format';
@@ -11,7 +10,9 @@ import { blocks, centsOf, CHANGES, COUNTS, differences, dollars, draftOf, draftP
 import { ask, Async, Badge, Button, Card, Dialog, Empty, Field, FormError, IconButton, Page, Segmented, Switch } from '../ui/kit';
 import { useResource } from '../ui/resource';
 import { Choices } from '../ui/steps';
+import { BudgetAlerts } from './billing-budget';
 import './moving.css';
+import { partsOf } from './section';
 
 const NEEDS = 'Billing';
 const CHANGED = 'This was changed elsewhere after you opened it. Close this window and open it again, so that the other change is not lost.';
@@ -66,7 +67,7 @@ const Spend = ({ policy, big }: { policy: Policy; big?: boolean }) => {
   );
 };
 
-const Tabs = () => <Segmented label="Show" value={spending.id} onChange={(id) => go('billing', id)} options={SECTIONS.billing.map((r) => [r.id, r.title])} />;
+const Tabs = () => <Segmented label="Show" value={spending.id} onChange={(id) => go('billing', id)} options={partsOf('billing')} />;
 const OpenSpending = () => <Button onClick={() => bridge.openExternal('https://dash.cloudflare.com/?to=/:account/billing')}><ArrowUpRight size={14} /> Open billing</Button>;
 
 /** Spending limits: a part of Billing with forms that other billing lists do not have. */
@@ -82,6 +83,7 @@ function All() {
   return (
     <Page title="Billing" actions={<OpenSpending />}>
       <Tabs />
+      <BudgetAlerts />
       <Card title={<><h2>{spending.title}</h2>{!!rows?.length && <span className="count">{num(rows.length)}</span>}</>} actions={!!rows?.length && add}>
         <Async query={query} needs="Billing Read">
           {() => !rows!.length ? <Empty title="No spending limits yet" action={add}>A limit stops Workers or Durable Objects when they cost more than you want. An alert only sends you mail.</Empty> : (
