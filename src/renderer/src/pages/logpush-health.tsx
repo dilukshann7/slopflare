@@ -2,8 +2,8 @@ import { CircleCheck, FileStack, Gauge, HardDriveUpload, ScrollText } from 'luci
 import { useAccount } from '../lib/account';
 import { useApi } from '../lib/api';
 import { ANALYTICS, compares, delta } from '../lib/data-metrics';
-import { bytes, num, percent } from '../lib/format';
-import { codeOf, costOf, courseOf, FREE, loadDay, loadHealth, loadUsage, outcomeOf, paceOf, sumOf } from '../lib/logpush-health';
+import { bytes, num, plural } from '../lib/format';
+import { arrived, codeOf, costOf, courseOf, dayState, FREE, loadDay, loadHealth, loadUsage, outcomeOf, paceOf, sumOf } from '../lib/logpush-health';
 import type { JobRow } from '../lib/logpush';
 import type { Place } from '../lib/questions';
 import { pointNames, pointNote, type RangeId } from '../lib/ranges';
@@ -34,8 +34,8 @@ export function JobHealth({ zone, job }: { zone?: Zone; job: JobRow }) {
           return (
             <div className="stack">
               <Trends>
-                <Trend title="Log lines sent" icon={ScrollText} value={num(lines)} delta={delta(r, lines, before.length ? sumOf(before, 'sent', 'records') : undefined)} note={lost ? `${num(lost)} lines are lost for good` : 'Nothing was lost'} bars points={names} lines={[{ name: 'Sent', values: courseOf(h, 'sent', 'records') }, ...(lost ? [{ name: 'Lost', values: courseOf(h, 'lost', 'records'), color: 'var(--bad)' }] : [])]} />
-                <Trend title="Files that arrived" icon={FileStack} value={percent(files, files + gone)} note={again ? `${num(again)} attempts had to be made again` : 'Every file arrived at the first attempt'} bars points={names} lines={[{ name: 'Arrived', values: courseOf(h, 'sent', 'uploads') }, ...(again ? [{ name: 'Tried again', values: courseOf(h, 'retried', 'uploads'), color: 'var(--series-3)' }] : []), ...(gone ? [{ name: 'Lost', values: courseOf(h, 'lost', 'uploads'), color: 'var(--bad)' }] : [])]} />
+                <Trend title="Log lines sent" icon={ScrollText} value={num(lines)} delta={delta(r, lines, before.length ? sumOf(before, 'sent', 'records') : undefined)} note={lost ? `${num(lost)} ${lost === 1 ? 'line is' : 'lines are'} lost for good` : 'Nothing was lost'} bars points={names} lines={[{ name: 'Sent', values: courseOf(h, 'sent', 'records') }, ...(lost ? [{ name: 'Lost', values: courseOf(h, 'lost', 'records'), color: 'var(--bad)' }] : [])]} />
+                <Trend title="Files that arrived" icon={FileStack} value={arrived(files, gone)} note={again ? `${plural(again, 'attempt')} had to be made again` : gone ? `${num(gone)} ${gone === 1 ? 'file is' : 'files are'} lost for good` : 'Every file arrived at the first attempt'} bars points={names} lines={[{ name: 'Arrived', values: courseOf(h, 'sent', 'uploads') }, ...(again ? [{ name: 'Tried again', values: courseOf(h, 'retried', 'uploads'), color: 'var(--series-3)' }] : []), ...(gone ? [{ name: 'Lost', values: courseOf(h, 'lost', 'uploads'), color: 'var(--bad)' }] : [])]} />
                 <Trend title="Data sent" icon={HardDriveUpload} value={bytes(data)} delta={delta(r, data, before.length ? sumOf(before, 'sent', 'bytes') : undefined)} note={`${bytes(sumOf(points, 'sent', 'bytesCompressed'))} after compression`} bars format={bytes} points={names} lines={[{ name: 'Data', values: courseOf(h, 'sent', 'bytes') }]} />
                 <Trend title="Time for one file" icon={Gauge} value={pace.all === null ? '\u2013' : seconds(pace.all)} note="Until the destination has it" format={seconds} points={names} lines={[{ name: 'Time', values: pace.course, color: 'var(--series-2)' }]} />
               </Trends>
@@ -63,7 +63,7 @@ export function JobHealth({ zone, job }: { zone?: Zone; job: JobRow }) {
 function LastDay({ row, zone }: { row: Row; zone?: Zone }) {
   const place = usePlace(zone), { data } = useApi(['logpush-day', place], () => loadDay(place)), day = data?.get(row.id);
   if (!day) return <span className="faint">{data && row.enabled ? 'Nothing sent' : '\u2013'}</span>;
-  return day.lost ? <Badge status="failed" label={`${percent(day.sent, day.sent + day.lost)} arrived`} /> : <Badge status="active" label="All arrived" />;
+  return <Badge {...dayState(day)} />;
 }
 export const healthColumns = (zone?: Zone): MoreColumn[] => [{ label: 'Last 24 hours', cell: ({ row }) => <LastDay row={row} zone={zone} />, text: true }];
 

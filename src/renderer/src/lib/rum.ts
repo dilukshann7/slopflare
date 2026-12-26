@@ -22,6 +22,14 @@ export const WAYS: [Way, string, string][] = [
   ['off', 'Do not measure', 'Nothing is counted. The figures so far stay.'],
 ];
 export const wayOf = (site: Row): Exclude<Way, 'lite'> => (!site.auto_install ? 'manual' : site.ruleset?.enabled === false ? 'off' : 'auto');
+/** Why nothing may have been counted at these sites. */
+export function whyNone(sites: Row[]): string {
+  const measured = sites.filter((s) => wayOf(s) !== 'off'), manual = measured.filter((s) => wayOf(s) === 'manual').map(siteName);
+  if (!measured.length) return `${sites.length === 1 ? 'This site is' : 'These sites are'} not measured. You can change that in the settings of the site.`;
+  if (!manual.length) return 'Cloudflare adds the code by itself. Visits show up here a few minutes later.';
+  if (sites.length === 1) return 'Visits are counted once the code of this site is on your pages. You find it in the settings of the site.';
+  return `Cloudflare does not add the code to ${manual.length > 3 ? `${manual.length} of the sites` : manual.join(', ')} by itself. You find it in the settings of the site, and visits are counted once it is on the pages.`;
+}
 /** A domain in this account. The other sites only have a hostname, and their code is always added by hand. */
 export const zoneOf = (site: Row): string | undefined => site.ruleset?.zone_tag || undefined;
 /** Body for PUT …/rum/site_info/{site}. It names the domain too, because the update may replace the whole site. */

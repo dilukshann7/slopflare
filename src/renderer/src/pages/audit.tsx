@@ -2,7 +2,7 @@ import { useInfiniteQuery } from '@tanstack/react-query';
 import { ArrowRight, ArrowUpRight, Download, FileClock } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { useAccount, useZones } from '../lib/account';
-import { auditFields, bounds, CONTEXTS, courseOf, crowd, differences, failures, FIRST_FILTERS, isoDay, KINDS, listQuery, loadAudit, loadSeen, namesOf, personOf, PRESETS, settle, signedIn, subject, titleOf, unknownToFigures, whenProblem, words, type AuditEntry, type Known, type When } from '../lib/audit';
+import { auditFields, bounds, CONTEXTS, courseOf, crowd, differences, failures, FIRST_FILTERS, isoDay, KINDS, listQuery, loadAudit, loadSeen, namesOf, personOf, PRESETS, settle, signedIn, subject, timeOf, titleOf, unknownToFigures, whenProblem, words, type AuditEntry, type Known, type When } from '../lib/audit';
 import { bridge, call, copy, enc, explain, get, useApi, type CfError } from '../lib/api';
 import { ANALYTICS } from '../lib/data-metrics';
 import { withFilter, type Filter } from '../lib/filters';
@@ -37,7 +37,7 @@ export function AuditLog({ tab }: { tab?: string }) {
   // What was searched for stays while another page is open.
   const [{ when, filters }, keep] = useKept<{ when: When; filters: Filter[] }>(['audit-view', account.id], { when: { days: 7 }, filters: FIRST_FILTERS });
   const setWhen = (next: When) => keep((old) => ({ ...old, when: next })), setFilters = (list: Filter[]) => keep((old) => ({ ...old, filters: settle(list) }));
-  const own = 'from' in when, wrong = whenProblem(when), today = isoDay(Date.now());
+  const own = 'from' in when, wrong = whenProblem(when), today = isoDay(Date.now()), last = own ? isoDay(Date.now(), when.utc) : today;
   const zones = useZones().data, areas = useApi(['audit-areas', account.id], () => get<{ label: string; value: string; products?: { label: string; value: string }[] }[]>(`/accounts/${account.id}/logs/audit/product_categories`));
   const fields = useMemo(() => auditFields({
     areas: (areas.data ?? []).map((a) => [a.value, a.label]),
@@ -53,7 +53,7 @@ export function AuditLog({ tab }: { tab?: string }) {
         <Segmented label="Time" value={own ? 'own' : String(when.days)} onChange={(id) => setWhen(id === 'own' ? { from: isoDay(Date.now() - 6 * 86_400_000), to: today } : { days: Number(id) })} options={PRESETS} />
         {own && (
           <span className="row audit-dates">
-            <input type="date" aria-label="From" value={when.from} max={today} onChange={(e) => setWhen({ ...when, from: e.target.value })} /> to <input type="date" aria-label="To" value={when.to} max={today} onChange={(e) => setWhen({ ...when, to: e.target.value })} />
+            <input type="date" aria-label="From" value={when.from} max={last} onChange={(e) => setWhen({ ...when, from: e.target.value })} /> to <input type="date" aria-label="To" value={when.to} max={last} onChange={(e) => setWhen({ ...when, to: e.target.value })} />{when.utc && ' UTC'}
           </span>
         )}
         <Filters fields={fields} value={filters} onChange={setFilters} />
@@ -83,13 +83,13 @@ function Course(props: Props) {
       {(data) => {
         const all = data.all[0];
         if (!all?.count) return null;
-        const failed = failures(data.points), { unit, points } = data.slots;
+        const failed = failures(data.points);
         return (
           <div className={query.isPlaceholderData ? 'stale' : ''}>
             <Trend title={props.filters.some((f) => f.field === 'action' && f.op === 'not' && f.value === 'view') ? 'Changes' : 'Actions'} icon={FileClock} value={num(all.count)} wide bars points={namesOf(data.slots)}
               note={`By ${num(all.uniq.actors)} ${all.uniq.actors === 1 ? 'person or program' : 'people and programs'}${all.uniq.products ? ` in ${num(all.uniq.products)} product${all.uniq.products === 1 ? '' : 's'}` : ''}. ${failed ? `${percent(failed, all.count)} failed.` : 'None failed.'}`}
               lines={[{ name: 'Worked', values: courseOf(data, false) }, { name: 'Failed', values: courseOf(data, true), color: 'var(--bad)' }]}
-              onPick={unit === 'hour' ? undefined : (i) => { const day = (t: number) => new Date(t).toISOString().slice(0, 10); props.setWhen({ from: day(points[i]), to: day(points[i] + data.slots.step - 86_400_000) }); }} />
+              onPick={data.slots.unit === 'hour' ? undefined : (i) => props.setWhen(timeOf(data.slots, i))} />
           </div>
         );
       }}

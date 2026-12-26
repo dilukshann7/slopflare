@@ -1,5 +1,5 @@
 /** Web Analytics, notifications and registered domains. */
-import { RENEWAL, STATES } from '../lib/registration.ts';
+import { failure, RENEWAL, STATES } from '../lib/registration.ts';
 import type { Resource, Row } from '../lib/resource.ts';
 
 /* ---------- Web Analytics ---------- */
@@ -68,7 +68,7 @@ export const registrations: Resource = {
   columns: [{ label: 'Domain', path: 'domain_name' }, { label: 'Status', path: 'status', as: 'badge', labels: STATES }, { label: 'Expires', path: 'expires_at', as: 'date', expires: true }, { label: 'Renews itself', path: 'auto_renew', as: 'yesno' }, { label: 'Transfer lock', path: 'locked', as: 'yesno' }],
   // Not a switch, because one choice costs money and the other can lose the domain. Cloudflare may still be working when it answers.
   actions: [
-    { label: 'Turn on automatic renewal', icon: 'refresh', method: 'PATCH', path: '{domain_name}', fixed: { auto_renew: true }, confirm: RENEWAL.on, done: 'Automatic renewal is being turned on', when: (r) => !r.auto_renew },
-    { label: 'Turn off automatic renewal', icon: 'stop', method: 'PATCH', path: '{domain_name}', fixed: { auto_renew: false }, confirm: RENEWAL.off, done: 'Automatic renewal is being turned off', when: (r) => !!r.auto_renew },
+    { label: 'Turn on automatic renewal', icon: 'refresh', method: 'PATCH', path: '{domain_name}', fixed: { auto_renew: true }, confirm: RENEWAL.on, done: 'Automatic renewal is being turned on', failed: failure, when: (r) => !r.auto_renew },
+    { label: 'Turn off automatic renewal', icon: 'stop', method: 'PATCH', path: '{domain_name}', fixed: { auto_renew: false }, confirm: RENEWAL.off, done: 'Automatic renewal is being turned off', failed: failure, when: (r) => !!r.auto_renew },
   ],
 };

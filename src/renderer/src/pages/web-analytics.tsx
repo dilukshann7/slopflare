@@ -8,7 +8,7 @@ import { num, percent } from '../lib/format';
 import { course, finest, pointNames, pointNote, top, type Range } from '../lib/ranges';
 import type { Row } from '../lib/resource';
 import { go } from '../lib/route';
-import { askView, filterFields, FIRST_VIEW, loadCulprits, loadLoads, loadSpeeds, loadVisits, milli, MOST, nameOf, pace, PERIODS, rankText, RANKS, rate, RATINGS, SETS, sharesOf, siteName, STEPS, VITALS, type Field, type Rank, type Speeds, type Sums, type View, type Vital, type VitalId } from '../lib/rum';
+import { askView, filterFields, FIRST_VIEW, loadCulprits, loadLoads, loadSpeeds, loadVisits, milli, MOST, nameOf, pace, PERIODS, rankText, RANKS, rate, RATINGS, SETS, sharesOf, siteName, STEPS, VITALS, whyNone, type Field, type Rank, type Speeds, type Sums, type View, type Vital, type VitalId } from '../lib/rum';
 import { change } from '../lib/worker';
 import { BarList } from '../ui/chart';
 import { Figures, RangePicker, refused } from '../ui/figures';
@@ -20,9 +20,9 @@ import { AddSite, useSites, useView, type Change } from './web-site';
 import './web-analytics.css';
 
 const Sampled = ({ range, view }: { range: Range; view: View }) => <p className="small muted">{pointNote(range, true)} Cloudflare works these figures out from a sample, so they are estimates. {view.people ? 'Bots are left out.' : 'Bots are counted too.'}</p>;
-const NoVisits = ({ view, site, onClear }: { view: View; site?: Row; onClear: () => void }) => (
+const NoVisits = ({ view, sites, onClear }: { view: View; sites: Row[]; onClear: () => void }) => (
   <Card><Empty title={view.filters.length ? 'No visit matches' : 'No visits in this period'} action={view.filters.length > 0 && <Button onClick={onClear}>Clear filters</Button>}>
-    {view.filters.length ? 'Change the filters, or choose a longer period.' : site && !site.auto_install ? 'Visits are counted once the code of this site is on your pages. You find it in the settings of the site.' : 'Cloudflare adds the code by itself. Visits show up here a few minutes later.'}
+    {view.filters.length ? 'Change the filters, or choose a longer period.' : whyNone(sites)}
   </Empty></Card>
 );
 
@@ -56,7 +56,7 @@ function VisitFigures({ view, set, sites, site }: { view: View; set: Change; sit
   return (
     <Async query={query} bare needs={ANALYTICS} rows={8}>
       {({ range, now: [all], before: [old], points, median: [half], speed }) => {
-        if (!all?.count) return <NoVisits view={view} site={site} onClear={() => set({ filters: [] })} />;
+        if (!all?.count) return <NoVisits view={view} sites={site ? [site] : sites} onClear={() => set({ filters: [] })} />;
         const names = pointNames(range), of = (f: (p: Sums) => number) => course(range, points, (p) => p.dimensions.time, f, 'sum'), load = milli(half?.quantiles.pageLoadTimeP50);
         return (
           <div className="stack">
@@ -142,12 +142,12 @@ function VitalCards({ all, open, onPick }: { all: Speeds['all'][number]; open?: 
 
 export const WebVitals = () => <Part>{(props) => <VitalFigures {...props} />}</Part>;
 
-function VitalFigures({ view, set, site }: { view: View; set: Change; site?: Row }) {
+function VitalFigures({ view, set, sites, site }: { view: View; set: Change; sites: Row[]; site?: Row }) {
   const query = useSpeeds(view), [open, setOpen] = useState<VitalId>('lcp'), vital = VITALS.find((v) => v.id === open)!;
   return (
     <Async query={query} bare needs={ANALYTICS} rows={8}>
       {({ range, all: [all], before: [old], points }) => {
-        if (!all?.count) return <NoVisits view={view} site={site} onClear={() => set({ filters: [] })} />;
+        if (!all?.count) return <NoVisits view={view} sites={site ? [site] : sites} onClear={() => set({ filters: [] })} />;
         const names = pointNames(range), key = `${vital.field}P75`, value = all.quantiles[key], rating = rate(vital, value), timeOf = (p: Speeds['points'][number]) => p.dimensions.time;
         const lines = (['Good', 'Could be better', 'Poor'] as const).map((name, i) => ({ name, color: ['var(--good)', 'var(--warn)', 'var(--bad)'][i], values: course(range, points, timeOf, (p) => sharesOf(p.sum, vital.id)[i], 'sum') }));
         const parts = vital.parts.map(([field, label, about]) => ({ label, about, value: milli(all.quantiles[`${field}P75`]) }));
@@ -211,12 +211,12 @@ function Culprits({ view, vital, onPick }: { view: View; vital: Vital; onPick: (
 
 export const WebLoad = () => <Part>{(props) => <LoadFigures {...props} />}</Part>;
 
-function LoadFigures({ view, set, site }: { view: View; set: Change; site?: Row }) {
+function LoadFigures({ view, set, sites, site }: { view: View; set: Change; sites: Row[]; site?: Row }) {
   const account = useAccount(), query = useApi(['web-loads', account.id, view], () => loadLoads(account.id, view), { keep: true });
   return (
     <Async query={query} bare needs={ANALYTICS} rows={8}>
       {({ range, all: [all], before: [old], points, pages, places }) => {
-        if (!all?.count) return <NoVisits view={view} site={site} onClear={() => set({ filters: [] })} />;
+        if (!all?.count) return <NoVisits view={view} sites={site ? [site] : sites} onClear={() => set({ filters: [] })} />;
         const each = finest(range), names = pointNames(each), of = (field: string) => course(each, points, (p) => p.dimensions.time, (p) => milli(p.quantiles[field]), 'last'), show = (n: number | undefined) => { const ms = milli(n); return ms === null ? '\u2013' : pace(ms); };
         const slow = pages.map((p) => ({ path: p.dimensions.value, views: p.count, half: milli(p.quantiles.pageLoadTimeP50), most: milli(p.quantiles.pageLoadTimeP75) })).sort((a, b) => (b.most ?? 0) - (a.most ?? 0)).slice(0, 10);
         return (

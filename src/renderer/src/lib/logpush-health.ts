@@ -1,5 +1,6 @@
 /** Whether Logpush delivers, how much it sends, and how much of that is free. */
 import { compares } from './data-metrics';
+import { percent } from './format';
 import { askAbout, askAccount, type Place } from './questions';
 import { average, course, rangeOf, type Range, type RangeId } from './ranges';
 
@@ -65,6 +66,18 @@ export async function loadDay(place: Place): Promise<Map<number, Day>> {
   const out = new Map<number, Day>();
   for (const g of jobs) { const id = Number(g.dimensions.jobId), day = out.get(id) ?? { sent: 0, lost: 0, retried: 0 }; day[outcomeOf(g.dimensions)] += g.sum.uploads; out.set(id, day); }
   return out;
+}
+
+/** The share of the files that arrived. It is never 100% as long as one is missing. */
+export function arrived(sent: number, lost: number): string {
+  const share = percent(sent, sent + lost);
+  return lost && share === '100%' ? '>99.9%' : share;
+}
+/** What the list says about a day. Cloudflare repeats an upload for a long time before it gives up, so nothing may have arrived although nothing is lost yet. */
+export function dayState({ sent, lost, retried }: Day): { status: string; label: string } {
+  if (lost) return { status: 'failed', label: `${arrived(sent, lost)} arrived` };
+  if (retried) return { status: 'warning', label: sent ? 'Some retried' : 'Still trying' };
+  return { status: 'active', label: 'All arrived' };
 }
 
 /** Free in each month and what a gigabyte costs after that, from Cloudflare's page about the prices of Logpush. Enterprise contracts have their own. */

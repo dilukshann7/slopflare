@@ -3,8 +3,9 @@ import { useState } from 'react';
 import { SECTIONS } from '../data/resources';
 import { useAccount, useZones } from '../lib/account';
 import { bridge, call, CfError, enc, get, useAction, useApi } from '../lib/api';
+import { useOpened } from '../lib/careful';
 import { country, dateTime } from '../lib/format';
-import { aboutChange, ADVICE, contactChange, contactDraft, contactProblem, contactsBody, daysLeft, isWorking, needsApproval, RENEWAL, ROLES, STATES, together, type Contact, type Contacts, type Registration, type Role, type Workflow } from '../lib/registration';
+import { aboutChange, ADVICE, contactChange, contactDraft, contactProblem, contactsBody, daysLeft, failure, isWorking, needsApproval, RENEWAL, ROLES, STATES, together, type Contact, type Contacts, type Registration, type Role, type Workflow } from '../lib/registration';
 import { go } from '../lib/route';
 import { ask, Async, Badge, Button, Card, Empty, Field, Page } from '../ui/kit';
 import { useResource } from '../ui/resource';
@@ -16,6 +17,12 @@ import './registration.css';
 const LIST = SECTIONS.registrar.find((r) => r.id === 'registrar')!, PLACE = ['registrar', LIST.id], NEEDS = 'Registrar Domains';
 const openDashboard = (page: string) => bridge.openExternal(`https://dash.cloudflare.com/?to=/:account/registrar/${page}`);
 const day = (iso?: string) => (iso ? new Date(iso).toLocaleDateString(undefined, { dateStyle: 'long' }) : '\u2013');
+
+/** An answer without an error can still say that the change has failed. */
+async function change(path: string, body: unknown) {
+  const problem = failure((await call<Workflow | null>({ method: 'PATCH', path, body })).result);
+  if (problem) throw new Error(problem);
+}
 
 export function RegistrationPage({ id }: ItemProps) {
   const { query } = useResource(LIST), domain = query.data?.rows.find((r) => r.domain_name === id) as Registration | undefined, zone = useZones().data?.find((z) => z.name === id);
@@ -32,7 +39,7 @@ export function RegistrationPage({ id }: ItemProps) {
 
 function Facts({ domain: d }: { domain: Registration }) {
   const { key, resolve } = useResource(LIST), left = daysLeft(d);
-  const renew = useAction((auto_renew: boolean) => call({ method: 'PATCH', path: `${resolve(LIST.path)}/${enc(d.domain_name)}`, body: { auto_renew } }), { success: (on) => `Automatic renewal is being turned ${on ? 'on' : 'off'}`, refresh: [key], needs: NEEDS });
+  const renew = useAction((auto_renew: boolean) => change(`${resolve(LIST.path)}/${enc(d.domain_name)}`, { auto_renew }), { success: (on) => `Automatic renewal is being turned ${on ? 'on' : 'off'}`, refresh: [key], needs: NEEDS });
   const turn = async () => { const on = !d.auto_renew; if (await ask({ title: `Turn ${on ? 'on' : 'off'} automatic renewal?`, body: RENEWAL[on ? 'on' : 'off'], action: `Turn ${on ? 'on' : 'off'}`, safe: on })) renew.mutate(on); };
   return (
     <>
@@ -105,7 +112,8 @@ function People({ domain }: { domain: Registration }) {
   );
 }
 
-function ContactForm({ domain, group, all, onClose }: { domain: Registration; group: { roles: Role[]; contact: Contact }; all: Contacts; onClose: () => void }) {
+function ContactForm({ domain, group, all: live, onClose }: { domain: Registration; group: { roles: Role[]; contact: Contact }; all: Contacts; onClose: () => void }) {
+  const all = useOpened(live);
   const { path, refresh } = useContacts(domain), [before] = useState(() => contactDraft(group.contact)), [d, setDraft] = useState(before), others = ROLES.filter(([r]) => all[r] && !group.roles.includes(r)).length > 0, [every, setEvery] = useState(false);
   const roles = every ? ROLES.map(([r]) => r).filter((r) => all[r]) : group.roles, owner = roles.includes('registrant');
   const text = (key: keyof typeof d, label: string, props: { hint?: string; placeholder?: string } = {}) => <Field label={label} hint={props.hint}><input value={d[key]} placeholder={props.placeholder} spellCheck={false} onChange={(e) => setDraft({ ...d, [key]: e.target.value })} /></Field>;
@@ -117,7 +125,7 @@ function ContactForm({ domain, group, all, onClose }: { domain: Registration; gr
       save={async ({ body }) => {
         const now = (await get<{ contacts?: Contacts } | null>(path))?.contacts ?? {};
         if (roles.some((r) => JSON.stringify(contactDraft(now[r])) !== JSON.stringify(contactDraft(all[r])))) throw new Error('The contact data was changed elsewhere after you opened it. Close this window and look at it again.');
-        await call({ method: 'PATCH', path, body });
+        await change(path, body);
       }}
     >
       {owner && <p className="note-box">A new name, organization or email needs an approval by mail. Everything else is changed at once.</p>}

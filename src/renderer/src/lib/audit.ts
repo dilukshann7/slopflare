@@ -26,28 +26,32 @@ export const titleOf = (e: AuditEntry) => words(e.action.description || e.action
 
 /* ---------- Time ---------- */
 
-/** A number of days up to now, or two dates in local time. */
-export type When = { days: number } | { from: string; to: string };
+/** A number of days up to now, or two dates. They mean days of local time, or those of UTC, which the bars of the figures stand for. */
+export type When = { days: number } | { from: string; to: string; utc?: true };
 export const PRESETS: [string, string][] = [['1', '24 hours'], ['7', '7 days'], ['30', '30 days'], ['90', '90 days'], ['own', 'Dates']];
 const HOUR = 3_600_000, DAY = 24 * HOUR;
 /** Cloudflare keeps the log for 18 months. */
 const KEPT = 548;
 
-export const isoDay = (t: number) => { const d = new Date(t), two = (n: number) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`; };
+export const isoDay = (t: number, utc?: true) => { if (utc) return new Date(t).toISOString().slice(0, 10); const d = new Date(t), two = (n: number) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`; };
+/** The first moment of a day. */
+const startOf = (date: string, utc?: true) => Date.parse(`${date}T00:00:00${utc ? 'Z' : ''}`);
 export function whenProblem(when: When, now = Date.now()): string | null {
   if ('days' in when) return null;
   if (!when.from || !when.to) return 'Choose both dates.';
   if (when.from > when.to) return 'The first date has to be before the second one.';
-  if (when.from > isoDay(now)) return 'This is in the future.';
-  return Date.parse(`${when.from}T00:00:00`) < now - KEPT * DAY ? 'Cloudflare keeps the log for 18 months.' : null;
+  if (when.from > isoDay(now, when.utc)) return 'This is in the future.';
+  return startOf(when.from, when.utc) < now - KEPT * DAY ? 'Cloudflare keeps the log for 18 months.' : null;
 }
 /** The last day counts as a whole. */
 export function bounds(when: When, now = Date.now()): { since: string; before: string } {
   const iso = (t: number) => new Date(t).toISOString();
   if ('days' in when) return { since: iso(now - when.days * DAY), before: iso(now) };
-  const end = new Date(`${when.to}T00:00:00`);
-  end.setDate(end.getDate() + 1);
-  return { since: iso(Date.parse(`${when.from}T00:00:00`)), before: iso(Math.min(end.getTime(), now)) };
+  const end = new Date(startOf(when.to, when.utc));
+  // A day of local time can have 23 or 25 hours.
+  if (when.utc) end.setUTCDate(end.getUTCDate() + 1);
+  else end.setDate(end.getDate() + 1);
+  return { since: iso(startOf(when.from, when.utc)), before: iso(Math.min(end.getTime(), now)) };
 }
 
 /* ---------- Filters ---------- */
@@ -61,8 +65,11 @@ const NAMES: Record<string, { list: string; figures?: string; number?: true }> =
 };
 /** Reading is logged too. Like Cloudflare's dashboard, it is left out until somebody takes this filter away. */
 export const FIRST_FILTERS: Filter[] = [{ field: 'action', op: 'not', value: 'view' }];
+/** An area stands for a number of products. Cloudflare adds a product that is named beside it, so both together would show more instead of less. */
+const SAME: Record<string, string> = { area: 'product' };
+const thing = ({ field, op }: Filter) => (op === 'is' && SAME[field]) || field;
 /** Nothing can be two things at once, so a second "is" replaces the first. Several values can be left out. */
-export const settle = (list: Filter[]) => list.filter((f, i) => !list.slice(i + 1).some((x) => x.field === f.field && x.op === f.op && (f.op === 'is' || x.value === f.value)));
+export const settle = (list: Filter[]) => list.filter((f, i) => !list.slice(i + 1).some((x) => thing(x) === thing(f) && x.op === f.op && (f.op === 'is' || x.value === f.value)));
 
 export function listQuery(filters: Filter[]): Record<string, string[]> {
   const query: Record<string, string[]> = {};
@@ -79,7 +86,7 @@ export function auditFields({ products, areas, zones, suggest }: { products: [st
     { id: 'action', label: 'Kind of change', options: options(KINDS) },
     { id: 'result', label: 'Result', options: [['success', 'Worked'], ['failure', 'Failed']] },
     ...(products.length ? [{ id: 'product', label: 'Product', options: products }] : [{ id: 'product', label: 'Product', placeholder: 'dns', hint: 'As it stands in the log' }]),
-    ...(areas.length ? [{ id: 'area', label: 'Area', options: areas, ops: ['is' as const] }] : []),
+    ...(areas.length ? [{ id: 'area', label: 'Area', options: areas, ops: ['is' as const], hint: 'Takes the place of a filter for one product.' }] : []),
     { id: 'type', label: 'Type of item', placeholder: 'record', suggest: suggest('type') },
     { id: 'item', label: 'Item ID', placeholder: 'ID of the item' },
     ...(zones.length ? [{ id: 'zone', label: 'Domain', options: zones }] : [{ id: 'zone', label: 'Domain', placeholder: 'example.com' }]),
@@ -116,6 +123,8 @@ export function pointsOf(since: string, before: string): { points: number[]; ste
   return { unit, step, field: unit === 'hour' ? 'datetimeHour' : 'date', points: Array.from({ length: Math.max(1, Math.ceil((to - start) / step)) }, (_, i) => start + i * step) };
 }
 export type Points = ReturnType<typeof pointsOf>;
+/** The time that a bar stands for. */
+export const timeOf = ({ points, step }: Points, i: number): When => ({ from: isoDay(points[i], true), to: isoDay(points[i] + step - DAY, true), utc: true });
 export const namesOf = ({ points, unit }: Points) => points.map((t) => (unit === 'hour' ? new Date(t).toLocaleString(undefined, { weekday: 'short', hour: '2-digit', minute: '2-digit' }) : `${unit === 'week' ? 'From ' : ''}${new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' })}`));
 
 export async function loadAudit(account: string, when: When, filters: Filter[]): Promise<AuditFigures & { slots: Points }> {

@@ -68,9 +68,13 @@ export default async function ({ is, A, path, q, body, db, ok, fail, send, hex }
     return page(entries.filter((x) => between(x) && x.resource.id === e.resource.id), { history_status: e.resource.product === 'workers' ? 'approximate' : 'exact' }), true;
   }
   if (is(`GET ${A}/logs/audit`)) {
+    // Cloudflare turns an area into its products, and adds those that are named beside it.
+    const areas = q.getAll('product_category').map((value) => AREAS.find((a) => a.value === value));
+    if (areas.includes(undefined)) return fail(400, 1001, 'unknown product category'), true;
+    const wanted = [...areas.flatMap((a) => a.products.map((p) => p.value)), ...q.getAll('resource_product')];
     const checks = [...q].flatMap(([key, value]) => {
       const name = key.replace(/\.not$/, ''), not = key !== name;
-      if (name === 'product_category') { const known = AREAS.find((a) => a.value === value)?.products.map((p) => p.value) ?? []; return [(e) => known.includes(e.resource.product) !== not]; }
+      if (name === 'product_category' || key === 'resource_product') return [(e) => wanted.includes(e.resource.product)];
       return READ[name] ? [(e) => (READ[name](e) === value) !== not] : [];
     });
     return page(entries.filter((e) => between(e) && checks.every((c) => c(e)))), true;

@@ -226,7 +226,7 @@ describe('Logpush', () => {
   beforeEach(() => { mock.db.logpush = true; });
   it('shows what was sent this month, and whether the last files arrived', async () => {
     const words = await see('logpush', {});
-    for (const part of ['Sent to R2 and Pipelines 31.4 GB', 'Every plan: 25 GB a month', 'costs about $0.19', 'Last 24 hours', 'All arrived']) expect(words).toContain(part);
+    for (const part of ['Sent to R2 and Pipelines 31.4 GB', 'Every plan: 25 GB a month', 'costs about $0.19', 'Last 24 hours', 'Some retried']) expect(words).toContain(part);
     mock.db.quiet = true;
     expect(await see('logpush', {})).not.toContain('Sent to other places');
   });

@@ -91,6 +91,8 @@ export interface Workflow {
   context?: { confirmation_sent_to?: string[]; cor_expires_at?: string; cor_required?: boolean; cor_status?: string };
 }
 export const isWorking = (w: Workflow | null | undefined) => w?.state === 'pending' || w?.state === 'in_progress';
+/** Cloudflare can answer that all is well, with a change in it that has failed already. */
+export const failure = (w: Workflow | null | undefined): string | undefined => (w?.state === 'failed' ? `This did not work. ${w.error?.message ?? 'Cloudflare gave no reason.'}` : undefined);
 const DAY = 86_400_000;
 /** What to say about the last change. Nothing about one that worked, was cancelled, or failed long ago. */
 export function aboutChange(w: Workflow | null | undefined, now = Date.now()): { kind: 'wait' | 'approve' | 'failed'; text: string } | null {

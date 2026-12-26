@@ -91,6 +91,15 @@ const combine = (old, change) => { const out = structuredClone(old); for (const 
 
 /** Contact data of a domain. A new owner has to be approved, and everything else counts at once. */
 function contacts({ is, A, body, db, ok, fail, send, daysAgo }) {
+  const one = is(`PATCH ${A}/registrar/registrations/([^/]+)`);
+  if (one) {
+    const row = db.products.get('registrar/registrations')?.find((r) => r.domain_name === one[2]);
+    if (!row) return fail(404, 10404, 'This domain is not registered here.'), true;
+    // The registry no longer renews a domain that has expired. The answer has no error, but its state says so.
+    const refused = body.auto_renew && ['expired', 'redemption_period', 'pending_delete'].includes(row.status);
+    if (!refused) Object.assign(row, body);
+    return ok({ state: refused ? 'failed' : 'succeeded', completed: true, created_at: daysAgo(0), updated_at: daysAgo(0), error: refused ? { code: 'registry_refused', message: 'The registry does not renew a domain that has expired.' } : null, links: { self: '' }, context: { domain_name: row.domain_name } }), true;
+  }
   const m = is(`(GET|PATCH|POST) ${A}/registrar/registrations/([^/]+)/contacts(/update-status|/update-cancel)?`);
   if (!m) return false;
   const [, method, , name, part] = m, all = (db.registrants ??= {}), domain = (all[name] ??= { contacts: name === 'example.net' ? { registrant: PERSON, technical: { ...PERSON, email: 'ops@example.com', postal_info: { ...PERSON.postal_info, name: 'Omar Example' } } } : { registrant: PERSON, administrator: PERSON, technical: PERSON, billing: PERSON }, change: null });
@@ -135,9 +144,9 @@ export default async function (ctx) {
   return false;
 }
 
-/** Files that Logpush sent. The job for errors has a key that stopped working two days ago. */
+/** Files that Logpush sent. The job for errors has a key that stopped working two days ago. The first job always had to try again a few hours ago. */
 const pushes = (jobs) => () => hours().flatMap(({ t, busy }) => jobs.flatMap(([jobId, size, since]) => {
-  const broken = since && Date.now() - t < since * 24 * HOUR, files = Math.max(1, Math.round(60 * Math.min(1, busy + 0.4))), records = Math.round(size * busy), bytes = records * 640, wobble = roll(`push ${jobId} ${Math.floor(t / HOUR)}`) < 0.05 ? 3 : 0;
+  const broken = since && Date.now() - t < since * 24 * HOUR, files = Math.max(1, Math.round(60 * Math.min(1, busy + 0.4))), records = Math.round(size * busy), bytes = records * 640, wobble = (jobId === 101 && Math.floor((Date.now() - t) / HOUR) === 5) || roll(`push ${jobId} ${Math.floor(t / HOUR)}`) < 0.05 ? 3 : 0;
   const fact = (success, final, status, error, uploads, share = 1) => ({ t, n: uploads, d: { jobId, success, final, status, error, destinationType: 'R2' }, v: { records: Math.round(records * share), bytes: Math.round(bytes * share), bytesCompressed: Math.round((bytes * share) / 9), uploads, uploadDuration: 0.6 + 0.5 * busy } });
   if (broken) return [fact(0, 0, 403, 'AccessDenied', files * 4, 4), fact(0, 1, 1201, 'FlushMaxLag', files)];
   return [fact(1, 1, 200, '', files), ...(wobble ? [fact(0, 0, 1106, 'Timeout', wobble, wobble / files)] : [])];
