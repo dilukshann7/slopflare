@@ -10,7 +10,8 @@ import { ask, Button, Dialog, Field, FormError } from '../ui/kit';
 import { toast } from '../ui/toast';
 import './dns-many.css';
 
-export const listOf = (zone: Zone) => getAll<DnsRecord>(`/zones/${zone.id}/dns_records`, {}, 1000, 50_000);
+/** With `hidden`, Cloudflare also says which records NS records hide. It does so for up to 1,000 records in one answer. */
+export const listOf = (zone: Zone, hidden?: boolean) => getAll<DnsRecord>(`/zones/${zone.id}/dns_records`, hidden ? { include_shadow_metadata: true } : {}, 1000, 50_000);
 export const count = (n: number, one = 'record') => `${n.toLocaleString('en-US')} ${one}${n === 1 ? '' : 's'}`;
 
 export const STOPPED = 'Stopped. Nothing was changed';

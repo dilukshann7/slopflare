@@ -11,3 +11,11 @@
 .many-left .kv-list { max-height: 160px; margin-top: 8px; overflow-y: auto; grid-template-columns: minmax(90px, max-content) 1fr; }
 .many-left .kv-list > div { display: contents; }
 .many-left .kv-list dt { min-width: 0; max-width: 40ch; }
+
+/* The list of DNS records. */
+.dns-table th button { display: inline-flex; align-items: center; gap: 5px; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
+.dns-table th button:hover, .dns-table th:not([aria-sort='none']) button { color: var(--ink); }
+.dns-tags { display: flex; gap: 4px; margin-top: 3px; }
+.dns-hidden { font-family: var(--sans); color: var(--warn-ink); }
+.dns-full { margin: 0 14px 12px; }
+.trend-actions .dns-split { width: auto; height: 30px; min-height: 0; padding-block: 0; font-size: 12.5px; }

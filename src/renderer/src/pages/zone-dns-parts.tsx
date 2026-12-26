@@ -11,17 +11,18 @@ import { ask, Async, Button, Card, CopyButton, Dialog, ErrorBox, Field, FormErro
 import { FormDialog, ResourceCard, useResource } from '../ui/resource';
 import { toast } from '../ui/toast';
 import { Dns } from './zone-dns';
+import { DnsAnalytics } from './zone-dns-analytics';
 import type { PartProps } from './zone-parts';
 import './domain.css';
 
-const PARTS: [string, string][] = [['records', 'Records'], ['dns-settings', 'DNS settings'], ['transfers', 'Zone transfers']];
+const PARTS: [string, string][] = [['records', 'Records'], ['analytics', 'Analytics'], ['dns-settings', 'DNS settings'], ['transfers', 'Zone transfers']];
 
 export function DnsTab({ zone, part, onPart }: PartProps) {
   const current = PARTS.some(([id]) => id === part) ? part! : 'records';
   return (
     <div className="stack">
       <Segmented label="Show" value={current} onChange={onPart} options={PARTS} />
-      {current === 'records' ? <Dns zone={zone} /> : current === 'dns-settings' ? <Settings zone={zone} /> : <Transfers zone={zone} />}
+      {current === 'records' ? <Dns zone={zone} /> : current === 'analytics' ? <DnsAnalytics zone={zone} /> : current === 'dns-settings' ? <Settings zone={zone} /> : <Transfers zone={zone} />}
     </div>
   );
 }

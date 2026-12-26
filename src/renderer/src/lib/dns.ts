@@ -49,6 +49,9 @@ export interface RecordForm {
   ttl: number;
   proxied: boolean;
   comment: string;
+  /** Only while somebody can change them: tags as name:value, and whether a CNAME is answered with the address behind it. */
+  tags?: string[];
+  flatten?: boolean;
 }
 
 export function emptyForm(type = 'A'): RecordForm {
@@ -99,6 +102,8 @@ export function toBody(form: RecordForm, zone: string): Record<string, unknown> 
   };
   if (PROXIABLE.has(form.type)) body.proxied = proxied;
   if (hasPriority(form.type)) body.priority = Number(form.priority);
+  if (form.tags?.length) body.tags = form.tags;
+  if (form.type === 'CNAME' && form.flatten && !proxied) body.settings = { flatten_cname: true };
   const fields = STRUCTURED[form.type];
   if (fields) body.data = Object.fromEntries(fields.map((f) => [f.key, f.type === 'number' ? Number(form.data[f.key]) : (form.data[f.key] ?? '').trim()]));
   else if (SIMPLE[form.type]) body.content = form.content.trim();
@@ -107,10 +112,13 @@ export function toBody(form: RecordForm, zone: string): Record<string, unknown> 
 
 /** What a form changes in a record, or null. Everything else stays as it is at Cloudflare. */
 export function changeOf(record: DnsRecord, form: RecordForm, zone: string): Record<string, unknown> | null {
-  const before = toBody(fromRecord(record, zone), zone);
+  const flat = record.settings?.flatten_cname === true, before = toBody({ ...fromRecord(record, zone), tags: record.tags ?? [], flatten: flat }, zone);
   const changed = Object.fromEntries(Object.entries(toBody(form, zone)).filter(([key, value]) => JSON.stringify(value) !== JSON.stringify(before[key])));
   // The type says how to read the parts of a value.
   if (changed.data) changed.type = record.type;
+  if (form.tags && !form.tags.length && record.tags?.length) changed.tags = [];
+  // Nobody says whether settings are replaced as a whole, so the others go with it.
+  if (changed.settings || (form.flatten === false && flat)) changed.settings = { ...record.settings, flatten_cname: form.flatten };
   return Object.keys(changed).length ? changed : null;
 }
 
