@@ -3,7 +3,7 @@ import { open, readdir, stat, type FileHandle } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import type { BucketFiles, BucketPlan, Upload, UploadTarget } from '../shared/types';
 import { buildUrl, type CloudflareClient } from './client';
-import { inLanes, type Flow } from './hold';
+import { firstAlone, inLanes, type Flow } from './hold';
 import { typeOf } from './mime';
 import { pause, Refused, resultOf } from './refused';
 import { hasS3, S3Refused, type Buckets, type S3 } from './s3';
@@ -17,6 +17,8 @@ export const SIZES = {
   request: 300 * 1000 * 1000,
   /** The same among many files, when several of them are in memory at once. */
   amongMany: 64 * MIB,
+  /** Up to this size, many files are sent at once. Together they need less memory than three of the size above. */
+  small: 8 * MIB,
   /** Every part has this size except for the last, as R2 demands. Files that would have too many get larger ones. */
   part: 16 * MIB,
 };
@@ -27,6 +29,10 @@ export const MOST_PARTS = 10_000;
 export const MANY = 200;
 /** What is sent at the same time is in memory. */
 const LANES = 3;
+/** Small files mostly wait for answers, so more of them are sent at the same time. */
+const SMALL_LANES = 8;
+/** The S3 address only speaks HTTP/1.1, and Chromium opens no more connections than this to one address. */
+export const S3_LANES = 6;
 const MOST_MEMORY = 512 * MIB;
 /** Seconds between tries after the connection was lost. After the last one the upload is paused, so that nothing is lost. */
 export const TRIES = [1, 3, 5, 10, 20, 30, 60, 60, 60, 60];
@@ -208,12 +214,19 @@ export function because(error: unknown): string {
 export function counter({ bucket, jurisdiction = 'default' }: Pick<UploadTarget, 'bucket' | 'jurisdiction'>, files: number, tell: (r2: BucketFiles) => void) {
   const state: BucketFiles = { bucket, jurisdiction, files, done: 0, problems: [], failed: 0 };
   const change = (next: Partial<BucketFiles>) => { Object.assign(state, next); tell({ ...state }); };
+  /** Several files are on their way at once, but the problems are listed in the order of the files. */
+  const places: number[] = [];
   change({});
   return {
     state,
     now: (now?: string) => change({ now }),
     done: () => change({ done: state.done + 1 }),
-    failed: (name: string, error: unknown) => change({ failed: state.failed + 1, problems: state.problems.length < MOST_SHOWN ? [...state.problems, { name, why: because(error) }] : state.problems }),
+    failed: (name: string, error: unknown, place: number) => {
+      const at = places.findLastIndex((p) => p < place) + 1;
+      places.splice(at, 0, place);
+      places.splice(MOST_SHOWN);
+      change({ failed: state.failed + 1, problems: state.problems.toSpliced(at, 0, { name, why: because(error) }).slice(0, MOST_SHOWN) });
+    },
   };
 }
 
@@ -225,9 +238,9 @@ export async function uploadFiles(job: BucketJob): Promise<void> {
   flow.signal.throwIfAborted();
   // Without the ID of the token, the API is slower but works.
   const s3 = files.length > MANY && hasS3(target.jurisdiction) ? await job.buckets.open(target).catch(() => null) : null;
-  const { request, amongMany } = job.sizes ?? SIZES;
+  const { request, amongMany, small: least } = job.sizes ?? SIZES;
   const limit = s3 ? amongMany : request;
-  const onTheWay = new Map<LocalFile, number>();
+  const onTheWay = new Map<LocalFile, number>(), places = new Map(files.map((file, n) => [file, n]));
   let over = 0;
   const one = async (file: LocalFile, stop: AbortSignal) => {
     const name = nameIn(file.key, target.prefix);
@@ -242,13 +255,15 @@ export async function uploadFiles(job: BucketJob): Promise<void> {
     } catch (error) {
       if (flow.signal.aborted || stop.aborted || hopeless(error)) throw error;
       job.ended(file, false);
-      count.failed(name, error);
+      count.failed(name, error, places.get(file)!);
     }
     onTheWay.delete(file);
     over += file.size;
   };
-  const small = files.filter((f) => f.size <= limit), large = files.filter((f) => f.size > limit);
-  await inLanes(s3 ? LANES : 1, small.length, (n, stop) => one(small[n], stop));
+  const small = files.filter((f) => f.size <= Math.min(least, limit)), medium = files.filter((f) => f.size > least && f.size <= limit), large = files.filter((f) => f.size > limit);
+  // Very many files without the S3 address would only reach the limit of the API sooner.
+  await firstAlone(s3 ? S3_LANES : files.length > MANY ? 1 : SMALL_LANES, small.length, (n, stop) => one(small[n], stop));
+  await inLanes(s3 ? LANES : 1, medium.length, (n, stop) => one(medium[n], stop));
   await inLanes(1, large.length, (n, stop) => one(large[n], stop));
   count.now();
 }

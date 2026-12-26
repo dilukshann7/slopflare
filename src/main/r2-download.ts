@@ -7,7 +7,8 @@ import { pipeline } from 'node:stream/promises';
 import type { BucketChoice, Download, DownloadPlan } from '../shared/types';
 import type { CloudflareClient } from './client';
 import { markAsDownloaded } from './files';
-import { counter, hopeless, MANY, MOST_FILES, objectsPath } from './r2-upload';
+import { firstAlone, Turns } from './hold';
+import { counter, hopeless, MANY, MOST_FILES, objectsPath, S3_LANES } from './r2-upload';
 import { pause, Refused } from './refused';
 import { hasS3, type Buckets, type S3 } from './s3';
 
@@ -107,6 +108,8 @@ interface Plan {
   items: Item[];
   /** Folders that this download made. */
   made: Set<string>;
+  /** Files that are saved at the same time may need the same new folder. */
+  turns: Turns;
 }
 
 interface DownloadsOptions {
@@ -119,10 +122,12 @@ interface DownloadsOptions {
 
 /** Seconds between tries after the connection was lost. A file starts again from its beginning. */
 const TRIES = [1, 5, 20, 60];
+/** So many files are asked for at the same time. They go to the drive as they arrive, so they need little memory. */
+const LANES = 16;
 const MOST_SHOWN = 100;
 const exact = (n: number) => n.toLocaleString('en-US');
 
-/** Saves several files of a bucket, one after the other. */
+/** Saves several files of a bucket, many of them at the same time. */
 export class Downloads {
   private plan: Plan | null = null;
   private readonly jobs = new Map<string, AbortController>();
@@ -168,7 +173,7 @@ export class Downloads {
     const { paths, changes } = localPaths(items, await readdir(folder));
     const files = items.filter((item) => !item.folder);
     const space = await statfs(folder).catch(() => null);
-    this.plan = { id: randomUUID(), choice, folder, items: items.map((item, i) => ({ ...item, path: paths[i] })), made: new Set() };
+    this.plan = { id: randomUUID(), choice, folder, items: items.map((item, i) => ({ ...item, path: paths[i] })), made: new Set(), turns: new Turns() };
     return {
       id: this.plan.id,
       folder,
@@ -220,14 +225,19 @@ export class Downloads {
     this.jobs.set(download.id, stop);
     const count = counter(choice, files.length, (r2) => report({ r2 }, false));
     const left = new Set(items);
+    /** What has arrived of the files that are not finished. */
+    const onTheWay = new Map<Item, number>();
     let saved = 0;
 
     /** Asks for one file and saves it. Starts again if the connection is lost. */
-    const save = async (item: Item, s3: S3 | null) => {
+    const save = async (item: Item, s3: S3 | null, signal: AbortSignal) => {
       if (/^\.\.?$/.test(item.key)) throw new Error('Cloudflare cannot be asked for a file with this name.');
       for (let tries = 0; ; ) {
         try {
-          return await this.saveOne(plan, item, () => (s3 ? s3.get(item.key, signal) : client.raw({ path: `${objectsPath(choice)}/${encodeURIComponent(item.key)}`, jurisdiction: choice.jurisdiction }, undefined, signal)), signal, (bytes) => report({ saved: saved + bytes }, false));
+          return await this.saveOne(plan, item, () => (s3 ? s3.get(item.key, signal) : client.raw({ path: `${objectsPath(choice)}/${encodeURIComponent(item.key)}`, jurisdiction: choice.jurisdiction }, undefined, signal)), signal, (bytes) => {
+            onTheWay.set(item, bytes);
+            report({ saved: saved + [...onTheWay.values()].reduce((a, b) => a + b, 0) }, false);
+          });
         } catch (error) {
           signal.throwIfAborted();
           if (!(error instanceof Refused && error.passing) || tries === TRIES.length) throw error;
@@ -239,27 +249,30 @@ export class Downloads {
     };
     try {
       const many = files.length > MANY && hasS3(choice.jurisdiction) ? await buckets.open(choice).catch(() => null) : null;
-      for (const item of items) {
+      for (const item of items.filter((item) => item.folder)) {
         signal.throwIfAborted();
-        if (item.folder) {
-          await this.folder(plan, item.path);
-          left.delete(item);
-          continue;
-        }
+        await this.folder(plan, item.path);
+        left.delete(item);
+      }
+      // Very many files without the S3 address would only reach the limit of the API sooner.
+      await firstAlone(many ? S3_LANES : files.length > MANY ? 1 : LANES, files.length, async (n, failed) => {
+        const item = files[n], until = AbortSignal.any([signal, failed]);
+        until.throwIfAborted();
         count.now(item.name);
         try {
           // The S3 address cannot reach names with such parts, and the API can.
-          const { bytes, unpacked } = await save(item, item.key.split('/').some((part) => part === '.' || part === '..') ? null : many);
+          const { bytes, unpacked } = await save(item, item.key.split('/').some((part) => part === '.' || part === '..') ? null : many, until);
           left.delete(item);
           if (bytes === item.size) count.done();
-          else count.failed(item.name, new Error(unpacked ? `It was saved unpacked: it has ${exact(bytes)} bytes here and ${exact(item.size)} in the bucket.` : `It was saved with ${exact(bytes)} bytes, but the bucket listed ${exact(item.size)}. It was probably changed there meanwhile.`));
+          else count.failed(item.name, new Error(unpacked ? `It was saved unpacked: it has ${exact(bytes)} bytes here and ${exact(item.size)} in the bucket.` : `It was saved with ${exact(bytes)} bytes, but the bucket listed ${exact(item.size)}. It was probably changed there meanwhile.`), n);
         } catch (error) {
-          signal.throwIfAborted();
+          until.throwIfAborted();
           if (hopeless(error) || (error as NodeJS.ErrnoException).code === 'ENOSPC' || (error instanceof Refused && error.passing)) throw error;
-          count.failed(item.name, error);
+          count.failed(item.name, error, n);
         }
+        onTheWay.delete(item);
         saved += item.size;
-      }
+      });
       count.now();
       report({ state: 'done', saved: download.total, again: left.size > 0 });
     } catch (error) {
@@ -292,7 +305,8 @@ export class Downloads {
   /** Tells how much was saved, and whether it was unpacked on the way. */
   private async saveOne(plan: Plan, { path }: Item, ask: () => Promise<Response>, signal: AbortSignal, onBytes: (bytes: number) => void): Promise<{ bytes: number; unpacked: boolean }> {
     const name = path[path.length - 1];
-    const folder = await this.folder(plan, path.slice(0, -1));
+    const over = await plan.turns.take(signal);
+    const folder = await this.folder(plan, path.slice(0, -1)).finally(over);
     if (!isInside(folder, join(folder, name)) || relative(folder, join(folder, name)) !== name) throw new Error('This file would be saved outside of the chosen folder.');
     const lost = (error: unknown) => {
       if (error instanceof Refused) return error;

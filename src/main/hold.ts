@@ -107,3 +107,9 @@ export async function inLanes(lanes: number, count: number, work: (n: number, st
   await Promise.all(Array.from({ length: Math.min(lanes, count) }, lane));
   stop.signal.throwIfAborted();
 }
+
+/** Does the first thing alone, and then several at once. If the token may not do it, one refusal is enough. */
+export async function firstAlone(lanes: number, count: number, work: (n: number, stop: AbortSignal) => Promise<void>) {
+  await inLanes(1, Math.min(1, count), work);
+  await inLanes(lanes, Math.max(0, count - 1), (n, stop) => work(n + 1, stop));
+}

@@ -108,6 +108,22 @@ const file = (path: string, content: string | Buffer = 'x') => {
   writeFileSync(at, content);
   return at;
 };
+/** Counts how many requests of a kind are on their way together, and how many there were beside the first. */
+const together = (counts: (r: Seen) => boolean, wanted: number) => {
+  const found = { most: 0, first: 0, all: 0 };
+  let now = 0;
+  trouble = async (r) => {
+    if (!counts(r)) return;
+    const first = !found.all++;
+    found.most = Math.max(found.most, ++now);
+    if (!first) await vi.waitFor(() => expect(found.most).toBeGreaterThanOrEqual(wanted));
+    // Time for one that should not come.
+    await new Promise((go) => setTimeout(go, first ? 30 : 5));
+    if (first) found.first = found.most;
+    now--;
+  };
+  return found;
+};
 const calls = (from = seen) => from.map((s) => `${s.path.startsWith('/s3/') ? 'S3 ' : ''}${s.method} ${s.path.replace(`/accounts/${ACCOUNT}/r2/buckets/media`, '').replace(/^\/s3\/[^/]+\/media/, '')}${[...s.query.keys()].filter((k) => k === 'uploads' || k === 'partNumber' || k === 'uploadId').map((k) => `?${k}${k === 'partNumber' ? s.query.get(k) : ''}`).join('')}`);
 const toS3 = () => seen.filter((s) => s.path.startsWith('/s3/'));
 const upload = async (paths: string[], existing: 'replace' | 'keep' = 'replace', target = TARGET) => uploads.sendToBucket((await uploads.lookAt(paths, target)).id, existing);
@@ -347,7 +363,7 @@ describe('files and folders for a bucket', () => {
     expect(JSON.stringify(plan)).not.toContain(JSON.stringify(folder).slice(1, -1));
   });
 
-  it('keep their structure and go through the API, one after the other', async () => {
+  it('keep their structure and go through the API', async () => {
     const result = await upload([site()]);
     expect(result).toMatchObject({ name: 'album', state: 'done', r2: { bucket: 'media', files: 4, done: 4 } });
     expect(Object.fromEntries([...objects].map(([k, v]) => [k, String(v)]))).toEqual({ 'in/album/a.jpg': 'a', 'in/album/2024/b.jpg': 'bb', 'in/album/2024/deep/c.txt': 'ccc', 'in/album/.env': 'SECRET=1' });
@@ -493,11 +509,41 @@ describe('files and folders for a bucket', () => {
     expect(seen.filter((s) => s.method === 'PUT')).toHaveLength(1);
   });
 
+  it('are sent eight at once after the first one, and only one at a time if they are large', async () => {
+    const paths = Array.from({ length: 30 }, (_, i) => file(`n${i}.txt`, `file ${i}`));
+    const small = together((r) => r.method === 'PUT', 8);
+    expect(await upload(paths)).toMatchObject({ state: 'done', sent: 200, total: 200, r2: { done: 30, failed: 0 } });
+    expect(small).toEqual({ most: 8, first: 1, all: 30 });
+    for (let i = 0; i < 30; i++) expect(String(objects.get(`in/n${i}.txt`))).toBe(`file ${i}`);
+    expect(told.every((u) => u.sent <= u.total)).toBe(true);
+    // They are in memory as a whole, so large ones would need too much of it.
+    const client = new CloudflareClient(() => TOKEN, base), mine = new Uploads({ client, send, token: () => TOKEN, tell: () => {}, sizes: { ...SIZES, small: 1 } });
+    const large = together((r) => r.method === 'PUT', 1);
+    expect((await mine.sendToBucket((await mine.lookAt(paths.slice(0, 6), TARGET)).id, 'replace')).r2!.done).toBe(6);
+    expect(large.most).toBe(1);
+  });
+
+  it('are listed in their order if they fail, whichever failed first', async () => {
+    const paths = Array.from({ length: 8 }, (_, i) => file(`n${i}.txt`));
+    trouble = async (r, res) => {
+      const n = Number(r.path.match(/n(\d)\.txt$/)?.[1]);
+      if (r.method !== 'PUT' || ![2, 4, 6].includes(n)) return;
+      await new Promise((go) => setTimeout(go, 60 - n * 10));
+      return refuse(res, 409, 10069, `Locked ${n}`);
+    };
+    const result = await upload(paths);
+    expect(result.r2).toMatchObject({ done: 5, failed: 3, problems: [2, 4, 6].map((n) => ({ name: `n${n}.txt`, why: `Locked ${n}` })) });
+    trouble = () => {};
+    expect((await uploads.again(result.id)).r2).toMatchObject({ files: 3, done: 3 });
+  });
+
   it('go to the S3 address if there are very many, because the API allows only a few requests', async () => {
     const paths = Array.from({ length: MANY + 1 }, (_, i) => file(`many/${i}.txt`, `file ${i}`));
     file('many/film.mp4', randomBytes(2 * MIB + 1));
+    const s3Files = together((r) => r.path.startsWith('/s3/') && r.method === 'PUT' && !r.query.has('partNumber'), 6);
     const result = await upload([dirname(paths[0])]);
     expect(result.r2).toMatchObject({ files: MANY + 2, done: MANY + 2, failed: 0 });
+    expect(s3Files).toEqual({ most: 6, first: 1, all: MANY + 1 });
     expect(String(objects.get('in/many/200.txt'))).toBe('file 200');
     expect(seen.filter((s) => !s.path.startsWith('/s3/')).length).toBe(2);
     for (const { raw } of toS3()) expect(raw).not.toContain(TOKEN);
@@ -658,6 +704,54 @@ describe('downloading', () => {
     expect(readFileSync(join(target(), 'photos/2024/b.jpg'), 'utf8')).toBe('bb');
     if (process.platform === 'win32') expect(readFileSync(join(target(), 'photos/a.jpg:Zone.Identifier'), 'utf8')).toContain('ZoneId=3');
     await expect(downloads.save(plan.id, signal)).rejects.toThrow('Choose the files again');
+  });
+
+  it('asks for sixteen files at once after the first one, also if they need the same new folders', async () => {
+    const names = Array.from({ length: 60 }, (_, i) => `photos/${i % 3}/deep/${i}.txt`);
+    for (const name of names) objects.set(name, `in ${name}`);
+    objects.set('photos/empty/', '');
+    const found = together((r) => r.path.includes('/objects/'), 16);
+    const result = await save(choice([], ['photos/']));
+    expect(result).toMatchObject({ state: 'done', again: false, saved: result.total, r2: { files: 60, done: 60, failed: 0, problems: [] } });
+    expect(found).toEqual({ most: 16, first: 1, all: 60 });
+    expect(tree(target()).filter((n) => !n.endsWith('/')).sort()).toEqual([...names].sort());
+    for (const name of names) expect(readFileSync(join(target(), name), 'utf8')).toBe(`in ${name}`);
+    expect(existsSync(join(target(), 'photos/empty'))).toBe(true);
+    expect(saves.every((d) => d.saved <= d.total)).toBe(true);
+  });
+
+  it('stops the others if one is refused for a reason that goes for all, and saves the rest later', async () => {
+    const names = Array.from({ length: 40 }, (_, i) => `all/${i}.txt`);
+    for (const name of names) objects.set(name, name);
+    let asked = 0;
+    trouble = async (r, res) => {
+      if (!r.path.includes('/objects/')) return;
+      if (++asked === 10) return refuse(res, 403, 10000, 'Authentication error');
+      if (asked > 10) await new Promise((go) => setTimeout(go, 50));
+    };
+    const first = await save(choice(names));
+    expect(first).toMatchObject({ state: 'error', again: true, failure: { status: 403 } });
+    expect(asked).toBeLessThan(40);
+    expect(tree(target()).some((n) => n.endsWith('.part'))).toBe(false);
+    trouble = () => {};
+    const rest = await downloads.again(first.id, signal);
+    expect(rest.r2).toMatchObject({ files: 40 - first.r2.done, done: 40 - first.r2.done, failed: 0 });
+    // Nothing is missing, and nothing was saved twice.
+    expect(tree(target()).filter((n) => !n.endsWith('/')).sort()).toEqual([...names].sort());
+  });
+
+  it('asks for one after the other if there are very many and the S3 address cannot be used', async () => {
+    for (let i = 0; i <= MANY; i++) objects.set(`many/${i}.txt`, 'x');
+    let now = 0, most = 0;
+    trouble = async (r, res) => {
+      if (r.path.endsWith('/verify')) return refuse(res, 400, 1, 'No');
+      if (!r.path.includes('/objects/')) return;
+      most = Math.max(most, ++now);
+      await new Promise((go) => setImmediate(go));
+      now--;
+    };
+    expect((await save(choice([], ['many/']))).r2).toMatchObject({ done: MANY + 1, failed: 0 });
+    expect([most, toS3().length]).toEqual([1, 0]);
   });
 
   it('names files by the folder that is open', async () => {
@@ -826,7 +920,10 @@ describe('downloading', () => {
   it('stops at once if the token may not read, and uses the S3 address for very many files', async () => {
     for (let i = 0; i <= MANY; i++) objects.set(`many/${i}.txt`, String(i));
     objects.set('many/a/../b.txt', 'odd');
+    const found = together((r) => r.path.startsWith('/s3/'), 5);
     expect((await save(choice([], ['many/']))).r2).toMatchObject({ files: MANY + 2, done: MANY + 2 });
+    expect(found.first).toBe(1);
+    expect(found.most).toBeLessThanOrEqual(6);
     expect(toS3()).toHaveLength(MANY + 1);
     expect(existsSync(join(target(), 'many/a/__/b.txt'))).toBe(true);
     for (const { raw } of toS3()) expect(raw).not.toContain(TOKEN);
