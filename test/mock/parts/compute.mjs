@@ -188,10 +188,11 @@ async function platforms({ is, A, body, raw, headers, method, path, db, ok, fail
       const sent = JSON.parse(form.get('settings'));
       if (sent.annotations) return fail(400, 10021, 'Annotations are not supported here.'), true;
       // Like Cloudflare: a binding that is not in the list is gone.
-      db.customerBindings.set(id, sent.bindings.map((b) => (b.type === 'inherit' ? bindings.find((x) => x.name === b.name && x.name !== db.unresolvable) : b)).filter(Boolean));
+      if (sent.bindings) db.customerBindings.set(id, sent.bindings.map((b) => (b.type === 'inherit' ? bindings.find((x) => x.name === b.name && x.name !== db.unresolvable) : b)).filter(Boolean));
+      if (sent.observability) script.observability = sent.observability;
       changed();
     }
-    return ok({ bindings: db.customerBindings.get(id), compatibility_date: script.compatibility_date, compatibility_flags: script.compatibility_flags, tags: script.tags, logpush: false, usage_model: 'standard' }), true;
+    return ok({ bindings: db.customerBindings.get(id), observability: script.observability ?? null, compatibility_date: script.compatibility_date, compatibility_flags: script.compatibility_flags, tags: script.tags, logpush: false, usage_model: 'standard' }), true;
   }
   if (part === 'secrets') {
     if (method === 'PUT') { db.customerBindings.set(id, [...bindings.filter((b) => b.name !== body.name), { type: body.type, name: body.name }]); changed(); return ok({ name: body.name, type: body.type }), true; }

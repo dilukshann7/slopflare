@@ -95,3 +95,17 @@ details[open] > summary > .trace-arrow { rotate: 90deg; }
   .tools-options fieldset:last-child legend { float: left; width: 100%; }
   .tools-report { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* Browser Run: figures, parts of a page and recordings. */
+.tools-three { display: grid; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); gap: 16px; align-items: start; }
+.tools-lead { margin-bottom: 10px; }
+.tools-pair { display: inline-flex; align-items: center; gap: 6px; }
+.tools-parts td { max-width: 0; overflow-wrap: anywhere; white-space: pre-line; }
+.tools-tabs { padding: 0 20px 10px; }
+.tools-tabs select { max-width: 460px; }
+.tools-steps { margin: 0; padding: 0 20px 8px; list-style: none; }
+.tools-steps li { display: grid; grid-template-columns: 74px 58px minmax(0, 1fr); align-items: baseline; gap: 10px; padding: 7px 0; border-bottom: 1px solid var(--line); }
+.tools-steps li:last-child { border-bottom: 0; }
+.tools-steps time { color: var(--ink-2); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.tools-steps .mono { font-size: 12.5px; }
+.tools-steps li[data-kind='page'] { font-weight: 500; }

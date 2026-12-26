@@ -101,7 +101,7 @@ it('says why no further names came for an address', async () => {
 });
 
 describe('Browser Run', () => {
-  const page = (kept: object) => { client.setQueryData(['browser-run', account.id], kept); return draw(h(pages.BrowserRun)); };
+  const page = (kept: object) => { client.setQueryData(['browser-run', account.id], kept); return draw(h(pages.BrowserRun, { tab: 'page' })); };
   it('says what happens right below the address, because the options reach out of a small window', () => {
     for (const [kept, text] of [[{ busy: true }, 'Cloudflare is opening the page.'], [{ error: new Error('Refused') }, 'Refused']] as const) {
       const html = page(kept), at = html.indexOf(text);

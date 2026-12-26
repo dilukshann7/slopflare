@@ -7,13 +7,19 @@ import { SECTIONS } from '../data/resources';
 import { useAccount } from '../lib/account';
 import { bridge, call, copy, enc, get, useAction, useApi } from '../lib/api';
 import { MAX_TAGS, tagProblem } from '../lib/compute';
-import { ago, dateTime } from '../lib/format';
+import { ago, dateTime, percent } from '../lib/format';
 import { leave } from '../lib/leave';
+import { PART, partIn, tagsOf, type CustomerScript } from '../lib/platforms';
 import { go } from '../lib/route';
-import { bindingLabel, BINDINGS, bindingTarget, changeBindings, changedElsewhere, isSecret, isVariable, lostBindings, readSource, type Binding, type Source } from '../lib/worker';
+import { bindingLabel, BINDINGS, bindingTarget, changeBindings, changedElsewhere, isSecret, isVariable, keepsLogs, loggedShare, lostBindings, readSource, withLogs, type Binding, type Observability, type Source } from '../lib/worker';
+import { RangePicker, useRange } from '../ui/figures';
 import { ask, Async, Button, Card, Dialog, Empty, Field, FormError, IconButton, Page, Tabs } from '../ui/kit';
 import { ResourceCard, useResource } from '../ui/resource';
 import { OpenInCloudflare } from './compute-parts';
+import { EventsView } from './observability-events';
+import { SpanPicker, useForget, useView } from './observability-parts';
+import { DeleteByTag } from './platforms-cleanup';
+import { PlatformMetrics } from './platforms-metrics';
 import { theme } from './worker-editor';
 import { BindingDialog, SecretDialog, Target, VariableDialog } from './workers';
 
@@ -35,11 +41,16 @@ export function PlatformsIntro() {
 }
 export const OpenPlatforms = () => <OpenInCloudflare path="workers-for-platforms" />;
 
-export function PlatformPage({ namespace, worker }: { namespace: string; worker?: string }) {
-  return worker ? <CustomerWorker key={`${namespace}/${worker}`} namespace={namespace} name={worker} /> : <Namespace key={namespace} name={namespace} />;
+export function PlatformPage({ namespace, worker, tab }: { namespace: string; /** Or a tab of the namespace, behind a sign that no name can begin with. */ worker?: string; tab?: string }) {
+  const part = partIn(worker);
+  return worker && part === undefined ? <CustomerWorker key={`${namespace}/${worker}`} namespace={namespace} name={worker} tab={tab} /> : <Namespace key={namespace} name={namespace} tab={part} />;
 }
 
-function Namespace({ name }: { name: string }) {
+type NamespaceTab = 'metrics' | 'workers' | 'settings';
+const NAMESPACE_TABS: [NamespaceTab, string][] = [['metrics', 'Metrics'], ['workers', 'Workers'], ['settings', 'Settings']];
+
+function Namespace({ name, tab: at }: { name: string; tab?: string }) {
+  const tab = NAMESPACE_TABS.find(([t]) => t === at)?.[0] ?? 'metrics', [range, setRange] = useRange('platforms');
   const { query } = useResource(namespaces);
   const row = query.data?.rows.find((r) => r.namespace_name === name);
   const account = useAccount();
@@ -48,16 +59,22 @@ function Namespace({ name }: { name: string }) {
   const list = ['resource', `/accounts/${account.id}/workers/dispatch/namespaces`];
   const remove = useAction(() => call({ method: 'DELETE', path: `${list[1]}/${enc(name)}` }), { success: 'Namespace deleted', refresh: [list], needs: NEEDS, onDone: () => leave(['platforms', namespaces.id, name], 'platforms') });
   return (
-    <Page title={row ? name : '\u00a0'} back={{ label: namespaces.title, onClick: () => go('platforms') }} sub={row && (row.trusted_workers ? 'The Workers in it are trusted: they share the cache of your domain' : 'The Workers in it are kept apart from each other')} actions={<OpenPlatforms />}>
+    <Page title={row ? name : '\u00a0'} back={{ label: namespaces.title, onClick: () => go('platforms') }} sub={row && (row.trusted_workers ? 'The Workers in it are trusted: they share the cache of your domain' : 'The Workers in it are kept apart from each other')} part={tab === 'metrics' ? undefined : NAMESPACE_TABS.find(([t]) => t === tab)![1]} actions={<>{tab === 'metrics' && <RangePicker value={range} onChange={setRange} />}<OpenPlatforms /></>}>
+      <Tabs tabs={NAMESPACE_TABS} value={tab} onChange={(t) => go('platforms', namespaces.id, name, ...(t === 'metrics' ? [] : [`${PART}${t}`]))} />
       <Async query={query} bare needs={NEEDS}>
-        {() => !row ? <Card><Empty title="This namespace no longer exists">It may have been deleted since the list was loaded.</Empty></Card> : (
+        {() => !row ? <Card><Empty title="This namespace no longer exists">It may have been deleted since the list was loaded.</Empty></Card> : tab === 'metrics' ? <PlatformMetrics namespace={name} range={range} /> : tab === 'workers' ? (
+          <ResourceCard def={namespaces.child!(row)} parent={row} place={['platforms', namespaces.id, name]} toolbar={<DeleteByTag namespace={name} rows={(scripts.query.data?.rows ?? []) as CustomerScript[]} refresh={[scripts.key, list]} />} />
+        ) : (
           <div className="stack">
-            <ResourceCard def={namespaces.child!(row)} parent={row} place={['platforms', namespaces.id, name]} />
             <Card title="Send requests to these Workers" pad>
               <p className="muted cx-gap">Visitors reach them only through a Worker of yours. Give that Worker a binding to this namespace in its Wrangler configuration, then pick the customer’s Worker by its name.</p>
               <Snippet text={`"dispatch_namespaces": [{ "binding": "CUSTOMERS", "namespace": ${JSON.stringify(name)} }]\n\n// In your Worker:\nreturn env.CUSTOMERS.get('name-of-the-worker').fetch(request);`} />
             </Card>
             <Card>
+              <div className="setting">
+                <div><h3>Delete all Workers of a customer</h3><p>{tagsOf((scripts.query.data?.rows ?? []) as CustomerScript[]).length ? 'Finds them by a tag, and shows them before anything is deleted' : 'This works if your platform gives each Worker a tag, such as customer-123'}</p></div>
+                <DeleteByTag namespace={name} rows={(scripts.query.data?.rows ?? []) as CustomerScript[]} refresh={[scripts.key, list]} />
+              </div>
               <div className="setting">
                 <div><h3>Delete this namespace</h3><p>{count ? 'Cloudflare deletes only empty namespaces, so delete its Workers first' : 'It is empty. It cannot be brought back, and a namespace cannot be renamed'}</p></div>
                 <Button kind="danger" disabled={!!count} busy={remove.isPending} onClick={async () => {
@@ -81,6 +98,7 @@ interface Script {
   script?: { has_modules?: boolean };
 }
 interface Settings {
+  observability?: Observability | null;
   bindings?: Binding[];
   compatibility_date?: string;
   compatibility_flags?: string[];
@@ -93,25 +111,46 @@ interface Change {
   done: string;
 }
 
-function CustomerWorker({ namespace, name }: { namespace: string; name: string }) {
+type WorkerTab = 'metrics' | 'logs' | 'settings' | 'code';
+const WORKER_TABS: [WorkerTab, string][] = [['metrics', 'Metrics'], ['logs', 'Logs'], ['settings', 'Settings'], ['code', 'Code']];
+
+function CustomerWorker({ namespace, name, tab: at }: { namespace: string; name: string; tab?: string }) {
   const account = useAccount();
   const path = `/accounts/${account.id}/workers/dispatch/namespaces/${enc(namespace)}/scripts/${enc(name)}`;
-  const [tab, setTab] = useState<'settings' | 'code'>('settings');
+  const tab = WORKER_TABS.find(([t]) => t === at)?.[0] ?? 'metrics', [range, setRange] = useRange('platforms'), [view, change] = useView(name);
+  useForget('telemetry', account.id, name);
   const query = useApi(['dispatch-worker', account.id, namespace, name], () => get<Script>(path));
   const gone = query.error?.status === 404;
   return (
-    <Page title={name} back={{ label: namespace, onClick: () => toNamespace(namespace) }} sub={query.data && <span title={dateTime(query.data.modified_on)}>Changed {ago(query.data.modified_on)}</span>} actions={<OpenPlatforms />}>
+    <Page title={name} back={{ label: namespace, onClick: () => toNamespace(namespace) }} sub={query.data && <span title={dateTime(query.data.modified_on)}>Changed {ago(query.data.modified_on)}</span>} part={tab === 'metrics' ? undefined : WORKER_TABS.find(([t]) => t === tab)![1]} actions={tab === 'metrics' ? <RangePicker value={range} onChange={setRange} /> : tab === 'logs' ? <SpanPicker view={view} change={change} /> : <OpenPlatforms />}>
       {gone ? <Card><Empty title="This Worker no longer exists" action={<Button onClick={() => toNamespace(namespace)}>Show the others</Button>}>It may have been deleted since the list was loaded.</Empty></Card> : (
         <Async query={query} bare needs={NEEDS}>
           {(worker) => (
             <div className="stack">
-              <Tabs value={tab} onChange={setTab} tabs={[['settings', 'Settings'], ['code', 'Code']]} />
-              {tab === 'settings' ? <WorkerSettings path={path} namespace={namespace} name={name} /> : <Code path={path} modules={worker.script?.has_modules} version={worker.modified_on} />}
+              <Tabs value={tab} onChange={(t) => go('platforms', namespaces.id, namespace, name, ...(t === 'metrics' ? [] : [t]))} tabs={WORKER_TABS} />
+              {tab === 'metrics' ? <PlatformMetrics namespace={namespace} worker={name} range={range} /> : tab === 'logs' ? <Logs path={path} namespace={namespace} name={name} view={view} change={change} /> : tab === 'settings' ? <WorkerSettings path={path} namespace={namespace} name={name} /> : <Code path={path} modules={worker.script?.has_modules} version={worker.modified_on} />}
             </div>
           )}
         </Async>
       )}
     </Page>
+  );
+}
+
+/** What a customer's Worker logged, if Cloudflare keeps it. */
+function Logs({ path, namespace, name, view, change }: { path: string; namespace: string; name: string; view: ReturnType<typeof useView>[0]; change: ReturnType<typeof useView>[1] }) {
+  const account = useAccount(), key = ['dispatch-settings', account.id, namespace, name], query = useApi(key, () => get<Settings>(`${path}/settings`)), known = !!query.data, on = keepsLogs(query.data?.observability), share = loggedShare(query.data?.observability);
+  const keep = useAction(async () => {
+    const { observability } = await get<Settings>(`${path}/settings`);
+    await call({ method: 'PATCH', path: `${path}/settings`, form: { settings: JSON.stringify({ observability: withLogs(observability, true) }) } });
+  }, { success: 'Cloudflare keeps the logs now', refresh: [key], needs: NEEDS });
+  const turnOn = async () => { if (await ask({ title: `Keep the logs of ${name}?`, body: 'Cloudflare stores what this Worker does and logs for 7 days. That counts towards the data for logs: Workers Paid includes 50 GB a month, and each GB after that costs $0.25. If your platform uploads the Worker again without this setting, it is off again.', action: 'Keep logs', safe: true })) keep.mutate(); };
+  return (
+    <EventsView
+      worker={name} view={view} change={change} note={`${on && share < 1 ? `Only ${percent(share, 1)} of the requests are logged. ` : ''}Logs are found by the name of the Worker, so another one with the same name appears here too.`}
+      off={known && !on && 'Cloudflare can store what this Worker does and logs for up to 7 days. Your platform can also turn that on for every Worker that it uploads.'}
+      offAction={known && !on && <Button kind="primary" busy={keep.isPending} onClick={turnOn}>Keep logs</Button>}
+    />
   );
 }
 

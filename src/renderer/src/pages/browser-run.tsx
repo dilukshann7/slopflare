@@ -1,11 +1,17 @@
 import { CircleAlert, Download, FileText, Info, LoaderCircle, X } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode, type Ref } from 'react';
 import { useAccount } from '../lib/account';
-import { bridge, call, CfError, enc, useAction, useApi } from '../lib/api';
-import { advice, base64Bytes, fileName, FORMATS, missing, NEW_RUN, readRun, readSessions, runRequest, SIZES, WAITS, type Format, type PageRun, type RunForm } from '../lib/browser-run';
+import { bridge, call, CfError } from '../lib/api';
+import { advice, base64Bytes, fileName, FORMATS, missing, NEW_RUN, readRun, runRequest, SIZES, WAITS, type Format, type PageRun, type RunForm } from '../lib/browser-run';
 import { ago, bytes, dateTime, num, visible } from '../lib/format';
 import { useKept } from '../lib/kept';
-import { ask, Async, Badge, Button, Card, Empty, ErrorBox, Field, FormError, IconButton, Page } from '../ui/kit';
+import { go } from '../lib/route';
+import { RangePicker, useRange } from '../ui/figures';
+import { ask, Button, Card, ErrorBox, Field, FormError, IconButton, Page, Segmented, Tabs } from '../ui/kit';
+import { CrawlPage, CrawlPart } from './browser-run-crawl';
+import { Extract } from './browser-run-extract';
+import { BrowserOverview } from './browser-run-overview';
+import { BrowserPage, OpenBrowsers, PastBrowsers } from './browser-run-sessions';
 import { LongText, OpenInCloudflare } from './compute-parts';
 import './tools.css';
 import './lookup.css';
@@ -21,10 +27,27 @@ interface Kept {
   without?: string[];
 }
 
-export function BrowserRun() {
+type Tab = 'overview' | 'page' | 'crawl' | 'browsers';
+const TABS: [Tab, string][] = [['overview', 'Overview'], ['page', 'Open a page'], ['crawl', 'Crawl a website'], ['browsers', 'Browsers']];
+
+export function BrowserRun({ tab: at, id }: { tab?: string; id?: string }) {
+  const tab = TABS.find(([t]) => t === at)?.[0] ?? 'overview', [range, setRange] = useRange('browser-run', '7d');
+  if (id && tab === 'crawl') return <CrawlPage key={id} id={id} />;
+  if (id && tab === 'browsers') return <BrowserPage key={id} id={id} />;
+  return (
+    <Page title="Browser Run" part={tab === 'overview' ? undefined : TABS.find(([t]) => t === tab)![1]} actions={<>{tab === 'overview' && <RangePicker value={range} onChange={setRange} />}<OpenInCloudflare path="workers/browser-run" /></>}>
+      <Tabs tabs={TABS} value={tab} onChange={(t) => go('browser-run', ...(t === 'overview' ? [] : [t]))} />
+      {tab === 'overview' ? <BrowserOverview range={range} /> : tab === 'page' ? <TryIt /> : tab === 'crawl' ? <CrawlPart /> : <div className="stack"><OpenBrowsers /><PastBrowsers /></div>}
+    </Page>
+  );
+}
+
+type Way = 'page' | 'parts' | 'data';
+/** Opens one page: as a whole, only parts of it, or with a question for a model. */
+function TryIt() {
   const account = useAccount();
   // The address may be a secret, so it stays in memory and never becomes a part of the page's address.
-  const [kept, change] = useKept<Kept>(['browser-run', account.id], {});
+  const [kept, change] = useKept<Kept>(['browser-run', account.id], {}), [way, setWay] = useState<Way>('page'), [address, setAddress] = useState('');
   const results = useRef<HTMLElement>(null);
   const seen = useRef(kept.run);
   // In a small window, a new result is below the form. One from before is not what the user came back for.
@@ -32,20 +55,20 @@ export function BrowserRun() {
     if (kept.run !== seen.current) results.current?.scrollIntoView();
     seen.current = kept.run;
   }, [kept.run]);
+  const head = <Segmented label="How to open it" value={way} onChange={setWay} options={[['page', 'Whole page'], ['parts', 'Parts of it'], ['data', 'Data with AI']]} />;
   return (
-    <Page title="Browser Run" sub="Let a browser at Cloudflare open a page, and get a picture, a PDF or its text." actions={<OpenInCloudflare path="workers/browser-run">See your usage</OpenInCloudflare>}>
-      <OpenPage kept={kept} change={change} />
-      {kept.run && <Results top={results} run={kept.run} without={kept.without ?? []} onClear={() => change(() => ({}))} />}
-      <Sessions />
-    </Page>
+    <div className="stack">
+      {way === 'page' ? <OpenPage head={head} address={address} onAddress={setAddress} kept={kept} change={change} /> : <Extract key={way} kind={way} head={head} address={address} onAddress={setAddress} />}
+      {way === 'page' && kept.run && <Results top={results} run={kept.run} without={kept.without ?? []} onClear={() => change(() => ({}))} />}
+    </div>
   );
 }
 
 /* ---------- Opening a page ---------- */
 
-function OpenPage({ kept, change }: { kept: Kept; change: (next: (old: Kept) => Kept) => void }) {
+function OpenPage({ head, address, onAddress, kept, change }: { head: ReactNode; address: string; onAddress: (address: string) => void; kept: Kept; change: (next: (old: Kept) => Kept) => void }) {
   const account = useAccount();
-  const [form, setForm] = useState<RunForm>(NEW_RUN);
+  const [rest, setForm] = useState<RunForm>(NEW_RUN), form = { ...rest, address };
   const [problem, setProblem] = useState<string>();
   const [attempt, setAttempt] = useState(0);
   const set = (next: Partial<RunForm>) => setForm({ ...form, ...next });
@@ -69,11 +92,11 @@ function OpenPage({ kept, change }: { kept: Kept; change: (next: (old: Kept) => 
   };
   const tip = kept.error instanceof CfError && !kept.error.denied ? advice(kept.error.status, kept.error.message) : undefined;
   return (
-    <Card title="Open a page" pad>
+    <Card title="Open a page" actions={head} pad>
       <form className="stack" onSubmit={(e) => { e.preventDefault(); if (!kept.busy) void run(); }}>
         <div className="note-box"><Info size={16} /><div>Cloudflare opens the address from its own network, so addresses inside your network do not work. Every page takes browser time. Workers Free has 10 minutes per day. Workers Paid has 10 hours per month, and each hour after that costs $0.09. <button type="button" className="link go" onClick={() => bridge.openExternal(PRICING)}>Read about the prices</button></div></div>
         <div className="tools-scan">
-          <Field label="Address" hint="The address is not saved. It is forgotten when you close Slopflare."><input value={form.address} placeholder="https://example.com" spellCheck={false} autoComplete="off" onChange={(e) => set({ address: e.target.value })} /></Field>
+          <Field label="Address" hint="The address is not saved. It is forgotten when you close Slopflare."><input value={form.address} placeholder="https://example.com" spellCheck={false} autoComplete="off" onChange={(e) => onAddress(e.target.value)} /></Field>
           <Button type="submit" kind="primary" busy={kept.busy} disabled={!form.address.trim()}>Open page</Button>
         </div>
         {/* Right below the button, because the options reach out of a small window. */}
@@ -138,39 +161,5 @@ function Results({ top, run, without, onClear }: { top: Ref<HTMLElement>; run: P
       {run.html !== undefined && <Card title={head('HTML', bytes(new Blob([run.html]).size))} pad>{run.html ? <LongText text={run.html} label="HTML of the page" file={fileName(run.url, 'page')} ending=".html" /> : <p className="muted">The page is empty.</p>}</Card>}
       {run.links && <Card title={head('Links', num(run.links.length))} pad>{run.links.length ? <LongText text={run.links.join('\n')} label="Links on the page" file={fileName(run.url, 'links')} /> : <p className="muted">The page has no links.</p>}</Card>}
     </>
-  );
-}
-
-/* ---------- Open browsers ---------- */
-
-function Sessions() {
-  const account = useAccount();
-  const key = ['browser-sessions', account.id], base = `/accounts/${account.id}/browser-run/devtools`;
-  const query = useApi(key, async () => readSessions((await call<unknown>({ path: `${base}/session`, query: { limit: 200 } })).result));
-  const end = useAction((id: string) => call({ method: 'DELETE', path: `${base}/browser/${enc(id)}` }), { success: 'Browser ended', refresh: [key], needs: NEEDS });
-  const askEnd = async (id: string, used: boolean) => {
-    if (await ask({ title: 'End this browser?', body: <>{used ? 'A program is using it now, and what it does there stops. ' : ''}All of its pages are closed. This cannot be undone.</>, action: 'End browser' })) end.mutate(id);
-  };
-  return (
-    <Card title={<><h2>Open browsers</h2>{!!query.data?.length && <span className="count">{num(query.data.length)}</span>}</>}>
-      <Async query={query} rows={2} needs={`${NEEDS} Read`}>
-        {(sessions) => !sessions.length ? <Empty title="No browser is open">Browsers that your Workers and other programs opened are listed here while they run. They take browser time until they end.</Empty> : (
-          <>
-            <div className="table-wrap"><table>
-              <thead><tr><th>Session</th><th>Opened</th><th>State</th><th><span className="sr">End</span></th></tr></thead>
-              <tbody>{sessions.map((s) => (
-                <tr key={s.id}>
-                  <td className="mono break">{s.id}</td>
-                  <td><span title={dateTime(s.started)}>{ago(s.started)}</span></td>
-                  <td>{s.used ? <Badge status="active" label="In use" /> : <Badge status="idle" label="Waiting" />}</td>
-                  <td className="end"><Button kind="danger" busy={end.isPending && end.variables === s.id} disabled={end.isPending} aria-label={`End browser ${s.id}`} onClick={() => askEnd(s.id, s.used)}>End</Button></td>
-                </tr>
-              ))}</tbody>
-            </table></div>
-            <p className="table-foot">They take browser time also while they wait. Cloudflare ends a browser that nobody uses for a minute, or up to 20 minutes if the program asked for that.</p>
-          </>
-        )}
-      </Async>
-    </Card>
   );
 }
