@@ -11,7 +11,7 @@
 .tk-levels button[aria-pressed='true'] { border-color: transparent; background: var(--primary); color: var(--on-primary); }
 .tk-levels button:disabled { opacity: 0.4; cursor: default; }
 .tk-none { padding: 8px 10px; }
-.field select.tk-category { width: auto; min-height: 34px; max-width: 190px; border-radius: 99px; }
+.field select.tk-category { --high: 34px; width: auto; max-width: 190px; border-radius: 99px; }
 .tk-grants { display: flex; flex-direction: column; gap: 14px; margin: 0; }
 .tk-grants dt { margin-bottom: 7px; font-weight: 500; }
 .tk-grants dd { margin: 0; }

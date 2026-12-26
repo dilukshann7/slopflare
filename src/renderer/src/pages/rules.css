@@ -27,6 +27,7 @@
 .rule-values { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; min-height: 36px; padding: 4px; border: 1px solid var(--field-line); border-radius: 11px; background: var(--field); transition: border-color var(--ease); }
 .rule-values:focus-within { border-color: var(--accent); outline: 2px solid color-mix(in srgb, var(--accent) 35%, transparent); }
 .rule-values > :is(input, select) { flex: 1; width: auto; min-width: 150px; min-height: 26px; padding: 2px 8px; border: 0; background: none; outline: 0; }
+.rule-values > select { --high: 26px; padding: 0 24px 0 8px; --arrow: 7px; }
 .rule-value { display: inline-flex; align-items: center; gap: 4px; min-height: 26px; padding: 2px 4px 2px 9px; border-radius: 8px; background: var(--accent-soft); font-size: 13px; }
 .rule-value button { display: grid; place-items: center; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--accent-ink); cursor: pointer; }
 .rule-value button:hover { background: var(--accent-soft-hover); }
@@ -80,7 +81,7 @@
 .rule-table.exceptions td:first-child { width: 48%; }
 .managed-table td:first-child { width: auto; }
 .managed-table td:nth-child(2) { width: 246px; }
-.managed-table td select { width: 100%; min-height: 32px; font-size: 13px; }
+.managed-table td select { --high: 32px; width: 100%; font-size: 13px; }
 .managed-tags { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin-top: 4px; }
 .managed-tags .tag { border: 0; cursor: pointer; }
 .managed-tags .tag:hover { color: var(--ink); }

@@ -4,13 +4,7 @@
 .home-pills { gap: 6px; }
 .home-pills .stat-pill svg { color: var(--night-good); }
 
-.page-head:has(.home-pills) select { display: flex; align-items: center; gap: 10px; height: 36px; max-width: 190px; padding: 0 14px 0 16px; appearance: base-select; }
-.page-head:has(.home-pills) select::picker-icon { content: ''; width: 9px; height: 6px; background: currentColor; clip-path: polygon(0 0, 100% 0, 50% 100%); transition: rotate var(--ease); }
-.page-head:has(.home-pills) select:open::picker-icon { rotate: 180deg; }
-.page-head:has(.home-pills) select::picker(select) { appearance: base-select; min-width: 190px; max-height: min(380px, 60vh); margin-top: 6px; padding: 6px; border: 0; border-radius: 16px; background: var(--float); color: var(--ink); box-shadow: var(--shadow-float); }
-.page-head:has(.home-pills) option { padding: 7px 12px; border-radius: 10px; font-size: 13px; cursor: pointer; }
-.page-head:has(.home-pills) option:is(:hover, :focus-visible) { outline: 0; background: var(--hover); }
-.page-head:has(.home-pills) option::checkmark { order: 1; margin-left: auto; color: var(--accent); }
+.page-head:has(.home-pills) select { --high: 36px; --arrow: 14px; max-width: 190px; padding: 0 34px 0 16px; }
 
 /* ---------- Cards ---------- */
 .home-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }

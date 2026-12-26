@@ -1,7 +1,7 @@
 /* ---------- The catalogue ---------- */
 .ai-filters { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
 .ai-filters .search { width: 300px; }
-.ai-filters select { min-height: 34px; padding: 0 12px; border-radius: 99px; }
+.ai-filters select { --high: 34px; border-radius: 99px; }
 .ai-group { display: flex; align-items: baseline; gap: 8px; margin-top: 6px; }
 .ai-group .count { color: var(--ink-3); font-size: 13px; font-variant-numeric: tabular-nums; }
 .ai-group p { color: var(--ink-2); font-size: 13px; }

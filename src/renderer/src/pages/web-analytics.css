@@ -1,6 +1,6 @@
 /* Web Analytics. */
 .wa-tools { gap: 10px; }
-.wa-tools select { width: auto; max-width: 300px; min-height: 34px; padding: 0 12px; border-radius: 99px; font-size: 13px; }
+.wa-tools select { width: auto; max-width: 300px; --high: 34px; border-radius: 99px; font-size: 13px; }
 .wa-people { display: inline-flex; align-items: center; gap: 8px; margin-left: auto; color: var(--ink-2); font-size: 13px; }
 
 /* The three vitals beside each other. The chosen one is looked at below. */

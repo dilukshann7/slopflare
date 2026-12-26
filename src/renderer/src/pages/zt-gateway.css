@@ -9,7 +9,7 @@
 .zg-policy h3 .link { overflow-wrap: anywhere; }
 .zg-policy p { margin-top: 2px; color: var(--ink-2); font-size: 13px; overflow-wrap: anywhere; }
 .zg-policy .zg-remark { color: var(--warn-ink); }
-.zg-policy select { width: 58px; min-height: 30px; padding: 2px 6px 2px 10px; font-variant-numeric: tabular-nums; }
+.zg-policy select { --high: 30px; --arrow: 7px; width: 58px; padding: 0 20px 0 10px; font-variant-numeric: tabular-nums; }
 .zg-place { display: grid; place-items: center; width: 30px; height: 30px; margin-left: 6px; border-radius: 99px; background: var(--raised); font-size: 12.5px; font-variant-numeric: tabular-nums; }
 .zg-side { display: flex; align-items: center; gap: 4px; }
 .zg-count { min-width: 86px; margin-right: 8px; color: var(--ink-2); font-size: 12.5px; text-align: right; }

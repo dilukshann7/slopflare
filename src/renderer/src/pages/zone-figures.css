@@ -9,7 +9,7 @@
 .zf-ray { gap: 6px; }
 .zf-broken { color: var(--warn-ink); }
 .zf-single td { white-space: nowrap; }
-.zf-crawlers select { min-height: 32px; }
+.zf-crawlers select { --high: 32px; }
 
 /* Overview of a domain. */
 .zf-fine { display: flex; align-items: center; gap: 8px; color: var(--ink-2); }

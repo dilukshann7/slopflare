@@ -8,7 +8,7 @@
 .al-to b { display: block; font-weight: 500; }
 .al-to small { color: var(--ink-2); font-size: 12.5px; }
 .al-muted { align-items: center; }
-.al-tools select { width: auto; max-width: 230px; min-height: 34px; padding: 0 12px; border-radius: 99px; font-size: 13px; }
+.al-tools select { width: auto; max-width: 230px; --high: 34px; border-radius: 99px; font-size: 13px; }
 .al-when { white-space: nowrap; }
 .al-text { display: -webkit-box; max-width: 52ch; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .al-message { white-space: pre-line; overflow-wrap: anywhere; user-select: text; }

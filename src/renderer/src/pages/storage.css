@@ -15,7 +15,7 @@ th.s-check, td.s-check { width: 40px; padding-right: 0; }
 .s-name svg { flex: none; }
 .s-files .cell { max-width: 40vw; }
 .s-files .cell.s-type { max-width: 200px; }
-td select { min-height: 32px; padding-block: 3px; }
+td select { --high: 32px; }
 
 .s-code { max-height: 300px; overflow: auto; }
 .s-code pre { padding: 0; overflow: visible; }

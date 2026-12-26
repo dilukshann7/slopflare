@@ -275,7 +275,7 @@ h3 { font-size: 14.5px; }
 .hero :is(.glass, .icon-btn, .btn, select):where(:not(dialog *)) { border: 0; border-radius: 99px; background: rgb(255 255 255 / 0.17); color: #fff; backdrop-filter: blur(10px) brightness(0.72); transition: background var(--ease); }
 .hero :is(.icon-btn, .btn, select):where(:not(dialog *)):hover:not(:disabled) { background: rgb(255 255 255 / 0.3); color: #fff; }
 .hero .icon-btn:where(:not(dialog *)) { width: 34px; height: 34px; }
-.hero select:where(:not(dialog *)) { height: 34px; min-height: 34px; padding: 0 12px; max-width: 220px; font-size: 13px; }
+.hero select:where(:not(dialog *)) { --high: 34px; max-width: 220px; font-size: 13px; }
 .hero select option { background: var(--float); color: var(--ink); }
 .hero .btn:where(:not(dialog *)) { min-height: 36px; padding: 0 16px; }
 .hero .btn.primary:where(:not(dialog *)) { background: var(--paper); color: var(--paper-ink); backdrop-filter: none; }
@@ -647,8 +647,8 @@ body:has(dialog[open]) .toast .icon-btn { display: none; }
   .hero::before { content: ''; position: absolute; inset: 0 0 auto auto; z-index: -1; width: calc(100vw - env(titlebar-area-width, 100vw)); height: 52px; background: var(--night); forced-color-adjust: none; }
   .hero :is(.btn, .icon-btn, .glass, select, .search-btn), .connect-bar .icon-btn { border: 1px solid ButtonText; backdrop-filter: none; }
   .card, dialog, .connect-card, :is(.login-menu, .quick-menu), .toast, .btn, .tip, .home-pin, .segmented, .inset, .badge, .stat-pill { border: 1px solid CanvasText; }
-  :root :is(.tab, .hero-tab, .quick, .segmented button, .side-list button, .palette-item, .endpoint, .theme, .tls-mode, .type-filter button, .wk-files button, .s-key button, .gw-rating .icon-btn, .tk-levels button, .gw-step, .ac-kinds button, .wa-vital, .audit-change):is([aria-selected='true'], [aria-current='page'], [aria-current='true'], [aria-pressed='true']) { forced-color-adjust: none; background: Highlight; color: HighlightText; text-shadow: none; }
-  :root :is(.tab, .hero-tab, .quick, .segmented button, .side-list button, .palette-item, .endpoint, .theme, .tls-mode, .type-filter button, .wk-files button, .s-key button, .gw-rating .icon-btn, .tk-levels button, .gw-step, .ac-kinds button, .wa-vital, .audit-change):is([aria-selected='true'], [aria-current='page'], [aria-current='true'], [aria-pressed='true']) :is(span, strong, small, b, svg, code) { color: inherit; }
+  :root :is(.tab, .hero-tab, .quick, .segmented button, .side-list button, .palette-item, .endpoint, .theme, .tls-mode, .type-filter button, .wk-files button, .s-key button, .gw-rating .icon-btn, .tk-levels button, .gw-step, .ac-kinds button, .wa-vital, .audit-change, .calendar-day, .calendar-month, .choice):is([aria-selected='true'], [aria-current='page'], [aria-current='true'], [aria-pressed='true']) { forced-color-adjust: none; background: Highlight; color: HighlightText; text-shadow: none; }
+  :root :is(.tab, .hero-tab, .quick, .segmented button, .side-list button, .palette-item, .endpoint, .theme, .tls-mode, .type-filter button, .wk-files button, .s-key button, .gw-rating .icon-btn, .tk-levels button, .gw-step, .ac-kinds button, .wa-vital, .audit-change, .calendar-day, .calendar-month, .choice):is([aria-selected='true'], [aria-current='page'], [aria-current='true'], [aria-pressed='true']) :is(span, strong, small, b, svg, code) { color: inherit; }
   .wk-starters label { border: 1px solid CanvasText; }
   .wk-starters label:has(:checked) { outline: 3px solid Highlight; }
   .cm-searchMatch { outline: 1px solid Highlight; }

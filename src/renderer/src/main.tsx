@@ -2,6 +2,7 @@ import '@fontsource-variable/jetbrains-mono';
 import '@fontsource-variable/host-grotesk/index.css';
 import '@fontsource-variable/host-grotesk/wght-italic.css';
 import './styles.css';
+import './ui/controls.css';
 import { focusManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createRoot } from 'react-dom/client';
 import { App } from './App';

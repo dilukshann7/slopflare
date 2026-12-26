@@ -14,7 +14,7 @@ textarea.gw-hidden { -webkit-text-security: disc; }
 /* Firewall */
 .gw-fire { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); align-items: start; }
 .gw-verdicts :is(td, th) { padding-block: 5px; }
-.gw-verdicts select { min-height: 30px; padding-block: 3px; width: 100%; min-width: 92px; }
+.gw-verdicts select { --high: 30px; width: 100%; min-width: 92px; }
 .gw-verdicts .gw-block { background: var(--bad-soft); border-color: transparent; color: var(--bad-ink); font-weight: 500; }
 .gw-verdicts .gw-flag { background: var(--warn-soft); border-color: transparent; color: var(--warn-ink); font-weight: 500; }
 

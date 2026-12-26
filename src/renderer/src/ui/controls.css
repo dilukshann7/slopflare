@@ -1,0 +1,140 @@
+/*
+ * Everything that a browser would draw in its own way: lists to choose from, boxes to tick, calendars, files,
+ * hints and folds. The selectors are weak on purpose, so that a page can still change the size of its own.
+ */
+
+/* ---------- Lists to choose from ---------- */
+select, ::picker(select) { appearance: base-select; }
+/*
+ * The chosen text stands in a part that no style can reach, so it cannot be shortened by itself. Instead, the whole
+ * field shows one line, and that line is as high as the field: a second one falls outside. So --high sets both.
+ */
+select { position: relative; display: -webkit-inline-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; min-width: 0; max-width: 100%; min-height: var(--high, 36px); padding: 0 31px 0 12px; overflow: hidden; line-height: calc(var(--high, 36px) - 2px); word-break: break-all; }
+select::picker-icon { content: ''; position: absolute; top: calc(50% - 5.5px); right: var(--arrow, 12px); width: 11px; height: 11px; background: currentColor; opacity: 0.6; mask: var(--chevron) center / contain no-repeat; transition: rotate 200ms var(--glide); }
+select:open::picker-icon { rotate: 180deg; }
+select:open { border-color: var(--accent); }
+select:disabled { opacity: 0.55; cursor: default; }
+::picker(select), .choices { min-width: max(anchor-size(width), 130px); max-width: min(480px, calc(100vw - 24px)); max-height: min(360px, 56vh); margin: 0; padding: 6px; overflow-y: auto; border: 0; border-radius: 15px; background: var(--float); color: var(--ink); box-shadow: var(--shadow-float); font: 13px/1.45 var(--sans); }
+::picker(select) { margin-block: 6px; opacity: 0; translate: 0 -5px; transition: opacity 130ms ease, translate 200ms var(--glide), overlay 130ms allow-discrete, display 130ms allow-discrete; }
+select:open::picker(select) { opacity: 1; translate: 0 0; }
+@starting-style { select:open::picker(select) { opacity: 0; translate: 0 -5px; } }
+
+::picker(select)::-webkit-scrollbar { width: 12px; }
+::picker(select)::-webkit-scrollbar-thumb { background: var(--scroll); border: 4px solid transparent; background-clip: padding-box; border-radius: 9px; }
+
+option, .choice { display: flex; align-items: center; gap: 10px; min-height: 32px; padding: 5px 11px; border-radius: 10px; color: var(--ink); font-weight: 400; line-height: 1.45; word-break: normal; overflow-wrap: anywhere; cursor: pointer; }
+option:is(:hover, :focus-visible, :focus), .choice[aria-selected='true'] { outline: 0; background: var(--hover); }
+option:checked, .choice[data-chosen] { font-weight: 500; }
+option::checkmark { content: ''; order: 1; flex: none; width: 13px; height: 13px; margin-left: auto; background: var(--accent); mask: var(--tick) center / contain no-repeat; }
+option:disabled { color: var(--ink-3); cursor: default; }
+option:disabled:hover { background: none; }
+optgroup { padding: 4px 0 0; text-indent: 5px; color: var(--ink-3); font-size: 11.5px; font-weight: 600; line-height: 1.45; }
+optgroup option { font-size: 13px; text-indent: 0; }
+optgroup + optgroup { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line); }
+
+.choices { position: fixed; position-anchor: auto; inset: auto; top: calc(anchor(bottom) + 6px); left: anchor(left); position-try-fallbacks: flip-block; }
+.choices:popover-open, .calendar:popover-open { animation: unfold 200ms var(--glide) both; }
+.choices small { margin-left: auto; color: var(--ink-3); font-size: 12px; }
+.choices p { padding: 7px 11px 5px; color: var(--ink-3); font-size: 12px; }
+@keyframes unfold { from { opacity: 0; translate: 0 -5px; } }
+
+/* ---------- Boxes to tick ---------- */
+input:is([type='checkbox'], [type='radio']) { appearance: none; display: inline-grid; place-content: center; flex: none; width: 16px; height: 16px; border: 1.5px solid var(--field-line); border-radius: 5px; background: var(--field); cursor: pointer; transition: background var(--ease), border-color var(--ease); }
+input[type='radio'] { border-radius: 50%; }
+input:is([type='checkbox'], [type='radio'])::before { content: ''; width: 10px; height: 10px; background: var(--knob); mask: var(--tick) center / contain no-repeat; scale: 0; transition: scale 180ms var(--spring); }
+input[type='radio']::before { width: 6px; height: 6px; border-radius: 50%; mask: none; }
+input[type='checkbox']:indeterminate::before { height: 2px; border-radius: 2px; mask: none; }
+input:is([type='checkbox'], [type='radio']):is(:checked, :indeterminate):not([type='radio']:indeterminate) { border-color: var(--accent); background: var(--accent); }
+input:is([type='checkbox'], [type='radio']):is(:checked, :indeterminate):not([type='radio']:indeterminate)::before { scale: 1; }
+input:is([type='checkbox'], [type='radio']):focus:not(:focus-visible) { outline: 0; }
+input:is([type='checkbox'], [type='radio']):disabled { opacity: 0.5; cursor: default; }
+
+/* ---------- Slider and numbers ---------- */
+input[type='range'] { --at: 50%; appearance: none; height: 28px; min-height: 28px; padding: 0; border: 0; background: none; cursor: pointer; }
+input[type='range']::-webkit-slider-runnable-track { height: 6px; border-radius: 6px; background: linear-gradient(to right, var(--accent) var(--at), var(--track) var(--at)); }
+input[type='range']::-webkit-slider-thumb { appearance: none; width: 18px; height: 18px; margin-top: -6px; border: 2px solid var(--accent); border-radius: 50%; background: var(--panel); box-shadow: var(--shadow-knob); transition: scale 160ms var(--spring); }
+input[type='range']:hover::-webkit-slider-thumb { scale: 1.12; }
+input[type='range']:focus { outline: 0; }
+input[type='range']:focus-visible::-webkit-slider-thumb { outline: 2px solid color-mix(in srgb, var(--accent) 45%, transparent); outline-offset: 2px; }
+input[type='number']::-webkit-inner-spin-button { appearance: none; margin: 0; }
+
+/* ---------- Days and times ---------- */
+.date-input { position: relative; display: flex; width: 100%; min-width: 0; }
+.date-input > input { padding-right: 38px; font-variant-numeric: tabular-nums; }
+.date-input > button { position: absolute; top: 50%; right: 5px; display: grid; place-items: center; width: 28px; height: 28px; margin-top: -14px; padding: 0; border: 0; border-radius: 9px; background: none; color: var(--ink-3); cursor: pointer; transition: background var(--ease), color var(--ease); }
+.date-input > button:hover:not(:disabled) { background: var(--hover); color: var(--ink); }
+.date-input > button:disabled { opacity: 0.4; cursor: default; }
+::-webkit-calendar-picker-indicator { display: none; }
+::-webkit-datetime-edit-fields-wrapper { padding: 0; }
+/* The part that is typed into. A browser says :focus of it only to itself. */
+input::-webkit-datetime-edit-year-field:focus-within { border-radius: 5px; background-color: var(--accent-soft-hover); color: var(--ink); }
+input::-webkit-datetime-edit-month-field:focus-within { border-radius: 5px; background-color: var(--accent-soft-hover); color: var(--ink); }
+input::-webkit-datetime-edit-day-field:focus-within { border-radius: 5px; background-color: var(--accent-soft-hover); color: var(--ink); }
+input::-webkit-datetime-edit-hour-field:focus-within { border-radius: 5px; background-color: var(--accent-soft-hover); color: var(--ink); }
+input::-webkit-datetime-edit-minute-field:focus-within { border-radius: 5px; background-color: var(--accent-soft-hover); color: var(--ink); }
+input::-webkit-datetime-edit-ampm-field:focus-within { border-radius: 5px; background-color: var(--accent-soft-hover); color: var(--ink); }
+
+.calendar { position: fixed; position-anchor: auto; inset: auto; top: calc(anchor(bottom) + 10px); right: anchor(right); position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline, --edge, --edge flip-inline; width: 292px; margin: 0; padding: 12px; border: 0; border-radius: 20px; background: var(--float); color: var(--ink); box-shadow: var(--shadow-float); font-size: 13px; }
+/* In a low window there is no room above or below the field. */
+@position-try --edge { top: auto; bottom: 8px; }
+.calendar-head { display: flex; align-items: center; gap: 4px; margin-bottom: 8px; }
+.calendar-title { flex: 1; min-height: 32px; padding: 0 10px; border: 0; border-radius: 10px; background: none; font-size: 14px; font-weight: 600; cursor: pointer; transition: background var(--ease); }
+.calendar-title:hover { background: var(--hover); }
+.calendar-days > div { display: grid; grid-template-columns: repeat(7, 1fr); justify-items: center; }
+.calendar-days span { padding: 4px 0 6px; color: var(--ink-3); font-size: 11.5px; }
+:is(.calendar-day, .calendar-month) { position: relative; border: 0; background: none; font-variant-numeric: tabular-nums; cursor: pointer; transition: background var(--ease); }
+.calendar-day { width: 34px; height: 34px; margin: 1px 0; padding: 0; border-radius: 50%; }
+.calendar-months { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; padding: 10px 0; }
+.calendar-month { min-height: 46px; border-radius: 13px; }
+:is(.calendar-day, .calendar-month):hover:not(:disabled) { background: var(--hover); }
+.calendar-day[data-other] { color: var(--ink-3); }
+:is(.calendar-day, .calendar-month):disabled { opacity: 0.35; cursor: default; }
+.calendar-day[aria-current='date'], .calendar-month[aria-current='date'] { color: var(--accent-ink); font-weight: 700; }
+.calendar-day[aria-current='date']::after { content: ''; position: absolute; bottom: 4px; left: calc(50% - 2px); width: 4px; height: 4px; border-radius: 50%; background: currentColor; }
+.calendar-day[aria-selected='true'], .calendar-month[aria-pressed='true'], :is(.calendar-day, .calendar-month):is([aria-selected='true'], [aria-pressed='true']):hover:not(:disabled) { background: var(--accent); color: var(--knob); font-weight: 600; }
+.calendar-time { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 8px; padding: 10px 4px 0; border-top: 1px solid var(--line); font-weight: 500; }
+.calendar-time input { width: auto; min-width: 116px; font-variant-numeric: tabular-nums; }
+.calendar-foot { display: flex; gap: 8px; margin-top: 10px; }
+.calendar-foot .btn { flex: 1; }
+
+/* ---------- Files ---------- */
+.file-input { position: relative; display: block; border: 1.5px dashed var(--field-line); border-radius: 13px; background: var(--field); transition: background var(--ease), border-color var(--ease); }
+.file-input input[type='file'] { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.file-input input::file-selector-button { cursor: pointer; }
+.file-input > span { display: flex; align-items: center; justify-content: center; gap: 9px; min-height: 54px; padding: 8px 16px; color: var(--ink-2); font-size: 13px; font-weight: 400; }
+.file-input svg { flex: none; color: var(--accent); }
+.file-input b { min-width: 0; overflow: hidden; color: var(--ink); font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.file-input small { flex: none; color: var(--ink-3); font-size: 12px; }
+.file-input:hover { border-color: var(--field-hover); background: var(--raised); }
+.file-input:is([data-over], :focus-within) { border-color: var(--accent); }
+.file-input[data-over] { background: var(--accent-soft); }
+.file-input[data-chosen] { border-style: solid; }
+
+/* ---------- Hints ---------- */
+.hint-box { position: fixed; inset: auto; width: max-content; max-width: min(340px, calc(100vw - 16px)); margin: 0; padding: 6px 11px; border: 0; border-radius: 10px; background: var(--toast); color: var(--on-night); box-shadow: var(--shadow-lift); font: 12.5px/1.45 var(--sans); white-space: pre-line; overflow-wrap: anywhere; pointer-events: none; }
+.hint-box:popover-open { animation: hint 140ms ease both; }
+.hint-box.bad { background: var(--danger); color: var(--on-danger); }
+@keyframes hint { from { opacity: 0; scale: 0.96; } }
+
+/* ---------- Folds ---------- */
+/* Some have an arrow of their own. */
+summary { list-style: none; }
+summary:not(:is(.ag-fold, .rule-more, .zaraz-action) > *, .trace-step *)::before { content: ''; display: inline-block; width: 10px; height: 10px; margin-right: 8px; background: currentColor; opacity: 0.7; mask: var(--chevron) center / contain no-repeat; rotate: -90deg; transition: rotate 200ms var(--glide); }
+details[open] > summary:not(:is(.ag-fold, .rule-more, .zaraz-action) > *, .trace-step *)::before { rotate: 0deg; }
+
+textarea::-webkit-resizer { background: linear-gradient(135deg, transparent 0 58%, var(--line-hover) 58% 64%, transparent 64% 74%, var(--line-hover) 74% 80%, transparent 80%); }
+
+:root {
+  --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2 4l4 4 4-4'/%3E%3C/svg%3E");
+  --tick: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2 6.5l2.8 2.8L10 3.4'/%3E%3C/svg%3E");
+}
+
+/* With a contrast theme, Windows takes the backgrounds away that these are drawn with. */
+@media (forced-colors: active) {
+  input:is([type='checkbox'], [type='radio']) { appearance: auto; }
+  input:is([type='checkbox'], [type='radio'])::before { content: none; }
+  :is(.calendar, .choices, .hint-box, .file-input), ::picker(select) { border: 1px solid CanvasText; }
+  select::picker-icon, option::checkmark, summary::before { forced-color-adjust: none; background: CanvasText !important; }
+  option:is(:hover, :focus) { outline: 2px solid Highlight; outline-offset: -2px; }
+  input[type='range'] { appearance: auto; }
+}

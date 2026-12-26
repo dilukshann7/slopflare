@@ -6,7 +6,7 @@
 .shield-labels span { padding: 1px 9px; border-radius: 10px; background: var(--raised); font-size: 12px; overflow-wrap: anywhere; }
 .shield-labels .risk { background: var(--warn-soft); }
 .shield-filter { min-height: 34px; max-width: 210px; border-radius: 99px; font-size: 13px; }
-.shield-select { flex: none; min-height: 32px; max-width: 210px; padding-block: 3px; font-size: 13px; }
+.shield-select { --high: 32px; flex: none; max-width: 210px; font-size: 13px; }
 .shield-add { display: grid; grid-template-columns: 130px minmax(0, 1fr); gap: 12px; }
 .shield-two { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); align-items: start; gap: 14px; }
 .shield-two .search { width: 100%; }
