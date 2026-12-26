@@ -1,218 +1,145 @@
-import { Database, Eye, Globe, type LucideIcon } from 'lucide-react';
-import { useState, type ReactNode } from 'react';
-import { graphql, useApi } from '../lib/api';
-import { bytes, country, dash, num, percent } from '../lib/format';
+import { useApi, graphql } from '../lib/api';
+import type { Filter } from '../lib/filters';
+import { bytes, num, percent } from '../lib/format';
+import type { RangeId } from '../lib/ranges';
 import type { Zone } from '../lib/types';
+import { browserName, contentName, placeName, statusName } from '../lib/zone-names';
+import { isLong, periodsFor, type Allowed } from '../lib/zone-query';
 import { BarList, LineChart } from '../ui/chart';
+import { Tile } from '../ui/figures';
 import { Async, Card, Empty, Segmented } from '../ui/kit';
+import { CacheFigures } from './zone-cache';
+import { FilterBar, NEED, PeriodPicker, RuleButton, shortOf, useFilters, useLimits, usePeriod } from './zone-data';
+import type { PartProps } from './zone-parts';
+import { Performance } from './zone-performance';
+import { AllTraffic } from './zone-protection';
+import { Traffic } from './zone-traffic';
+import { RealVisitors } from './zone-visitors';
+import { ZoneWorkers } from './zone-workers';
 import './zone.css';
 
-interface Range {
-  id: string;
-  label: string;
-  hourly: boolean;
-  /** Hours or days. */
-  slots: number;
-  /** Kept on every plan. The others are offered if Cloudflare says that it has the data. */
-  always?: boolean;
+/** What every part with filters gets. */
+export interface FigureProps {
+  zone: Zone;
+  period: RangeId;
+  filters: Filter[];
+  setFilters: (filters: Filter[]) => void;
+  limits: Allowed;
 }
 
-const RANGES: Range[] = [
-  { id: '24h', label: 'Last 24 hours', hourly: true, slots: 24, always: true },
-  { id: '3d', label: '3 days', hourly: true, slots: 72 },
-  { id: '7d', label: 'Last 7 days', hourly: false, slots: 7, always: true },
-  { id: '30d', label: 'Last 30 days', hourly: false, slots: 30, always: true },
-  { id: '90d', label: '90 days', hourly: false, slots: 90 },
-  { id: '1y', label: 'Year', hourly: false, slots: 365 },
-];
-const HOUR = 3_600_000;
-const DAY = 24 * HOUR;
+type Part = 'traffic' | 'security' | 'cache' | 'performance' | 'workers' | 'visitors';
+const PARTS: [Part, string][] = [['traffic', 'Traffic'], ['security', 'Security'], ['cache', 'Cache'], ['performance', 'Performance'], ['workers', 'Workers'], ['visitors', 'Real visitors']];
 
-interface Limits {
-  enabled: boolean;
-  /** Seconds. */
-  maxDuration: number;
-  notOlderThan: number;
-  maxPageSize: number;
-}
-
-const LIMITS = '{ enabled maxDuration notOlderThan maxPageSize }';
-
-/** How far back the plan lets this domain read, straight from Cloudflare. */
-async function loadLimits(zoneId: string) {
-  const data = await graphql<{ viewer: { zones: { settings: { hourly: Limits; daily: Limits } }[] } }>(
-    `query ZoneRetention($zone: string) {
-      viewer { zones(filter: { zoneTag: $zone }) { settings { hourly: httpRequests1hGroups ${LIMITS} daily: httpRequests1dGroups ${LIMITS} } } }
-    }`,
-    { zone: zoneId },
+/** One period and one set of filters for all parts, as far as Cloudflare can filter what they show. */
+export function Analytics({ zone, part: wanted, onPart }: PartProps) {
+  const part = PARTS.find(([id]) => id === wanted)?.[0] ?? 'traffic';
+  const { limits, ready } = useLimits(zone);
+  const [filters, setFilters] = useFilters(zone);
+  const filtered = part !== 'workers' && part !== 'visitors';
+  const offered = part === 'visitors' ? (['24h', '7d', '30d'] as const).slice() : part === 'workers' ? periodsFor(limits.workers).filter((p) => p !== '1h') : periodsFor(limits.requests, part === 'traffic' ? limits.daily : null);
+  const [period, setPeriod] = usePeriod(offered);
+  const props: FigureProps = { zone, period: shortOf(period), filters, setFilters, limits };
+  return (
+    <div className="stack">
+      <Segmented label="Show" value={part} onChange={onPart} options={PARTS} />
+      <div className="row wrap">
+        <PeriodPicker value={period} offered={offered} onChange={setPeriod} />
+        {filtered && !isLong(period) && <FilterBar limits={limits.requests} value={filters} onChange={setFilters} />}
+        {part === 'security' && <RuleButton zone={zone} filters={filters} />}
+      </div>
+      {!ready && part !== 'visitors' ? <Card><div className="loading" role="status" aria-label="Loading"><i style={{ width: '40%' }} /><i /><i style={{ width: '70%' }} /></div></Card>
+        : isLong(period) && part === 'traffic' ? <ByDay zone={zone} days={period === '90d' ? 90 : 365} />
+        : part === 'security' ? <AllTraffic {...props} />
+        : part === 'cache' ? <CacheFigures {...props} />
+        : part === 'performance' ? <Performance {...props} />
+        : part === 'workers' ? <ZoneWorkers {...props} />
+        : part === 'visitors' ? <RealVisitors {...props} />
+        : <Traffic {...props} />}
+    </div>
   );
-  return data.viewer.zones[0]?.settings ?? null;
 }
 
-const fits = (range: Range, limits?: { hourly: Limits; daily: Limits } | null) => {
-  const set = range.hourly ? limits?.hourly : limits?.daily;
-  if (!set) return !!range.always;
-  const seconds = (range.slots * (range.hourly ? HOUR : DAY)) / 1000;
-  return set.enabled && set.notOlderThan >= seconds && set.maxDuration >= seconds && set.maxPageSize >= range.slots;
-};
+/* ---------- More than a month: totals by day ---------- */
 
 interface Sum {
   requests: number;
   cachedRequests: number;
-  encryptedRequests: number;
   bytes: number;
-  cachedBytes: number;
-  threats: number;
   pageViews: number;
+  threats: number;
   countryMap: { clientCountryName: string; requests: number }[];
   responseStatusMap: { edgeResponseStatus: number; requests: number }[];
   contentTypeMap: { edgeResponseContentTypeName: string; requests: number }[];
   browserMap: { uaBrowserFamily: string; pageViews: number }[];
 }
-
-interface Group {
-  dimensions: { slot: string };
+interface Day {
+  dimensions: { date: string };
   uniq: { uniques: number };
   sum: Sum;
 }
+const NOTHING: Omit<Day, 'dimensions'> = { uniq: { uniques: 0 }, sum: { requests: 0, cachedRequests: 0, bytes: 0, pageViews: 0, threats: 0, countryMap: [], responseStatusMap: [], contentTypeMap: [], browserMap: [] } };
 
-const NOTHING: Omit<Group, 'dimensions'> = { uniq: { uniques: 0 }, sum: { requests: 0, cachedRequests: 0, encryptedRequests: 0, bytes: 0, cachedBytes: 0, threats: 0, pageViews: 0, countryMap: [], responseStatusMap: [], contentTypeMap: [], browserMap: [] } };
-
-const FIELDS = `
-  uniq { uniques }
-  sum {
-    requests cachedRequests encryptedRequests bytes cachedBytes threats pageViews
-    countryMap { clientCountryName requests }
-    responseStatusMap { edgeResponseStatus requests }
-    contentTypeMap { edgeResponseContentTypeName requests }
-    browserMap { uaBrowserFamily pageViews }
-  }`;
-
-const iso = (time: number) => new Date(time).toISOString().replace(/\.\d+Z$/, 'Z');
-
-async function load(zoneId: string, { hourly, slots }: Range): Promise<Group[]> {
-  const size = hourly ? HOUR : DAY;
-  const last = Math.floor(Date.now() / size) * size;
-  const times = Array.from({ length: slots }, (_, i) => iso(last - (slots - 1 - i) * size).slice(0, hourly ? undefined : 10));
-  const query = hourly
-    ? `query ZoneTrafficHourly($zone: string, $since: Time) {
-        viewer { zones(filter: { zoneTag: $zone }) {
-          groups: httpRequests1hGroups(limit: ${slots}, orderBy: [datetime_ASC], filter: { datetime_geq: $since }) { dimensions { slot: datetime } ${FIELDS} }
-        } }
-      }`
-    : `query ZoneTrafficDaily($zone: string, $since: Date) {
-        viewer { zones(filter: { zoneTag: $zone }) {
-          groups: httpRequests1dGroups(limit: ${slots}, orderBy: [date_ASC], filter: { date_geq: $since }) { dimensions { slot: date } ${FIELDS} }
-        } }
-      }`;
-  const data = await graphql<{ viewer: { zones: { groups: Group[] }[] } }>(query, { zone: zoneId, since: times[0] });
-  const groups = data.viewer.zones[0]?.groups ?? [];
-  if (!groups.length) return [];
-  // Cloudflare leaves out hours and days without any request.
-  const found = new Map(groups.map((g) => [g.dimensions.slot, g]));
-  return times.map((slot) => found.get(slot) ?? { dimensions: { slot }, ...NOTHING });
+async function loadDays(zoneId: string, days: number): Promise<Day[]> {
+  const today = Date.now(), dates = Array.from({ length: days }, (_, i) => new Date(today - (days - 1 - i) * 86_400_000).toISOString().slice(0, 10));
+  const data = await graphql<{ viewer: { zones: { groups: Day[] }[] } }>(
+    `query ZoneTrafficDaily($zone: string!, $since: Date!) {
+      viewer { zones(filter: { zoneTag: $zone }) {
+        groups: httpRequests1dGroups(limit: ${days}, orderBy: [date_ASC], filter: { date_geq: $since }) {
+          dimensions { date }
+          uniq { uniques }
+          sum {
+            requests cachedRequests bytes pageViews threats
+            countryMap { clientCountryName requests }
+            responseStatusMap { edgeResponseStatus requests }
+            contentTypeMap { edgeResponseContentTypeName requests }
+            browserMap { uaBrowserFamily pageViews }
+          }
+        }
+      } }
+    }`,
+    { zone: zoneId, since: dates[0] },
+  );
+  const found = new Map((data.viewer.zones[0]?.groups ?? []).map((g) => [g.dimensions.date, g]));
+  // Cloudflare leaves out days without any request.
+  return found.size ? dates.map((date) => found.get(date) ?? { dimensions: { date }, ...NOTHING }) : [];
 }
 
-/** Adds up one of the per-group breakdowns and returns the largest entries. */
-function top<T>(groups: Group[], pick: (sum: Sum) => T[], label: (t: T) => string, value: (t: T) => number, count = 8) {
+/** Adds up one of the lists that come with each day. */
+function ranking<T>(days: Day[], pick: (sum: Sum) => T[], label: (t: T) => string, value: (t: T) => number) {
   const totals = new Map<string, number>();
-  for (const g of groups) for (const item of pick(g.sum)) totals.set(label(item), (totals.get(label(item)) ?? 0) + value(item));
-  return [...totals].map(([l, v]) => ({ label: l, value: v })).sort((a, b) => b.value - a.value).slice(0, count);
+  for (const d of days) for (const item of pick(d.sum)) totals.set(label(item), (totals.get(label(item)) ?? 0) + value(item));
+  return [...totals].map(([l, v]) => ({ label: l, value: v })).sort((a, b) => b.value - a.value);
 }
 
-const STATUS: Record<number, string> = {
-  200: 'OK', 204: 'No content', 206: 'Partial', 301: 'Moved', 302: 'Found', 304: 'Not modified', 307: 'Redirect', 308: 'Redirect', 400: 'Bad request',
-  401: 'Unauthorized', 403: 'Forbidden', 404: 'Not found', 429: 'Rate limited', 499: 'Client left', 500: 'Server error', 502: 'Bad gateway', 503: 'Unavailable',
-  520: 'Unknown origin error', 521: 'Origin down', 522: 'Origin timeout', 523: 'Unreachable', 524: 'Timeout', 525: 'TLS failed', 526: 'Bad certificate',
-};
-
-const CONTENT: Record<string, string> = { js: 'JavaScript', html: 'HTML', css: 'CSS', json: 'JSON', xml: 'XML', png: 'PNG', jpeg: 'JPEG', gif: 'GIF', webp: 'WebP', svg: 'SVG', txt: 'Text', empty: 'No content' };
-
-export function Analytics({ zone }: { zone: Zone }) {
-  const [id, setId] = useState('24h');
-  const limits = useApi(['analytics-limits', zone.id], () => loadLimits(zone.id));
-  const ranges = RANGES.filter((r) => fits(r, limits.data));
-  const range = ranges.find((r) => r.id === id) ?? ranges[0] ?? RANGES[0];
-  const query = useApi(['analytics', zone.id, range.id], () => load(zone.id, range), { keep: true });
+function ByDay({ zone, days: length }: { zone: Zone; days: number }) {
+  const query = useApi(['zone-days', zone.id, length], () => loadDays(zone.id, length), { keep: true });
   return (
-    <div className="stack">
-      <div className="row wrap">
-        <Segmented label="Time range" value={range.id} onChange={setId} options={ranges.map((r) => [r.id, r.label])} />
-        <span className="muted small">{range.hourly ? 'Hourly, your local time' : 'Daily, UTC'}</span>
-      </div>
-      <Async query={query} bare needs="Analytics Read">
-        {(groups) => (groups.length ? <Traffic groups={groups} hourly={groups[0].dimensions.slot.includes('T')} /> : <Card><Empty title="No traffic in this period">Cloudflare only counts requests to proxied DNS records.</Empty></Card>)}
-      </Async>
-    </div>
-  );
-}
-
-function Traffic({ groups, hourly }: { groups: Group[]; hourly: boolean }) {
-  const unit = hourly ? 'hour' : 'day';
-  const labels = groups.map(({ dimensions: { slot } }) => hourly
-    ? new Date(slot).toLocaleString(undefined, { weekday: groups.length > 24 ? 'short' : undefined, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
-    : new Date(`${slot}T00:00:00Z`).toLocaleDateString(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' }));
-  const series = (f: (g: Group) => number) => groups.map(f);
-  const total = (f: (sum: Sum) => number) => groups.reduce((n, g) => n + f(g.sum), 0);
-  const requests = total((s) => s.requests);
-  const cached = total((s) => s.cachedRequests);
-  const data = total((s) => s.bytes);
-  const cachedData = total((s) => s.cachedBytes);
-  const visitors = series((g) => g.uniq.uniques);
-  const peak = visitors.indexOf(Math.max(...visitors));
-  return (
-    <div className="stack">
-      <div className="figures">
-        <Figure icon={Globe} label="Requests" value={num(requests)} pill={`${percent(cached, requests)} cached`} note={<><b>{num(cached)}</b> did not reach your server</>}>
-          <Share part={cached} whole={requests} />
-          <Facts items={[['From cache', num(cached)], ['Not cached', num(requests - cached)], [`Average ${unit}`, num(Math.round(requests / groups.length))]]} />
-        </Figure>
-        <Figure icon={Database} label="Data served" value={bytes(data)} pill={`${percent(cachedData, data)} cached`} note={<><b>{bytes(cachedData)}</b> did not come from your server</>}>
-          <Share part={cachedData} whole={data} />
-          <Facts items={[['From cache', bytes(cachedData)], ['Not cached', bytes(data - cachedData)], ['Average request', requests ? bytes(data / requests) : dash]]} />
-        </Figure>
-        {/* Unique counts of separate periods overlap, so they are never added up. */}
-        <Figure icon={Eye} label={hourly ? 'Visitors in the busiest hour' : 'Visitors on the busiest day'} value={num(visitors[peak])} pill={labels[peak]} note={<><b>{num(visitors.at(-1))}</b> so far {hourly ? 'this hour' : 'today'}</>}>
-          <div className="inset">
-            <Facts items={[['Page views', num(total((s) => s.pageViews))], ['Threats', num(total((s) => s.threats))], ['Over HTTPS', percent(total((s) => s.encryptedRequests), requests)]]} />
+    <Async query={query} bare needs={NEED} rows={8}>
+      {(days) => {
+        if (!days.length) return <Card><Empty title="No traffic in this period">Cloudflare only counts requests to proxied DNS records.</Empty></Card>;
+        const labels = days.map((d) => new Date(`${d.dimensions.date}T00:00:00Z`).toLocaleDateString(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' })), series = (f: (d: Day) => number) => days.map(f), total = (f: (sum: Sum) => number) => days.reduce((n, d) => n + f(d.sum), 0);
+        const requests = total((s) => s.requests), cached = total((s) => s.cachedRequests), visitors = series((d) => d.uniq.uniques), most = visitors.indexOf(Math.max(...visitors));
+        return (
+          <div className="stack">
+            <div className="tiles">
+              <Tile label="Requests" value={num(requests)} note={`${percent(cached, requests)} came from the cache`} />
+              <Tile label="Data sent" value={bytes(total((s) => s.bytes))} />
+              <Tile label="Page views" value={num(total((s) => s.pageViews))} />
+              {/* The same people come on several days, so the days cannot be added up. */}
+              <Tile label="Visitors on the busiest day" value={num(visitors[most])} note={labels[most]} />
+            </div>
+            <LineChart title="Requests" labels={labels} series={[{ name: 'All', values: series((d) => d.sum.requests) }, { name: 'From the cache', values: series((d) => d.sum.cachedRequests) }]} height={230} />
+            <LineChart title="Visitors per day" labels={labels} series={[{ name: 'Visitors', values: visitors }]} />
+            <div className="bar-lists">
+              <BarList title="Requests by country" empty="Nothing was counted." items={ranking(days, (s) => s.countryMap, (c) => placeName(c.clientCountryName), (c) => c.requests)} />
+              <BarList title="Requests by status code" empty="Nothing was counted." items={ranking(days, (s) => s.responseStatusMap, (s) => statusName(s.edgeResponseStatus), (s) => s.requests)} />
+              <BarList title="Requests by content type" empty="Nothing was counted." items={ranking(days, (s) => s.contentTypeMap, (c) => contentName(c.edgeResponseContentTypeName), (c) => c.requests)} />
+              <BarList title="Page views by browser" empty="Nothing was counted." items={ranking(days, (s) => s.browserMap, (b) => browserName(b.uaBrowserFamily), (b) => b.pageViews)} />
+            </div>
+            <p className="small muted">Each point is one day in UTC. For more than 30 days, Cloudflare only keeps totals by day, so they cannot be filtered.</p>
           </div>
-        </Figure>
-      </div>
-      <LineChart title="Requests" labels={labels} series={[{ name: 'All', values: series((g) => g.sum.requests) }, { name: 'Cached', values: series((g) => g.sum.cachedRequests) }]} height={230} />
-      <div className="grid two">
-        <LineChart title="Data served" labels={labels} format={bytes} series={[{ name: 'Data', values: series((g) => g.sum.bytes) }]} />
-        <LineChart title={`Unique visitors per ${unit}`} labels={labels} series={[{ name: 'Visitors', values: visitors }]} />
-      </div>
-      <div className="bar-lists">
-        <BarList title="Requests by country" empty="No location data." items={top(groups, (s) => s.countryMap, (c) => country(c.clientCountryName), (c) => c.requests)} />
-        <BarList title="Requests by status code" empty="No status data." items={top(groups, (s) => s.responseStatusMap, (s) => `${s.edgeResponseStatus} ${STATUS[s.edgeResponseStatus] ?? ''}`.trim(), (s) => s.requests)} />
-        <BarList title="Requests by content type" empty="No content data." items={top(groups, (s) => s.contentTypeMap, (c) => CONTENT[c.edgeResponseContentTypeName] ?? (c.edgeResponseContentTypeName || 'Unknown'), (c) => c.requests)} />
-        <BarList title="Page views by browser" empty="No browser data." items={top(groups, (s) => s.browserMap, (b) => b.uaBrowserFamily.replace(/([a-z])([A-Z])/g, '$1 $2') || 'Unknown', (b) => b.pageViews)} />
-      </div>
-    </div>
+        );
+      }}
+    </Async>
   );
 }
-
-function Figure({ icon: Icon, label, value, pill, note, children }: { icon: LucideIcon; label: string; value: string; pill: string; note: ReactNode; children: ReactNode }) {
-  return (
-    <section className="card figure">
-      <h2><span className="chip-icon"><Icon size={14} /></span>{label}</h2>
-      <div className="row wrap"><span className="big">{value}</span><span className="delta">{pill}</span></div>
-      <p className="muted small">{note}</p>
-      <div className="rest">{children}</div>
-    </section>
-  );
-}
-
-/** How much of a total came from the cache. Its values are printed below it. */
-function Share({ part, whole }: { part: number; whole: number }) {
-  const width = whole ? (part / whole) * 100 : 0;
-  return (
-    <div className="share" role="img" aria-label={`${percent(part, whole)} from cache`}>
-      <div className="track"><i style={{ width: `${width}%` }} /><s /></div>
-      <div className="scale" aria-hidden="true">{[0, 25, 50, 75, 100].map((n) => <span key={n}>{n}%</span>)}</div>
-    </div>
-  );
-}
-
-const Facts = ({ items }: { items: [string, string][] }) => <dl className="facts">{items.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>;

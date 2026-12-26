@@ -1,0 +1,31 @@
+/* Figures of a domain. */
+/* Four in a row, or two by two. */
+.zf-four > .trends { grid-template-columns: repeat(auto-fit, minmax(max(225px, 22%), 1fr)); }
+@media (max-width: 1180px) { .zf-four > .trends { grid-template-columns: repeat(auto-fit, minmax(40%, 1fr)); } }
+.zf-pair { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(min(390px, 100%), 1fr)); align-items: start; }
+.zf-title { font-size: 16px; }
+.zf-lead { padding: 0 20px 12px; color: var(--ink-2); font-size: 13px; }
+.zf-ray input { width: 210px; min-height: 34px; border-radius: 99px; font-size: 13px; }
+.zf-ray { gap: 6px; }
+.zf-broken { color: var(--warn-ink); }
+.zf-single td { white-space: nowrap; }
+.zf-crawlers select { min-height: 32px; }
+
+/* Overview of a domain. */
+.zf-fine { display: flex; align-items: center; gap: 8px; color: var(--ink-2); }
+.zf-fine svg { flex: none; }
+.zf-fine svg:not(.spin) { color: var(--good); }
+.zf-issues { margin: 0; padding: 0 20px 10px; list-style: none; }
+.zf-issues li { display: flex; align-items: center; gap: 12px; padding: 11px 0; }
+.zf-issues li + li { border-top: 1px solid var(--line); }
+.zf-issues svg { flex: none; }
+.zf-issues li > svg { color: var(--warn); }
+.zf-issues li[data-bad] > svg { color: var(--bad); }
+.zf-issues strong { font-weight: 500; }
+.zf-issues p { color: var(--ink-2); font-size: 13px; }
+.zf-facts dd .row { flex-wrap: nowrap; }
+.zf-copy { gap: 4px; margin: -4px 0; }
+
+/* Encryption of the visitors' connections. */
+.zf-tls { margin-top: 3px; font-size: 12.5px; }
+.zf-links { display: flex; flex-wrap: wrap; gap: 2px 12px; margin-top: 2px; }

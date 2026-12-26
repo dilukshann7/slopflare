@@ -6,17 +6,20 @@ import { useAccount, useAccounts } from '../lib/account';
 import { bridge, call, CfError, copy, get, useAction, useApi } from '../lib/api';
 import { dash, dateTime } from '../lib/format';
 import { leave } from '../lib/leave';
-import { go } from '../lib/route';
+import { go, useRoute } from '../lib/route';
 import type { Zone } from '../lib/types';
 import { ask, Async, Badge, Button, Card, CopyButton, Dialog, Empty, Field, Page, Switch, Tabs } from '../ui/kit';
 import { toast } from '../ui/toast';
 import { Zaraz } from './zaraz';
 import { Analytics } from './zone-analytics';
+import { AttackMode } from './zone-attack';
 import { ApiShield } from './api-shield';
 import { DnsTab } from './zone-dns-parts';
 import { EmailTab } from './email-domain';
 import { BlockedContent, useRegionNames } from './hostname-parts';
 import { LogsTab } from './logpush';
+import { ZONE_ITEMS } from './zone-items';
+import { Overview } from './zone-overview';
 import { Parts } from './zone-parts';
 import { Rules } from './zone-rules';
 import { Security } from './zone-security';
@@ -26,7 +29,8 @@ import { Ssl } from './zone-ssl';
 import './zone.css';
 
 const TABS: [string, string][] = [
-  ['analytics', 'Traffic'],
+  ['overview', 'Overview'],
+  ['analytics', 'Analytics'],
   ['dns', 'DNS'],
   ['ssl', 'SSL/TLS'],
   ['security', 'Security'],
@@ -48,9 +52,9 @@ interface ZoneDetails extends Zone {
 }
 
 export function ZonePage({ zoneId, tab: place, sub }: { zoneId: string; tab?: string; sub?: string }) {
-  const tab = place ?? 'analytics';
+  const tab = place ?? 'overview';
   const zone = useApi(['zone', zoneId], () => get<ZoneDetails>(`/zones/${zoneId}`));
-  const [settings, setSettings] = useState(false);
+  const [settings, setSettings] = useState(false), [, , , , item, itemTab] = useRoute(), Item = item ? ZONE_ITEMS[`${tab}/${sub}`] : undefined;
   const open = (part: string) => go('zones', zoneId, tab, part);
   const name = zone.data?.name;
   const back = { label: 'Domains', onClick: () => go('zones') };
@@ -67,6 +71,7 @@ export function ZonePage({ zoneId, tab: place, sub }: { zoneId: string; tab?: st
     toast.ok(`Changed to the account ${owner!.name}`);
   }, [known]);
   if (elsewhere) return <Page title={name} back={back}>{!known && <Card><Empty title="This domain belongs to another account">{name} is in the account {owner.name}, which your API token does not list.</Empty></Card>}</Page>;
+  if (Item && zone.data) return <Item key={item} zone={zone.data} id={item} tab={itemTab} />;
   return (
     <Page
       title={name ?? '\u00a0'}
@@ -97,7 +102,8 @@ export function ZonePage({ zoneId, tab: place, sub }: { zoneId: string; tab?: st
               : tab === 'hostnames' ? <Hostnames zone={data} part={sub} onPart={open} />
               : tab === 'zaraz' ? <Zaraz zone={data} part={sub} onPart={open} />
               : tab === 'logs' ? <LogsTab zone={data} part={sub} onPart={open} />
-              : <Analytics zone={data} />}
+              : tab === 'analytics' ? <Analytics zone={data} part={sub} onPart={open} />
+              : <Overview zone={data} onSettings={() => setSettings(true)} />}
             {settings && <DomainSettings zone={data} onClose={() => setSettings(false)} />}
           </div>
         )}
@@ -156,36 +162,6 @@ function Activation({ zone }: { zone: ZoneDetails }) {
 }
 
 /* ---------- Domain settings ---------- */
-
-/** Cloudflare's own default. Only an old setup can have another level. */
-const DEFAULT_LEVEL = 'medium';
-const levelKey = (zone: Zone) => `security-level:${zone.id}`;
-
-function AttackMode({ zone }: { zone: Zone }) {
-  const query = useSetting(zone, 'security_level');
-  const level = query.data?.value;
-  const save = useAction((value: string) => call({ method: 'PATCH', path: `/zones/${zone.id}/settings/security_level`, body: { value } }), {
-    success: (value) => (value === 'under_attack' ? 'Under attack mode turned on' : 'Under attack mode turned off'),
-    refresh: [['setting', zone.id, 'security_level']], needs: 'Zone Settings' });
-  const on = (save.isPending ? save.variables : level) === 'under_attack';
-  const change = async (next: boolean) => {
-    if (!next) return save.mutate(localStorage.getItem(levelKey(zone)) ?? DEFAULT_LEVEL);
-    if (!(await ask({ title: `Turn on under attack mode for ${zone.name}?`, body: 'Every visitor sees a check before your site opens. Apps and services that use your site without a browser, such as an API, stop working.', action: 'Turn on under attack mode' }))) return;
-    // Cloudflare does not remember the earlier level.
-    if (typeof level === 'string') localStorage.setItem(levelKey(zone), level);
-    save.mutate('under_attack');
-  };
-  return (
-    <div className="setting">
-      <div className="grow">
-        <h3>Under attack mode</h3>
-        <p>Checks every visitor before your site opens. Only for the time of an attack.</p>
-        {query.error && <p style={{ color: 'var(--bad-ink)' }}>{query.error.denied ? 'Your API token cannot read this setting.' : query.error.message}</p>}
-      </div>
-      <Switch label="Under attack mode" checked={on} disabled={!query.data || query.data.editable === false || save.isPending} onChange={change} />
-    </div>
-  );
-}
 
 function DomainSettings({ zone, onClose }: { zone: ZoneDetails; onClose: () => void }) {
   const client = useQueryClient();

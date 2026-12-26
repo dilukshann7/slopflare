@@ -1,13 +1,12 @@
 // Domain pages without Security and Rules: settings, cache, certificates, DNS, email routing and traffic.
-const HOUR = 3_600_000;
-const DAY = 24 * HOUR;
+const DAY = 86_400_000;
 const wave = (i, base, seed) => Math.round(base * (1 + 0.45 * Math.sin((i + seed) / 3.8) + 0.18 * Math.sin((i * seed) / 1.7)));
 
 const DEFAULTS = {
   tls_1_3: 'on', tls_client_auth: 'off', ssl_automatic_mode: 'custom', security_header: { strict_transport_security: { enabled: false, max_age: 0, include_subdomains: false, preload: false, nosniff: true } },
   speed_brain: 'on', early_hints: 'off', fonts: 'off', brotli: 'on', polish: 'lossless', webp: 'on', avif: 'off', server_side_exclude: 'on', http2: 'on', h2_prioritization: 'off', opportunistic_onion: 'on',
   max_upload: 100, origin_max_http_version: '2', ip_geolocation: 'on', pseudo_ipv4: 'off', response_buffering: 'off', true_client_ip_header: 'off', sort_query_string_for_cache: 'off',
-  transformations: 'off', challenge_ttl: 1800,
+  transformations: 'off', challenge_ttl: 1800, replace_insecure_js: 'on',
 };
 const ENTERPRISE = ['response_buffering', 'true_client_ip_header', 'sort_query_string_for_cache'];
 const PRO = ['polish', 'webp', 'avif', 'h2_prioritization'];
@@ -151,25 +150,19 @@ export function graphql(query, variables, db) {
       return { zoneTag, days: z === 3 ? [] : Array.from({ length: 7 }, (_, i) => ({ dimensions: { date: day(6 - i) }, sum: { requests: wave(i * 3, 42_000 / (z + 1) ** 3, z + 2) } })) };
     }) } };
   }
-  if (query.includes('ZoneRetention')) {
-    const limit = (days) => ({ enabled: true, maxDuration: days * 86_400, notOlderThan: days * 86_400, maxPageSize: 10_000 });
-    return { viewer: { zones: [{ settings: { hourly: limit(3), daily: limit(365) } }] } };
-  }
-  if (!query.includes('ZoneTraffic')) return undefined;
+  if (!query.includes('ZoneTrafficDaily')) return undefined;
   if (db.zones.findIndex((z) => z.id === variables.zone) === 3) return { viewer: { zones: [{ groups: [] }] } };
-  const hourly = query.includes('httpRequests1hGroups');
   const count = Number(query.match(/limit: (\d+)/)[1]);
   const share = (total, key, value, list) => list.map(([name, part]) => ({ [key]: name, [value]: Math.round(total * part) }));
-  // The third hour is missing, as Cloudflare leaves out hours without requests.
+  // The third day is missing, as Cloudflare leaves out days without requests.
   return { viewer: { zones: [{ groups: Array.from({ length: count }, (_, i) => {
-    const requests = wave(i, hourly ? 5200 : 96_000, 2), pageViews = Math.round(requests / 9);
-    const slot = hourly ? new Date(Math.floor(Date.now() / HOUR - (count - 1 - i)) * HOUR).toISOString().replace('.000', '') : day(count - 1 - i);
-    return { dimensions: { slot }, uniq: { uniques: Math.round(requests / 14) }, sum: {
-      requests, cachedRequests: Math.round(requests * 0.68), encryptedRequests: Math.round(requests * 0.97), bytes: requests * 31_000, cachedBytes: requests * 24_000, threats: i % 6, pageViews,
+    const requests = wave(i, 96_000, 2), pageViews = Math.round(requests / 9);
+    return { dimensions: { date: day(count - 1 - i) }, uniq: { uniques: Math.round(requests / 14) }, sum: {
+      requests, cachedRequests: Math.round(requests * 0.68), bytes: requests * 31_000, threats: i % 6, pageViews,
       countryMap: share(requests, 'clientCountryName', 'requests', [['LK', 0.34], ['IN', 0.22], ['US', 0.2], ['DE', 0.1], ['GB', 0.08], ['T1', 0.03], ['XX', 0.03]]),
       responseStatusMap: share(requests, 'edgeResponseStatus', 'requests', [[200, 0.82], [304, 0.09], [404, 0.05], [301, 0.03], [522, 0.01]]),
       contentTypeMap: share(requests, 'edgeResponseContentTypeName', 'requests', [['html', 0.21], ['js', 0.24], ['css', 0.12], ['png', 0.18], ['webp', 0.14], ['json', 0.08], ['empty', 0.03]]),
       browserMap: share(pageViews, 'uaBrowserFamily', 'pageViews', [['Chrome', 0.48], ['ChromeMobile', 0.21], ['MobileSafari', 0.17], ['Firefox', 0.08], ['Edge', 0.06]]),
     } };
-  }).filter((_, i) => !hourly || i !== 2) }] } };
+  }).filter((_, i) => i !== 2) }] } };
 }
