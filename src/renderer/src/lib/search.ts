@@ -7,6 +7,10 @@ export interface Entry {
   to: string[];
   /** Other words that find it. */
   words?: string;
+  /** For an item without a page of its own: its row in the list at that address. */
+  row?: { list: string; id: string };
+  /** It has the name of a domain, and the domain itself is meant more often. */
+  later?: true;
 }
 
 /** Part of every domain: a tab, a part of one, or something to do there. */
@@ -56,7 +60,7 @@ export function search(text: string, entries: Entry[], domains: Domain[], places
   const found: { entry: Entry; score: number }[] = [];
   for (const entry of entries) {
     const score = rate(words, entry.label.toLowerCase(), `${entry.detail ?? ''} ${entry.words ?? ''}`.toLowerCase());
-    if (score !== null) found.push({ entry, score });
+    if (score !== null) found.push({ entry, score: entry.later ? score + 0.5 : score });
   }
 
   // For every word: how well it fits each place. A place that no word fits only shows up for a domain that is named.
@@ -98,7 +102,7 @@ function grouped(entries: Entry[]): Entry[] {
   const groups = new Map<string, Entry[]>();
   const seen = new Set<string>();
   for (const entry of entries) {
-    const id = `${entry.group} ${entry.to.join('/')} ${entry.label}`;
+    const id = `${entry.group} ${placeOf(entry)} ${entry.label}`;
     const list = groups.get(entry.group) ?? [];
     if (list.length >= PER_GROUP || seen.has(id)) continue;
     seen.add(id);
@@ -119,7 +123,27 @@ export function recent(account: string): Entry[] {
   }
 }
 
-export function remember(account: string, { label, detail, to }: Entry) {
-  const list = [{ label, detail, to }, ...recent(account).filter((e) => e.to.join('/') !== to.join('/'))];
+const placeOf = ({ to, row }: Entry) => [...to, row?.id].join('/');
+export function remember(account: string, { label, detail, to, row }: Entry) {
+  const one: Omit<Entry, 'group'> = { label, detail, to, ...(row && { row }) };
+  const list = [one, ...recent(account).filter((e) => placeOf(e) !== placeOf(one as Entry))];
   localStorage.setItem(key(account), JSON.stringify(list.slice(0, MAX_RECENT)));
+}
+
+/* ---------- Records of a domain ---------- */
+
+/**
+ * What to look for among the DNS records, and in which domain: a name below one of the domains, or other words beside its name.
+ * Null if no domain is named.
+ */
+export function recordSearch(text: string, domains: Domain[]): { zone: Domain; words: string; /** A name was typed, so it can hardly mean anything else. */ sure: boolean } | null {
+  const words = text.toLowerCase().split(/\s+/).filter(Boolean);
+  // The longest name fits best: a part of a domain can be a domain of its own.
+  const known = [...domains].sort((a, b) => b.name.length - a.name.length);
+  for (const zone of known) {
+    const name = zone.name.toLowerCase(), below = words.find((w) => w.endsWith(`.${name}`));
+    if (below) return { zone, words: below, sure: true };
+    if (words.includes(name) && words.length > 1) return { zone, words: words.filter((w) => w !== name).join(' '), sure: false };
+  }
+  return null;
 }
