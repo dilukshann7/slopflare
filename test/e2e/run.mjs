@@ -9,6 +9,7 @@ import { TOKEN } from '../mock/server.mjs';
 import { account } from './account.mjs';
 import { open, shots } from './app.mjs';
 import { background } from './background.mjs';
+import { controls } from './controls.mjs';
 import { gateway } from './gateway.mjs';
 import { insight } from './insight.mjs';
 import { logins } from './logins.mjs';
@@ -29,6 +30,7 @@ const scenarios = {
   updates,
   logins,
   background,
+  controls,
 
   async connect(open) {
     const ui = await open({ connect: false });

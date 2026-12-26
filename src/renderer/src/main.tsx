@@ -10,6 +10,7 @@ import { CfError } from './lib/api';
 import { watchFocus } from './lib/focus';
 import { movePages } from './lib/motion';
 import { watchTheme } from './lib/theme';
+import { watchHints } from './ui/hints';
 import { ConfirmHost } from './ui/kit';
 import { SettingsHost } from './ui/settings';
 import { Toaster } from './ui/toast';
@@ -39,6 +40,7 @@ focusManager.setEventListener((check) => {
 
 watchTheme();
 watchFocus();
+watchHints();
 movePages();
 
 createRoot(document.getElementById('root')!).render(
