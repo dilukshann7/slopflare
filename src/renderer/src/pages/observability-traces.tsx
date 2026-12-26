@@ -126,11 +126,11 @@ export function TracePage({ id }: { id: string }) {
 const FIRST = 300;
 
 /** Every step as a bar on one axis. A step inside another one stands below it, further to the right. */
-export function Waterfall({ steps, ms }: { steps: Step[]; ms: number }) {
+export function Waterfall({ steps, ms, kinds: names = STEP_KINDS, note = 'Steps that only compute can show 0 ms, because the clock of a Worker stands still while its code runs.' }: { steps: Step[]; ms: number; /** What the colours stand for. */ kinds?: typeof STEP_KINDS; note?: string }) {
   const [closed, setClosed] = useState(new Set<string>()), [open, setOpen] = useState<string>(), [all, setAll] = useState(false);
   const shown = openSteps(steps, closed), rows = all ? shown : shown.slice(0, FIRST), scale = ms || 1;
-  const kinds = STEP_KINDS.filter(([kind]) => steps.some((s) => s.kind === kind));
-  const colorOf = (s: Step) => (s.failed ? 'var(--bad)' : STEP_KINDS.find(([kind]) => kind === s.kind)![2]);
+  const kinds = names.filter(([kind]) => steps.some((s) => s.kind === kind));
+  const colorOf = (s: Step) => (s.failed ? 'var(--bad)' : names.find(([kind]) => kind === s.kind)![2]);
   const toggle = (id: string) => setClosed((old) => { const next = new Set(old); if (!next.delete(id)) next.add(id); return next; });
   return (
     <div className="ob-fall">
@@ -157,7 +157,7 @@ export function Waterfall({ steps, ms }: { steps: Step[]; ms: number }) {
         </div>
       ))}
       {shown.length > rows.length && <div className="row"><Button onClick={() => setAll(true)}>Show all {num(shown.length)} steps</Button></div>}
-      <p className="muted small">Steps that only compute can show 0 ms, because the clock of a Worker stands still while its code runs.</p>
+      <p className="muted small">{note}</p>
     </div>
   );
 }

@@ -1,0 +1,25 @@
+/* Agents: what was said in a run. */
+.ag-pad { padding: 10px 20px; }
+.ag-private { display: flex; align-items: flex-start; gap: 7px; }
+.ag-private svg { flex: none; margin-top: 3px; }
+.ag-talk { display: flex; flex-direction: column; gap: 14px; margin: 0; padding: 4px 20px 20px; list-style: none; }
+.ag-talk li { display: flex; flex-direction: column; align-items: flex-start; gap: 5px; max-width: min(760px, 88%); }
+.ag-talk li > span { padding: 0 4px; color: var(--ink-2); font-size: 12.5px; }
+.ag-talk li > div { display: flex; flex-direction: column; gap: 8px; max-width: 100%; padding: 11px 15px; border-radius: 16px; background: var(--raised); }
+.ag-talk li[data-role='person'] { align-self: flex-end; align-items: flex-end; }
+.ag-talk li[data-role='person'] > div { background: var(--accent-soft); }
+.ag-talk li[data-role='instructions'] { max-width: 100%; }
+.ag-talk p { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.ag-tools { display: flex; flex-direction: column; padding: 0 20px 14px; }
+.ag-tools > .ag-fold { padding: 9px 0; border-bottom: 1px solid var(--line); }
+.ag-tools > .ag-fold:last-child { border-bottom: 0; }
+.ag-fold { min-width: 0; max-width: 100%; }
+.ag-fold summary { display: flex; align-items: center; gap: 7px; cursor: pointer; list-style: none; }
+.ag-fold summary svg { flex: none; color: var(--ink-3); transition: transform 0.18s var(--ease); }
+.ag-fold[open] summary svg { transform: rotate(90deg); }
+.ag-fold b { font-weight: 500; overflow-wrap: anywhere; }
+.ag-fold h4 { margin: 10px 0 4px; color: var(--ink-2); font-size: 12.5px; font-weight: 400; }
+.ag-fold pre { max-height: 340px; margin-top: 8px; padding: 12px 14px; overflow: auto; border-radius: 12px; background: var(--raised); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.ag-talk li > div pre { background: var(--panel); }
+.ag-fold > p { margin-top: 8px; overflow-wrap: anywhere; }
+.ag-ms { margin-left: auto; font-size: 12.5px; }
