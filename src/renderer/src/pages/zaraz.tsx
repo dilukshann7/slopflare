@@ -3,7 +3,9 @@ import { useState } from 'react';
 import { countOf, hasSecrets, type Change, type Doc } from '../lib/zaraz';
 import type { Zone } from '../lib/types';
 import { ask, Async, Button, CopyButton, Dialog, Field, FormError, Segmented } from '../ui/kit';
+import { GoogleTag } from './zaraz-google';
 import { Versions } from './zaraz-history';
+import { Monitoring } from './zaraz-monitoring';
 import { ConsentPart, SettingsPart } from './zaraz-options';
 import { Tools } from './zaraz-tools';
 import { Triggers, Variables } from './zaraz-triggers';
@@ -11,7 +13,7 @@ import { dashboard, READS, useBusy, useDiscard, useDraft, usePublish, useSetup, 
 import './zaraz.css';
 import './zone.css';
 
-const PARTS: [string, string][] = [['tools', 'Tools'], ['triggers', 'Triggers'], ['variables', 'Variables'], ['consent', 'Consent'], ['settings', 'Settings'], ['history', 'History']];
+const PARTS: [string, string][] = [['tools', 'Tools'], ['monitoring', 'Monitoring'], ['triggers', 'Triggers'], ['variables', 'Variables'], ['consent', 'Consent'], ['settings', 'Settings'], ['history', 'History'], ['google-tag', 'Google tag gateway']];
 
 export interface PartProps {
   zone: Zone;
@@ -24,7 +26,7 @@ export function Zaraz({ zone, part, onPart }: { zone: Zone; part?: string; onPar
   return (
     <>
       <Segmented label="Show" value={current} onChange={onPart} options={PARTS} />
-      <Async query={query} bare needs={READS}>
+      {current === 'google-tag' ? <GoogleTag zone={zone} /> : <Async query={query} bare needs={READS}>
         {(setup) => {
           const props = { zone, setup };
           return (
@@ -35,6 +37,7 @@ export function Zaraz({ zone, part, onPart }: { zone: Zone; part?: string; onPar
                 : current === 'consent' ? <ConsentPart {...props} />
                 : current === 'settings' ? <SettingsPart {...props} />
                 : current === 'history' ? <Versions {...props} />
+                : current === 'monitoring' ? <Monitoring {...props} />
                 : <Tools {...props} />}
               <p className="muted small zaraz-foot">
                 Zaraz runs on Cloudflare, so tools slow your pages down less. Every account gets 1,000,000 events a month for free, and one page view is one event. After that, all tools stop until the next month, unless you have the paid plan. <button type="button" className="link go" onClick={() => dashboard(zone, 'monitoring')}>See your usage</button>
@@ -42,7 +45,7 @@ export function Zaraz({ zone, part, onPart }: { zone: Zone; part?: string; onPar
             </div>
           );
         }}
-      </Async>
+      </Async>}
     </>
   );
 }

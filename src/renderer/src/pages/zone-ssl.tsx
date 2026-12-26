@@ -7,11 +7,14 @@ import { changedSince, type Row } from '../lib/resource';
 import type { Zone } from '../lib/types';
 import { ask, Async, Button, Card, Dialog, Field, Switch } from '../ui/kit';
 import { CertificateAlerts } from './ct-alerts';
+import { AdvancedTls } from './ssl-advanced';
 import { Parts, type PartProps } from './zone-parts';
 import { SettingRow, SettingsGate, useSaveSetting, useSetting, type Setting, type SettingDef } from './zone-settings';
+import { TlsRefused, TlsVersions } from './zone-tls';
+import './zone-figures.css';
 
 export function Ssl(props: PartProps) {
-  return <Parts {...props} list={ZONE.ssl} custom={[{ id: 'encryption', title: 'Encryption', show: () => <Encryption zone={props.zone} /> }]} />;
+  return <Parts {...props} list={ZONE.ssl} custom={[{ id: 'encryption', title: 'Encryption', show: () => <Encryption zone={props.zone} /> }, { id: 'advanced', title: 'Advanced', show: () => <AdvancedTls zone={props.zone} /> }]} />;
 }
 
 function Encryption({ zone }: { zone: Zone }) {
@@ -22,14 +25,17 @@ function Encryption({ zone }: { zone: Zone }) {
         <Mode zone={zone} />
         <div className="zone-columns">
           <Card title="Visitors’ connections">
-            {VISITORS.map((def) => <SettingRow key={def.id} zone={zone} def={def} />)}
+            {VISITORS.map((def) => <SettingRow key={def.id} zone={zone} def={def}>{(s) => def.id === 'min_tls_version' && <TlsRefused zone={zone} minimum={String(s.value)} />}</SettingRow>)}
             <Hsts zone={zone} />
           </Card>
-          <Card title="Certificates">
-            <Universal zone={zone} />
-            <CertificateAlerts zone={zone} />
-            <SettingRow zone={zone} def={ORIGIN_PULLS} blocked={mode === 'off' || mode === 'flexible' ? 'Has no effect in this encryption mode. It needs Full or Full (strict).' : undefined} />
-          </Card>
+          <div className="stack">
+            <Card title="Certificates">
+              <Universal zone={zone} />
+              <CertificateAlerts zone={zone} />
+              <SettingRow zone={zone} def={ORIGIN_PULLS} blocked={mode === 'off' || mode === 'flexible' ? 'Has no effect in this encryption mode. It needs Full or Full (strict).' : undefined} />
+            </Card>
+            <TlsVersions zone={zone} />
+          </div>
         </div>
       </div>
     </SettingsGate>
