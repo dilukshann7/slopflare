@@ -5,6 +5,7 @@ import { useAccount } from '../lib/account';
 import { call, get, getAll, useApi } from '../lib/api';
 import type { MeshNode } from '../lib/mesh';
 import { ago } from '../lib/format';
+import { zoneItemAt } from '../lib/motion';
 import { aboutPin, arrange, KIND, move, nameNow, placeOf, usePins, without, type Pin } from '../lib/pins';
 import type { Bucket, D1Database, KvNamespace, PagesProject, Tunnel, WorkerScript, Zone } from '../lib/types';
 import { openPin } from '../lib/wanted';
@@ -36,7 +37,7 @@ export const KINDS: Record<string, Kind> = {
   mesh: kind((a) => ['mesh', a], (a) => getAll<MeshNode>(`/accounts/${a}/warp_connector`, { is_deleted: false }, 100), (n) => ({ ...n, now: n.status })),
 };
 /** Only the thing itself is looked up. A row on its page has a name of its own. */
-const kindOf = ({ to, row }: Pin): Kind | undefined => (row || to.length < 2 ? undefined : KINDS[to[0]]);
+const kindOf = ({ to, row }: Pin): Kind | undefined => (row || to.length < 2 || zoneItemAt(to) ? undefined : KINDS[to[0]]);
 
 /** What the user pinned, and where they were last. */
 export function QuickCard() {

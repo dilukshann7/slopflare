@@ -3,13 +3,16 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent, type PointerEve
 import { useAccount } from '../lib/account';
 import { bridge, graphql, useApi, type CfError } from '../lib/api';
 import { axisNum, bytes, dash, niceMax, num, percent } from '../lib/format';
-import { add, busiest, change, changeText, ruler, type Day, type Period } from '../lib/home';
+import { add, busiest, change, changeText, lasting, ruler, type Day, type Period } from '../lib/home';
 import { go } from '../lib/route';
 import type { WorkerScript } from '../lib/types';
 import { IconButton, StaleNote } from '../ui/kit';
 
-export const dayLabel = (date: string) => new Date(`${date}T00:00:00Z`).toLocaleDateString(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' });
-const span = (dates: string[]) => `${dayLabel(dates[0])} to ${dayLabel(dates.at(-1)!)}`;
+/** A day of UTC, or an hour in local time. */
+export const dayLabel = (slot: string) => (slot.includes('T') ? new Date(slot).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }) : new Date(`${slot}T00:00:00Z`).toLocaleDateString(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' }));
+export const span = (slots: string[]) => `${dayLabel(slots[0])} to ${dayLabel(slots.at(-1)!)}`;
+/** What the last point is called, which is not over yet. */
+const running = ({ hourly }: Period) => (hourly ? 'This hour so far' : 'Today so far');
 
 /** Undefined while it loads, and null if Cloudflare does not have it any more. */
 export type Before<T> = T | null | undefined;
@@ -19,17 +22,20 @@ export interface Traffic {
   days: Day[];
   before: Before<Day[]>;
   today: Day;
+  /** Somebody who visits two of the domains counts once. */
+  joint: boolean;
 }
 
 /* ---------- Shared parts ---------- */
 
-export function Frame({ icon: Icon, name, average, wide, children }: { icon: LucideIcon; name: string; average?: string; wide?: boolean; children: ReactNode }) {
+export function Frame({ icon: Icon, name, average, hourly, wide, end, children }: { icon: LucideIcon; name: string; average?: string; /** The average is one of an hour. */ hourly?: boolean; wide?: boolean; /** In place of the average. */ end?: ReactNode; children: ReactNode }) {
   return (
     <section className={`card home-card ${wide ? 'wide' : ''}`} aria-label={name}>
       <div className="home-head">
         <span className="chip-icon"><Icon size={14} /></span>
         <h2>{name}</h2>
-        {average && <span className="avg">Avg <b>{average}</b> a day</span>}
+        {average && <span className="avg">Avg <b>{average}</b> {hourly ? 'an hour' : 'a day'}</span>}
+        {end}
       </div>
       {children}
     </section>
@@ -40,20 +46,19 @@ export function Waiting() {
   return <div className="loading" role="status" aria-label="Loading">{[46, 72, 100, 100, 64].map((width, i) => <i key={i} style={{ width: `${width}%` }} />)}</div>;
 }
 
-function Change({ percent: value, title }: { percent: number | null; title?: string }) {
+export function Change({ percent: value, title }: { percent: number | null; title?: string }) {
   if (value === null) return null;
   const Arrow = value < 0 ? ArrowDown : ArrowUp;
   return <span className="delta" title={title}>{value !== 0 && <><Arrow size={12} aria-hidden /><span className="sr">{value < 0 ? 'Down' : 'Up'}</span></>}{changeText(value)}</span>;
 }
 
 /** The large figure of a card, its change, and one sentence on what it is compared with. */
-function Headline({ value, before, format, dates }: { value: number; before: Before<number>; format: (n: number) => string; dates: Period }) {
-  const length = dates.days.length;
+export function Headline({ value, before, format, dates }: { value: number; before: Before<number>; format: (n: number) => string; dates: Period }) {
   return (
     <div className="home-lead">
       <div className="row"><span className="big">{format(value)}</span><Change percent={change(value, before ?? undefined)} title={`Compared with ${span(dates.before)}`} /></div>
       <p>
-        {before === undefined ? '\u00a0' : before === null ? `From ${span(dates.days)}` : before === 0 ? `Nothing in the ${length} days before` : <>{value === before ? 'The same as' : value > before ? 'Up from' : 'Down from'} <b>{format(before)}</b> in the {length} days before</>}
+        {before === undefined ? '\u00a0' : before === null ? `From ${span(dates.days)}` : before === 0 ? `Nothing in the ${lasting(dates)} before` : <>{value === before ? 'The same as' : value > before ? 'Up from' : 'Down from'} <b>{format(before)}</b> in the {lasting(dates)} before</>}
       </p>
     </div>
   );
@@ -103,7 +108,7 @@ function Pin({ x, width, tone = '', children }: { x: number; width: number; tone
 
 /* ---------- Requests ---------- */
 
-export function RequestsCard({ dates, days, before }: Traffic) {
+export function RequestsCard({ dates, days, before, joint }: Traffic) {
   const [ref, width] = useWidth();
   const sum = add(days);
   const { end, ticks } = ruler(sum.requests);
@@ -112,7 +117,7 @@ export function RequestsCard({ dates, days, before }: Traffic) {
   const part = parts[marker.at];
   const x = (n: number) => Math.round((n / end) * width);
   return (
-    <Frame icon={MousePointerClick} name="Requests" average={num(Math.round(sum.requests / days.length))}>
+    <Frame icon={MousePointerClick} name="Requests" average={num(Math.round(sum.requests / days.length))} hourly={dates.hourly}>
       <Headline value={sum.requests} before={before && add(before).requests} format={num} dates={dates} />
       <div className="home-gauge" ref={ref}>
         <div className="track" role="img" aria-label={`${num(sum.cached)} of ${num(sum.requests)} requests came from the cache, ${percent(sum.cached, sum.requests)}. Use the arrow keys to read both parts.`} {...marker.events}>
@@ -131,7 +136,7 @@ export function RequestsCard({ dates, days, before }: Traffic) {
         ) : <p className="none">Cloudflare only counts requests to proxied DNS records.</p>}
       </div>
       <dl className="home-figures">
-        <div title="Average of the unique visitors per day. Someone who returns on another day, or visits another of your domains, counts again."><dt>Daily unique visitors</dt><dd>{num(Math.round(sum.visitors / days.length))}</dd></div>
+        <div title={`Average of the unique visitors per ${dates.hourly ? 'hour' : 'day'}. Someone who returns ${dates.hourly ? 'in another hour' : 'on another day'}${joint ? '' : ', or visits another of your domains,'} counts again.`}><dt>{dates.hourly ? 'Unique visitors an hour' : 'Daily unique visitors'}</dt><dd>{num(Math.round(sum.visitors / days.length))}</dd></div>
         <div><dt>Threats blocked</dt><dd>{num(sum.threats)}</dd></div>
         <div><dt>Page views</dt><dd>{num(sum.pageViews)}</dd></div>
       </dl>
@@ -160,10 +165,10 @@ export function BandwidthCard({ dates, days, before, today }: Traffic) {
   const y = (v: number) => base - (v / max) * (base - PLOT.top);
   const line = (values: number[], from = 0) => values.map((v, i) => `${i ? 'L' : 'M'}${x(from + i).toFixed(1)},${y(v).toFixed(1)}`).join('');
   return (
-    <Frame icon={ArrowDownUp} name="Bandwidth" average={bytes(sum / days.length)}>
+    <Frame icon={ArrowDownUp} name="Bandwidth" average={bytes(sum / days.length)} hourly={dates.hourly}>
       <Headline value={sum} before={before && add(before).bytes} format={bytes} dates={dates} />
       <div className="home-chart" ref={ref}>
-        <svg height={PLOT.height} role="img" aria-label={`Bandwidth per day, ${span(dates.days)}. Use the arrow keys to read values.`} {...marker.events}>
+        <svg height={PLOT.height} role="img" aria-label={`Bandwidth per ${dates.hourly ? 'hour' : 'day'}, ${span(dates.days)}. Use the arrow keys to read values.`} {...marker.events}>
           <defs>
             <linearGradient id={id} gradientUnits="userSpaceOnUse" x1={x(0)} x2={x(last)} y1="0" y2="0"><stop offset="0" stopColor="var(--series-2-start)" /><stop offset="0.6" stopColor="var(--series-2)" /><stop offset="1" stopColor="var(--series-2-strong)" /></linearGradient>
           </defs>
@@ -178,13 +183,13 @@ export function BandwidthCard({ dates, days, before, today }: Traffic) {
           <circle cx={x(at)} cy={y(now[at])} r={4.5} fill="var(--series-2-strong)" stroke="var(--panel)" strokeWidth={2} />
         </svg>
         <Pin x={x(at)} width={width} tone="purple">
-          <span>{at > last ? 'Today so far' : dayLabel(dates.days[at])} <b>{bytes(now[at])}</b></span>
+          <span>{at > last ? running(dates) : dayLabel(dates.days[at])} <b>{bytes(now[at])}</b></span>
           {then && at <= last && change(now[at], then[at]) !== null && <em>{now[at] < then[at] ? '\u2212' : '+'}{changeText(change(now[at], then[at])!)}</em>}
         </Pin>
         <div className="ends">
           <span>{dayLabel(dates.days[0])}</span>
           {then && at <= last && <span className="then"><i /> {dayLabel(dates.before[at])} <b>{bytes(then[at])}</b></span>}
-          <span>Today</span>
+          <span>{dates.hourly ? 'Now' : 'Today'}</span>
         </div>
       </div>
     </Frame>
@@ -209,18 +214,18 @@ const sumRuns = (days: Runs[]) => days.reduce((sum, d) => ({ requests: sum.reque
 
 /** All days up to `until`. The median covers the full days only. */
 async function loadRuns(account: string, days: string[], until: string): Promise<{ byDate: Map<string, Runs>; cpu?: number }> {
-  const end = (date: string) => `${date}T23:59:59Z`;
-  const data = await graphql<{ viewer: { accounts: { days: { dimensions: { date: string }; sum: Runs }[]; total: { quantiles: { cpuTimeP50: number } }[] }[] } }>(
+  const hourly = until.includes('T'), start = (slot: string) => (hourly ? slot : `${slot}T00:00:00Z`), end = (slot: string) => (hourly ? slot.replace('00:00Z', '59:59Z') : `${slot}T23:59:59Z`);
+  const data = await graphql<{ viewer: { accounts: { days: { dimensions: { slot: string }; sum: Runs }[]; total: { quantiles: { cpuTimeP50: number } }[] }[] } }>(
     `query HomeWorkers($account: string, $since: string, $full: string, $until: string) {
       viewer { accounts(filter: { accountTag: $account }) {
-        days: workersInvocationsAdaptive(limit: 100, filter: { datetime_geq: $since, datetime_leq: $until }) { dimensions { date } sum { requests errors } }
+        days: workersInvocationsAdaptive(limit: 100, filter: { datetime_geq: $since, datetime_leq: $until }) { dimensions { slot: ${hourly ? 'datetimeHour' : 'date'} } sum { requests errors } }
         total: workersInvocationsAdaptive(limit: 1, filter: { datetime_geq: $since, datetime_leq: $full }) { quantiles { cpuTimeP50 } }
       } }
     }`,
-    { account, since: `${days[0]}T00:00:00Z`, full: end(days.at(-1)!), until: end(until) },
+    { account, since: start(days[0]), full: end(days.at(-1)!), until: end(until) },
   );
   const result = data.viewer.accounts[0];
-  return { byDate: new Map(result?.days.map((d) => [d.dimensions.date, d.sum])), cpu: result?.total[0]?.quantiles.cpuTimeP50 };
+  return { byDate: new Map(result?.days.map((d) => [d.dimensions.slot, d.sum])), cpu: result?.total[0]?.quantiles.cpuTimeP50 };
 }
 
 const runsOn = (dates: string[], found: Map<string, Runs>) => dates.map((date) => found.get(date) ?? { requests: 0, errors: 0 });
@@ -241,7 +246,7 @@ export function WorkersCard({ dates: wanted, workers, domain }: { dates: Period;
   const count = workers.data?.length;
 
   return (
-    <Frame icon={Workflow} name="Workers" average={total && num(Math.round(total.requests / data!.days.length))}>
+    <Frame icon={Workflow} name="Workers" average={total && num(Math.round(total.requests / data!.days.length))} hourly={data?.dates.hourly}>
       <StaleNote query={query} bare />
       <div className={`home-workers ${query.isPlaceholderData ? 'stale' : ''}`}>
         <div className="home-runs">
@@ -250,7 +255,7 @@ export function WorkersCard({ dates: wanted, workers, domain }: { dates: Period;
             <IconButton label="Open Workers" onClick={() => go('workers')}><ArrowRight size={17} /></IconButton>
           </div>
           {data && total ? (
-            count === 0 && !total.requests ? <p className="muted">You have no Workers yet. Deploy one with Wrangler, and its requests appear here.</p> : <Bars traffic={data} before={query.isPlaceholderData ? undefined : earlier.error ? null : earlier.data} />
+            count === 0 && !total.requests ? <p className="muted">You have no Workers yet. Deploy one with Wrangler, and its requests appear here.</p> : <Bars dates={data.dates} name="Requests to Workers" values={data.days.map((d) => d.requests)} last={data.today.requests}><Headline value={total.requests} before={query.isPlaceholderData ? undefined : earlier.error ? null : earlier.data} format={num} dates={data.dates} /></Bars>
           ) : query.error ? (
             <div className="muted">
               <p>{query.error.denied ? <>Your API token cannot read this. Add the permission <b>Account Analytics Read</b> to it in Cloudflare.</> : query.error.message}</p>
@@ -272,25 +277,26 @@ export function WorkersCard({ dates: wanted, workers, domain }: { dates: Period;
   );
 }
 
-function Bars({ traffic: { dates, days, today }, before }: { traffic: WorkerTraffic; before: Before<number> }) {
+/** One bar for each day or hour, beside the figure that they add up to. The largest ones are marked. */
+export function Bars({ dates, name, values, last, tone = '', children }: { dates: Period; name: string; values: number[]; /** What belongs to the time that is not over yet. */ last: number; tone?: string; children: ReactNode }) {
   const [ref, width] = useWidth();
-  const all = [...days, today];
-  const best = busiest(days.map((d) => d.requests));
+  const all = [...values, last];
+  const best = busiest(values);
   const top = [...best][0];
-  const max = Math.max(1, ...all.map((d) => d.requests));
-  const marker = useMarker(all.length, days.length - 1, (x, w) => Math.floor((x / w) * all.length));
+  const max = Math.max(1, ...all);
+  const marker = useMarker(all.length, values.length - 1, (x, w) => Math.floor((x / w) * all.length));
   const { at } = marker;
-  const label = (i: number) => (i < days.length ? dayLabel(dates.days[i]) : 'Today so far');
+  const label = (i: number) => (i < values.length ? dayLabel(dates.days[i]) : running(dates));
   return (
-    <div className="home-split">
-      <Headline value={sumRuns(days).requests} before={before} format={num} dates={dates} />
-      <div className="home-bars" ref={ref} role="img" aria-label={`Requests to Workers per day, ${span(dates.days)}. Use the arrow keys to read values.`} {...marker.events}>
-        {all.map((d, i) => (
-          <span key={i} className={marker.moved && i === at ? 'at' : ''}><i className={i === days.length ? 'open' : best.has(i) ? 'best' : ''} style={{ height: `${(d.requests / max) * 100}%` }} /></span>
+    <div className={`home-split ${tone}`}>
+      {children}
+      <div className="home-bars" ref={ref} role="img" aria-label={`${name} per ${dates.hourly ? 'hour' : 'day'}, ${span(dates.days)}. Use the arrow keys to read values.`} {...marker.events}>
+        {all.map((n, i) => (
+          <span key={i} className={marker.moved && i === at ? 'at' : ''}><i className={i === values.length ? 'open' : best.has(i) ? 'best' : ''} style={{ height: `${(n / max) * 100}%` }} /></span>
         ))}
-        {marker.moved && <Pin x={((at + 0.5) / all.length) * width} width={width}><span>{label(at)} <b>{num(all[at].requests)}</b></span></Pin>}
+        {marker.moved && <Pin x={((at + 0.5) / all.length) * width} width={width}><span>{label(at)} <b>{num(all[at])}</b></span></Pin>}
       </div>
-      {top !== undefined && <p className="home-key"><i /> Busiest day <b>{label(top)}</b></p>}
+      {top !== undefined && <p className="home-key"><i /> {tone ? `Most ${dates.hourly ? 'at' : 'on'}` : `Busiest ${dates.hourly ? 'hour' : 'day'}`} <b>{label(top)}</b></p>}
     </div>
   );
 }

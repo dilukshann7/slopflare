@@ -40,10 +40,12 @@ export function rangeOf(id: RangeId, now = Date.now()): Range {
   return { id, label, since: iso(start), until: iso(now - (now % 1000)), firstDay: iso(start).slice(0, 10), lastDay: iso(now).slice(0, 10), before: iso(start - span), field, step, points: Array.from({ length: span / step }, (_, i) => start + i * step) };
 }
 
+/** The points of a chart, and how long each of them is. */
+type Slots = Pick<Range, 'points' | 'step'>;
 /** What belongs to each point. Cloudflare leaves out times in which nothing happened: they are 0 for a sum, and null for everything that has no value then. */
-export function course<G>(range: Range, groups: G[], timeOf: (group: G) => string, valueOf: (group: G) => number | null | undefined, how: 'sum'): number[];
-export function course<G>(range: Range, groups: G[], timeOf: (group: G) => string, valueOf: (group: G) => number | null | undefined, how: 'max' | 'mean' | 'last'): (number | null)[];
-export function course<G>({ points, step }: Range, groups: G[], timeOf: (group: G) => string, valueOf: (group: G) => number | null | undefined, how: 'sum' | 'max' | 'mean' | 'last') {
+export function course<G>(range: Slots, groups: G[], timeOf: (group: G) => string, valueOf: (group: G) => number | null | undefined, how: 'sum'): number[];
+export function course<G>(range: Slots, groups: G[], timeOf: (group: G) => string, valueOf: (group: G) => number | null | undefined, how: 'max' | 'mean' | 'last'): (number | null)[];
+export function course<G>({ points, step }: Slots, groups: G[], timeOf: (group: G) => string, valueOf: (group: G) => number | null | undefined, how: 'sum' | 'max' | 'mean' | 'last') {
   const found = points.map(() => [] as [t: number, value: number][]);
   for (const group of groups) {
     const text = timeOf(group), t = Date.parse(text.length === 10 ? `${text}T00:00:00Z` : text), value = valueOf(group);
