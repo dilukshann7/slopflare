@@ -42,8 +42,8 @@ describe('dns', () => {
 });
 
 describe('sql', () => {
-  it.each(['SELECT 1', ' select * from t;', 'EXPLAIN DELETE FROM t', 'PRAGMA table_info(t)', "SELECT 'x; DROP TABLE t'", '-- DROP TABLE t\nSELECT 1', 'WITH a AS (SELECT 1) SELECT * FROM a', 'SELECT "update" FROM t', ''])('reads: %s', (sql) => expect(changesData(sql)).toBe(false));
-  it.each(['DROP TABLE t', 'SELECT 1; delete from t', 'WITH a AS (SELECT 1) DELETE FROM t', 'PRAGMA foreign_keys = OFF', '/* hi */ UPDATE t SET a=1', 'INSERT INTO t VALUES (1)', 'VACUUM'])('changes: %s', (sql) => expect(changesData(sql)).toBe(true));
+  it.each(['SELECT 1', ' select * from t;', 'EXPLAIN DELETE FROM t', 'PRAGMA table_info(t)', "SELECT 'x; DROP TABLE t'", '-- DROP TABLE t\nSELECT 1', 'WITH a AS (SELECT 1) SELECT * FROM a', 'SELECT "update" FROM t', '', 'PRAGMA table_list', 'pragma main.quick_check;', 'PRAGMA foreign_keys'])('reads: %s', (sql) => expect(changesData(sql)).toBe(false));
+  it.each(['DROP TABLE t', 'SELECT 1; delete from t', 'WITH a AS (SELECT 1) DELETE FROM t', 'PRAGMA foreign_keys = OFF', '/* hi */ UPDATE t SET a=1', 'INSERT INTO t VALUES (1)', 'VACUUM', 'PRAGMA optimize', 'pragma main.optimize;', 'PRAGMA incremental_vacuum', 'PRAGMA foreign_keys(0)'])('changes: %s', (sql) => expect(changesData(sql)).toBe(true));
   it('quotes identifiers', () => expect(quoteIdent('a"b')).toBe('"a""b"'));
 });
 

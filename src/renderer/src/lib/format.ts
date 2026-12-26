@@ -7,6 +7,8 @@ export function num(n: number | null | undefined): string {
   if (n === null || n === undefined || !Number.isFinite(n)) return dash;
   return Math.abs(n) < 10_000 ? plain.format(n) : compact.format(n);
 }
+/** A number with its word. */
+export const plural = (n: number, one: string, many = `${one}s`) => `${num(n)} ${n === 1 ? one : many}`;
 
 export function bytes(n: number | null | undefined): string {
   if (n === null || n === undefined || !Number.isFinite(n)) return dash;
