@@ -9,7 +9,7 @@ import { ANALYTICS, compares, delta, deltaNote, figures, today } from '../lib/da
 import { ago, bytes, dash, dateTime, num } from '../lib/format';
 import { leave } from '../lib/leave';
 import { countOf, inUnit, LIMITS, producerName, readTime, timeText, UNITS, wayOf, type Operations, type Queue, type Way } from '../lib/queues';
-import { course, pct, pointNames, pointNote, rangeOf, share, type Range, type RangeId } from '../lib/ranges';
+import { average, course, finest, pct, pointNames, pointNote, rangeOf, share, type Range, type RangeId } from '../lib/ranges';
 import { createBody, type Row } from '../lib/resource';
 import { go } from '../lib/route';
 import { Figures, RangePicker, Tile, useRange } from '../ui/figures';
@@ -175,23 +175,23 @@ function Metrics({ id, range }: { id: string; range: RangeId }) {
     <Async query={query} bare needs={ANALYTICS} rows={8}>
       {({ range, backlog, delayed, slots, totals, before, consumers }) => {
         if (!totals.length && !backlog.length) return <Card><Empty title="Nothing went through this queue">There were no messages in this period. Cloudflare writes down figures only while messages are sent or received.</Empty></Card>;
-        const points = pointNames(range), slotOf = (g: { dimensions: { slot?: string } }) => g.dimensions.slot!;
+        const points = pointNames(range), each = finest(range), slotOf = (g: { dimensions: { slot?: string } }) => g.dimensions.slot!;
         const count = (way: Way) => course(range, slots.filter((g) => wayOf(g) === way), slotOf, (g) => g.count, 'sum');
         const reads = slots.filter((g) => wayOf(g) === 'read'), read = totals.find((g) => wayOf(g) === 'read')?.avg;
         const sent = countOf(totals, 'in'), done = countOf(totals, 'done'), moved = countOf(totals, 'moved'), lost = countOf(totals, 'lost'), bad = moved + lost;
-        const waiting = course(range, backlog, slotOf, (g) => g.avg.messages, 'max'), late = course(range, delayed, slotOf, (g) => g.avg.messages, 'max'), busy = course(range, consumers, slotOf, (g) => g.avg.concurrency, 'mean');
+        const waiting = course(range, backlog, slotOf, (g) => g.avg.messages, 'max'), late = course(range, delayed, slotOf, (g) => g.avg.messages, 'max'), busy = course(each, consumers, slotOf, (g) => g.avg.concurrency, 'last');
         const operations = totals.reduce((n, g) => n + (g.sum?.billableOperations ?? 0), 0), moving = totals.reduce((n, g) => n + (g.sum?.bytes ?? 0), 0);
         return (
           <div className="stack st-six">
             <Trends>
               <Trend title="Waiting messages" icon={Layers} value={num(peak(waiting))} note="Most at the same time" points={points} lines={[{ name: 'Waiting', values: waiting }, ...(late.some((n) => n) ? [{ name: 'Delayed on purpose', values: late }] : [])]} />
               <Trend title="Messages in and out" icon={ArrowDownUp} value={num(sent)} delta={delta(range, sent, before.length ? countOf(before, 'in') : undefined)} note={`Sent to the queue. ${num(done)} were handled${compares(range) ? `. ${deltaNote(range)}` : ''}`} points={points} lines={[{ name: 'Sent', values: count('in') }, { name: 'Handled', values: count('done') }]} />
-              <Trend title="Time until delivery" icon={Hourglass} value={stretch(read?.lagTime)} note={read ? 'On average, from sending to a consumer' : 'Nothing was delivered'} format={stretch} points={points} lines={[{ name: 'Time until delivery', values: course(range, reads, slotOf, (g) => g.avg?.lagTime, 'mean') }]} />
-              <Trend title="Retries" icon={RotateCw} value={fine(read?.retryCount)} note={read ? 'On average for each delivery. 0 means the first try worked' : 'Nothing was delivered'} format={fine} points={points} lines={[{ name: 'Retries', values: course(range, reads, slotOf, (g) => g.avg?.retryCount, 'mean') }]} />
+              <Trend title="Time until delivery" icon={Hourglass} value={stretch(read?.lagTime)} note={read ? 'On average, from sending to a consumer' : 'Nothing was delivered'} format={stretch} points={points} lines={[{ name: 'Time until delivery', values: average(range, reads, slotOf, (g) => g.avg?.lagTime, (g) => g.count) }]} />
+              <Trend title="Retries" icon={RotateCw} value={fine(read?.retryCount)} note={read ? 'On average for each delivery. 0 means the first try worked' : 'Nothing was delivered'} format={fine} points={points} lines={[{ name: 'Retries', values: average(range, reads, slotOf, (g) => g.avg?.retryCount, (g) => g.count) }]} />
               <Trend title="Not handled" icon={TriangleAlert} value={num(bad)} note={bad ? `${pct(share(bad, bad + done))} of all messages that left the queue` : 'No message failed for good'} bars points={points} lines={[{ name: 'Moved to the queue for failed messages', values: count('moved'), color: 'var(--series-3)' }, { name: 'Deleted', values: count('lost'), color: 'var(--series-2)' }]} />
-              <Trend title="Consumers at the same time" icon={Users} value={fine(peak(busy))} note={consumers.length ? 'Most in this period. Cloudflare adds more when messages pile up' : 'No Worker was receiving messages'} format={fine} points={points} lines={[{ name: 'Consumers', values: busy }]} />
+              <Trend title="Consumers at the same time" icon={Users} value={fine(peak(busy))} note={consumers.length ? 'Most in this period. Cloudflare adds more when messages pile up' : 'No Worker was receiving messages'} format={fine} points={pointNames(each)} lines={[{ name: 'Consumers', values: busy }]} />
             </Trends>
-            <Remarks>{pointNote(range)} The figures are estimates from samples. Without any messages there are none, so a quiet queue has gaps. {operations > 0 && `${num(operations)} operations count for the bill in this period, with ${bytes(moving)} sent, read and deleted.`}</Remarks>
+            <Remarks>{pointNote(range, true)} The figures are estimates from samples. Without any messages there are none, so a quiet queue has gaps. {operations > 0 && `${num(operations)} operations count for the bill in this period, with ${bytes(moving)} sent, read and deleted.`}</Remarks>
           </div>
         );
       }}

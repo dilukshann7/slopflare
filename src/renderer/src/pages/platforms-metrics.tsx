@@ -4,7 +4,7 @@ import { useApi } from '../lib/api';
 import { ANALYTICS, compares, delta, deltaNote, figures } from '../lib/data-metrics';
 import { num } from '../lib/format';
 import { took } from '../lib/observability';
-import { course, pct, pointNames, pointNote, rangeOf, share, type Range, type RangeId } from '../lib/ranges';
+import { course, finest, pct, pointNames, pointNote, rangeOf, share, type Range, type RangeId } from '../lib/ranges';
 import { go } from '../lib/route';
 import { OUTCOMES } from '../lib/pages-settings';
 import { BarList } from '../ui/chart';
@@ -47,15 +47,15 @@ export function PlatformMetrics({ namespace, worker, range: id }: { namespace: s
     <Async query={query} bare rows={8} needs={ANALYTICS}>
       {({ range, slots, all: [all], before, codes, states, workers = [] }) => {
         if (!all?.sum.requests) return <Card><Empty title={worker ? 'Nobody used this Worker' : 'Nobody used these Workers'}>There were no requests in this period. New ones appear some minutes after they happened.</Empty></Card>;
-        const points = pointNames(range), at = (s: { dimensions: { slot: string } }) => s.dimensions.slot, { requests, errors } = all.sum, was = before?.[0]?.sum, line = (value: (q: Times['quantiles']) => number) => course(range, slots, at, (s) => value(s.quantiles), 'mean'), q = all.quantiles;
+        const points = pointNames(range), each = finest(range), names = pointNames(each), at = (s: { dimensions: { slot: string } }) => s.dimensions.slot, { requests, errors } = all.sum, was = before?.[0]?.sum, line = (value: (q: Times['quantiles']) => number) => course(each, slots, at, (s) => value(s.quantiles), 'last'), q = all.quantiles;
         const good = course(range, slots, at, (s) => s.sum.requests - s.sum.errors, 'sum'), bad = course(range, slots, at, (s) => s.sum.errors, 'sum');
         return (
           <div className="stack">
             <Trends>
               <Trend title="Requests" icon={Activity} value={num(requests)} delta={delta(range, requests, was?.requests)} note={deltaNote(range)} bars points={points} lines={[{ name: 'Successful', values: good }, { name: 'Failed', values: bad }]} />
               <Trend title="Failed" icon={TriangleAlert} value={pct(share(errors, requests))} note={`${num(errors)} requests`} format={pct} points={points} lines={[{ name: 'Failed', values: good.map((n, i) => share(bad[i], n + bad[i])), color: 'var(--series-2)' }]} />
-              <Trend title="CPU time" icon={Cpu} value={us(q.cpuTimeP50)} note={`Median. The slowest 1% took ${us(q.cpuTimeP99)} or more`} format={us} points={points} lines={[{ name: 'Median', values: line((x) => x.cpuTimeP50) }, { name: 'Slowest 1%', values: line((x) => x.cpuTimeP99) }]} />
-              <Trend title="Total time" icon={Timer} value={us(q.wallTimeP50)} note={`Median, with waiting. The slowest 1% took ${us(q.wallTimeP99)} or more`} format={us} points={points} lines={[{ name: 'Median', values: line((x) => x.wallTimeP50) }, { name: 'Slowest 1%', values: line((x) => x.wallTimeP99) }]} />
+              <Trend title="CPU time" icon={Cpu} value={us(q.cpuTimeP50)} note={`Median. The slowest 1% took ${us(q.cpuTimeP99)} or more`} format={us} points={names} lines={[{ name: 'Median', values: line((x) => x.cpuTimeP50) }, { name: 'Slowest 1%', values: line((x) => x.cpuTimeP99) }]} />
+              <Trend title="Total time" icon={Timer} value={us(q.wallTimeP50)} note={`Median, with waiting. The slowest 1% took ${us(q.wallTimeP99)} or more`} format={us} points={names} lines={[{ name: 'Median', values: line((x) => x.wallTimeP50) }, { name: 'Slowest 1%', values: line((x) => x.wallTimeP99) }]} />
             </Trends>
             {!worker && (
               <Card title="Most used Workers">
@@ -70,7 +70,7 @@ export function PlatformMetrics({ namespace, worker, range: id }: { namespace: s
               <BarList title="How requests ended" items={states.map((s) => ({ id: s.dimensions.status, label: stateName(s.dimensions.status), value: s.sum.requests }))} empty="Nothing ran in this period." />
               <BarList title="Status codes" items={codes.map((c) => ({ label: c.dimensions.httpResponseStatus ? String(c.dimensions.httpResponseStatus) : 'No web answer', value: c.sum.requests }))} empty="Nothing ran in this period." />
             </div>
-            <Remarks>{pointNote(range)} The figures are estimates from samples, and are there also for Workers that keep no logs.</Remarks>
+            <Remarks>{pointNote(range, true)} The figures are estimates from samples, and are there also for Workers that keep no logs.</Remarks>
           </div>
         );
       }}

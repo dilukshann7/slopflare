@@ -23,7 +23,7 @@ export interface Range {
   /** For filters of datasets by day: `date_geq` and `date_leq`. */
   firstDay: string;
   lastDay: string;
-  /** Start of the same time before, for a comparison. Its end is `since`. */
+  /** Start of the time before, for a comparison. It ends at `since`, and is as long as the time until now, so that a running hour is not compared with a full one. */
   before: string;
   /** Dimension to group by. A dataset without it needs `date` or a range of its own. */
   field: Field;
@@ -35,28 +35,42 @@ export interface Range {
 /** The last point is still running. The longest range has whole days in UTC, as Cloudflare counts them. */
 export function rangeOf(id: RangeId, now = Date.now()): Range {
   const { label, span, step, unit, field } = KINDS[id];
-  const start = Math.floor(now / unit) * unit + unit - span;
+  const start = Math.floor(now / unit) * unit + unit - span, end = now - (now % 1000);
   const iso = (t: number) => new Date(t).toISOString().replace('.000Z', 'Z');
-  return { id, label, since: iso(start), until: iso(now - (now % 1000)), firstDay: iso(start).slice(0, 10), lastDay: iso(now).slice(0, 10), before: iso(start - span), field, step, points: Array.from({ length: span / step }, (_, i) => start + i * step) };
+  return { id, label, since: iso(start), until: iso(end), firstDay: iso(start).slice(0, 10), lastDay: iso(now).slice(0, 10), before: iso(start - (end - start)), field, step, points: Array.from({ length: span / step }, (_, i) => start + i * step) };
+}
+
+/**
+ * With a point for each group that Cloudflare answers with. Medians, percentiles and averages of several hours
+ * cannot be put together into one, so their charts are finer than those of figures that add up.
+ */
+export function finest(range: Range): Range {
+  const { span, unit } = KINDS[range.id];
+  return unit === range.step ? range : { ...range, step: unit, points: Array.from({ length: span / unit }, (_, i) => range.points[0] + i * unit) };
 }
 
 /** The points of a chart, and how long each of them is. */
 type Slots = Pick<Range, 'points' | 'step'>;
 /** What belongs to each point. Cloudflare leaves out times in which nothing happened: they are 0 for a sum, and null for everything that has no value then. */
 export function course<G>(range: Slots, groups: G[], timeOf: (group: G) => string, valueOf: (group: G) => number | null | undefined, how: 'sum'): number[];
-export function course<G>(range: Slots, groups: G[], timeOf: (group: G) => string, valueOf: (group: G) => number | null | undefined, how: 'max' | 'mean' | 'last'): (number | null)[];
-export function course<G>({ points, step }: Slots, groups: G[], timeOf: (group: G) => string, valueOf: (group: G) => number | null | undefined, how: 'sum' | 'max' | 'mean' | 'last') {
+export function course<G>(range: Slots, groups: G[], timeOf: (group: G) => string, valueOf: (group: G) => number | null | undefined, how: 'max' | 'last'): (number | null)[];
+export function course<G>({ points, step }: Slots, groups: G[], timeOf: (group: G) => string, valueOf: (group: G) => number | null | undefined, how: 'sum' | 'max' | 'last') {
   const found = points.map(() => [] as [t: number, value: number][]);
   for (const group of groups) {
     const text = timeOf(group), t = Date.parse(text.length === 10 ? `${text}T00:00:00Z` : text), value = valueOf(group);
     if (typeof value === 'number' && Number.isFinite(value)) found[Math.floor((t - points[0]) / step)]?.push([t, value]);
   }
   return found.map((values) => {
-    const sum = values.reduce((n, [, v]) => n + v, 0);
-    if (how === 'sum') return sum;
+    if (how === 'sum') return values.reduce((n, [, v]) => n + v, 0);
     if (!values.length) return null;
-    return how === 'mean' ? sum / values.length : how === 'max' ? Math.max(...values.map(([, v]) => v)) : values.reduce((a, b) => (b[0] >= a[0] ? b : a))[1];
+    return how === 'max' ? Math.max(...values.map(([, v]) => v)) : values.reduce((a, b) => (b[0] >= a[0] ? b : a))[1];
   });
+}
+
+/** The average at each point, where a group counts as much as there is in it. */
+export function average<G>(range: Slots, groups: G[], timeOf: (group: G) => string, valueOf: (group: G) => number | null | undefined, weightOf: (group: G) => number): (number | null)[] {
+  const known = groups.filter((g) => Number.isFinite(valueOf(g) ?? NaN)), sums = course(range, known, timeOf, (g) => valueOf(g)! * weightOf(g), 'sum'), weights = course(range, known, timeOf, weightOf, 'sum');
+  return sums.map((n, i) => (weights[i] ? n / weights[i] : null));
 }
 
 /** What stands below the points of a chart. Days are those of UTC, everything shorter is local time. */
@@ -65,8 +79,8 @@ export function pointNames({ id, points }: Range): string[] {
   if (id === '30d') return points.map((t) => new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' }));
   return points.map((t) => (id === '1h' || id === '24h' ? clock(t) : `${new Date(t).toLocaleDateString(undefined, { weekday: 'short' })} ${clock(t)}`));
 }
-/** What one point stands for, as a note below the charts. */
-export const pointNote = ({ id, step }: Range) => (id === '30d' ? 'Each point is one day in UTC.' : `Each point is ${step === HOUR / 12 ? '5 minutes' : step === HOUR ? 'one hour' : `${step / HOUR} hours`}, in your local time.`) + ' The latest minutes can still be missing.';
+/** What one point stands for, as a note below the charts. `finer`: some of them are made with `finest`. */
+export const pointNote = ({ id, step }: Range, finer = false) => (id === '30d' ? 'Each point is one day in UTC.' : `Each point is ${step === HOUR / 12 ? '5 minutes' : step === HOUR ? 'one hour' : `${step / HOUR} hours${finer ? ', or one hour for medians and averages' : ''}`}, in your local time.`) + ' The latest minutes can still be missing.';
 
 /** One course for each of the largest groups, and one for all others together. */
 export function split<G>(range: Range, groups: G[], timeOf: (group: G) => string, nameOf: (group: G) => string, valueOf: (group: G) => number, most = 4): { name: string; values: number[] }[] {

@@ -6,7 +6,7 @@ import { bridge, call, enc, get, useAction, useApi } from '../lib/api';
 import { ANALYTICS, bits, figures, ms } from '../lib/data-metrics';
 import { ago, dash, dateTime, num } from '../lib/format';
 import { leave } from '../lib/leave';
-import { course, pct, pointNames, pointNote, rangeOf, type Range, type RangeId } from '../lib/ranges';
+import { course, finest, pct, pointNames, pointNote, rangeOf, type Range, type RangeId } from '../lib/ranges';
 import { go } from '../lib/route';
 import { addressesOf, connection, eventHelp, healthAdvice, hostOf, isError, LIVE_NAMES, liveBody, liveDraft, liveProblem, liveState, nameOf, unique, withoutKeys, type LiveDraft, type LiveInput, type LiveView, type Way } from '../lib/stream';
 import { RangePicker, useRange } from '../ui/figures';
@@ -114,7 +114,7 @@ function Health({ id, range: at }: { id: string; range: RangeId }) {
   return (
     <Async query={query} bare needs={ANALYTICS} rows={8}>
       {({ range, sum: [all], slots, seen: [seen], viewers, events }) => {
-        const points = pointNames(range), slotOf = (g: { dimensions: { slot: string } }) => g.dimensions.slot, sent = !!all?.count, mean = (of: (g: Answer['slots'][number]) => number | undefined) => course(range, slots, slotOf, of, 'mean');
+        const points = pointNames(range), each = finest(range), names = pointNames(each), slotOf = (g: { dimensions: { slot: string } }) => g.dimensions.slot, sent = !!all?.count, mean = (of: (g: Answer['slots'][number]) => number | undefined) => course(each, slots, slotOf, of, 'last');
         const advice = sent ? healthAdvice({ count: all.count, gop: all.avg.gopDuration, longest: all.max.gopDuration, ratio: all.avg.uploadDurationRatio, rate: rateOf(all.avg) }) : [];
         return (
           <div className="stack">
@@ -122,9 +122,9 @@ function Health({ id, range: at }: { id: string; range: RangeId }) {
               <>
                 {advice.length > 0 ? <div className="note-box md-warn"><Gauge size={16} /><div className="stack tight">{advice.map((a) => <p key={a}>{a}</p>)}</div></div> : <div className="note-box md-good"><Gauge size={16} /><div>This broadcast looks healthy: the keyframes come at a good pace and the upload keeps up.</div></div>}
                 <Trends>
-                  <Trend title="Bitrate" icon={Gauge} value={bits(rateOf(all.avg))} note="Cloudflare asks for 2 to 14 Mbit/s" format={bits} points={points} lines={[{ name: 'Bitrate', values: mean((g) => rateOf(g.avg)) }]} />
-                  <Trend title="Time between keyframes" icon={Timer} value={seconds(all.avg.gopDuration)} note="A flat line at 4 seconds is best. 2 to 8 seconds are fine" format={seconds} points={points} lines={[{ name: 'Time between keyframes', values: mean((g) => g.avg.gopDuration) }]} />
-                  <Trend title="Upload time" icon={Activity} value={pct(all.avg.uploadDurationRatio * 100)} note="Of the time that the video lasts. Above 100% viewers have to wait" format={pct} points={points} lines={[{ name: 'Upload time', values: mean((g) => g.avg.uploadDurationRatio * 100), color: 'var(--series-2)' }]} />
+                  <Trend title="Bitrate" icon={Gauge} value={bits(rateOf(all.avg))} note="Cloudflare asks for 2 to 14 Mbit/s" format={bits} points={names} lines={[{ name: 'Bitrate', values: mean((g) => rateOf(g.avg)) }]} />
+                  <Trend title="Time between keyframes" icon={Timer} value={seconds(all.avg.gopDuration)} note="A flat line at 4 seconds is best. 2 to 8 seconds are fine" format={seconds} points={names} lines={[{ name: 'Time between keyframes', values: mean((g) => g.avg.gopDuration) }]} />
+                  <Trend title="Upload time" icon={Activity} value={pct(all.avg.uploadDurationRatio * 100)} note="Of the time that the video lasts. Above 100% viewers have to wait" format={pct} points={names} lines={[{ name: 'Upload time', values: mean((g) => g.avg.uploadDurationRatio * 100), color: 'var(--series-2)' }]} />
                   <Trend title="Viewers" icon={Users} value={num(seen?.uniq.viewers ?? 0)} note={seen ? `Sessions in the player. They waited ${ms(seen.avg.bufferStarvationDuration)} on average` : 'No player reported to Cloudflare'} points={points} lines={[{ name: 'Viewers', values: viewersIn(range, viewers) }]} />
                 </Trends>
               </>
@@ -139,7 +139,7 @@ function Health({ id, range: at }: { id: string; range: RangeId }) {
                 </div>
               )}
             </Card>
-            <Remarks>{pointNote(range)} These are samples, and some seconds late.</Remarks>
+            <Remarks>{pointNote(range, true)} These are samples, and some seconds late.</Remarks>
           </div>
         );
       }}

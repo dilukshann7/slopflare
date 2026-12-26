@@ -3,7 +3,7 @@ import { useApi } from '../lib/api';
 import { withFilter } from '../lib/filters';
 import { num } from '../lib/format';
 import { took } from '../lib/gateway';
-import { course, pct, pointNames, pointNote, rangeOf, top } from '../lib/ranges';
+import { course, finest, pct, pointNames, pointNote, rangeOf, top } from '../lib/ranges';
 import { ascii } from '../lib/tunnel';
 import { change } from '../lib/worker';
 import { placeName, statusName } from '../lib/zone-names';
@@ -60,23 +60,23 @@ export function Performance(props: FigureProps) {
       {({ range, now, points, before, edge, edgeBefore, edgePoints, origin, originBefore, originPoints }) => {
         const all = now?.[0];
         if (!all?.count) return <NoTraffic filters={filters} onClear={() => setFilters([])} />;
-        const names = pointNames(range), timeOf = (g: { dimensions: Time }) => g.dimensions.time;
+        const names = pointNames(range), each = finest(range), hours = pointNames(each), timeOf = (g: { dimensions: Time }) => g.dimensions.time;
         // An hour with many requests counts more than a quiet one.
         const failing = (of: keyof Ratio) => { const failed = course(range, points ?? [], timeOf, (p) => p.ratio[of] * p.count, 'sum'), total = course(range, points ?? [], timeOf, (p) => p.count, 'sum'); return failed.map((n, i) => (total[i] ? (n / total[i]) * 100 : null)); };
         const quick = edge?.[0]?.quantiles, server = origin?.[0]?.count ? origin[0].quantiles : undefined;
         return (
           <div className="stack">
             <div className="zf-four"><Trends>
-              {quick && <Trend title="Time until the first byte" icon={Timer} value={took(quick.edgeTimeToFirstByteMsP50)} delta={change(quick.edgeTimeToFirstByteMsP50, edgeBefore?.[0]?.quantiles.edgeTimeToFirstByteMsP50)} note={`Slowest 5%: ${took(quick.edgeTimeToFirstByteMsP95)}, slowest 1%: ${took(quick.edgeTimeToFirstByteMsP99)}`} points={names} format={took}
-                lines={[{ name: 'Median', values: course(range, edgePoints ?? [], timeOf, (p) => p.quantiles.edgeTimeToFirstByteMsP50, 'mean') }, { name: 'Slowest 5%', values: course(range, edgePoints ?? [], timeOf, (p) => p.quantiles.edgeTimeToFirstByteMsP95, 'max') }]} />}
-              {server && <Trend title="Time of your server" icon={Server} value={took(server.originResponseDurationMsP50)} delta={change(server.originResponseDurationMsP50, originBefore?.[0]?.quantiles.originResponseDurationMsP50)} note={`Slowest 5%: ${took(server.originResponseDurationMsP95)}, slowest 1%: ${took(server.originResponseDurationMsP99)}`} points={names} format={took}
-                lines={[{ name: 'Median', values: course(range, originPoints ?? [], timeOf, (p) => p.quantiles.originResponseDurationMsP50, 'mean') }, { name: 'Slowest 5%', values: course(range, originPoints ?? [], timeOf, (p) => p.quantiles.originResponseDurationMsP95, 'max') }]} />}
+              {quick && <Trend title="Time until the first byte" icon={Timer} value={took(quick.edgeTimeToFirstByteMsP50)} delta={change(quick.edgeTimeToFirstByteMsP50, edgeBefore?.[0]?.quantiles.edgeTimeToFirstByteMsP50)} note={`Slowest 5%: ${took(quick.edgeTimeToFirstByteMsP95)}, slowest 1%: ${took(quick.edgeTimeToFirstByteMsP99)}`} points={hours} format={took}
+                lines={[{ name: 'Median', values: course(each, edgePoints ?? [], timeOf, (p) => p.quantiles.edgeTimeToFirstByteMsP50, 'last') }, { name: 'Slowest 5%', values: course(each, edgePoints ?? [], timeOf, (p) => p.quantiles.edgeTimeToFirstByteMsP95, 'last') }]} />}
+              {server && <Trend title="Time of your server" icon={Server} value={took(server.originResponseDurationMsP50)} delta={change(server.originResponseDurationMsP50, originBefore?.[0]?.quantiles.originResponseDurationMsP50)} note={`Slowest 5%: ${took(server.originResponseDurationMsP95)}, slowest 1%: ${took(server.originResponseDurationMsP99)}`} points={hours} format={took}
+                lines={[{ name: 'Median', values: course(each, originPoints ?? [], timeOf, (p) => p.quantiles.originResponseDurationMsP50, 'last') }, { name: 'Slowest 5%', values: course(each, originPoints ?? [], timeOf, (p) => p.quantiles.originResponseDurationMsP95, 'last') }]} />}
               <Trend title="Server errors" icon={Unplug} value={pct(all.ratio.status5xx * 100)} delta={change(all.ratio.status5xx, before?.[0]?.ratio.status5xx)} note={`About ${num(Math.round(all.ratio.status5xx * all.count))} requests, codes from 500`} points={names} format={(n) => pct(n)} lines={[{ name: 'Server errors', values: failing('status5xx'), color: 'var(--bad)' }]} />
               <Trend title="Refused or not found" icon={TriangleAlert} value={pct(all.ratio.status4xx * 100)} delta={change(all.ratio.status4xx, before?.[0]?.ratio.status4xx)} note={`About ${num(Math.round(all.ratio.status4xx * all.count))} requests, codes 400 to 499`} points={names} format={(n) => pct(n)} lines={[{ name: 'Refused or not found', values: failing('status4xx') }]} />
             </Trends></div>
             {(!quick || !server) && <p className="ai-quiet">{!quick ? 'Cloudflare does not tell the response times on the plan of this domain.' : 'No request went to your server in this period, or Cloudflare does not tell its times on this plan.'}</p>}
             <Slow {...props} />
-            <p className="small muted">{pointNote(range)} {SAMPLED} The large times are medians: half of the requests were faster. The time until the first byte is measured at Cloudflare, without the way to the visitor.</p>
+            <p className="small muted">{pointNote(range, true)} {SAMPLED} The large times are medians: half of the requests were faster. The time until the first byte is measured at Cloudflare, without the way to the visitor.</p>
           </div>
         );
       }}

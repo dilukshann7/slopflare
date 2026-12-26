@@ -5,7 +5,7 @@ import { bridge, useApi } from '../lib/api';
 import { ANALYTICS, deltaNote } from '../lib/data-metrics';
 import { withFilter } from '../lib/filters';
 import { num, percent } from '../lib/format';
-import { course, pointNames, pointNote, top, type Range } from '../lib/ranges';
+import { course, finest, pointNames, pointNote, top, type Range } from '../lib/ranges';
 import type { Row } from '../lib/resource';
 import { go } from '../lib/route';
 import { askView, filterFields, FIRST_VIEW, loadCulprits, loadLoads, loadSpeeds, loadVisits, milli, MOST, nameOf, pace, PERIODS, rankText, RANKS, rate, RATINGS, SETS, sharesOf, siteName, STEPS, VITALS, type Field, type Rank, type Speeds, type Sums, type View, type Vital, type VitalId } from '../lib/rum';
@@ -19,7 +19,7 @@ import { Trend, Trends } from '../ui/trend';
 import { AddSite, useSites, useView, type Change } from './web-site';
 import './web-analytics.css';
 
-const Sampled = ({ range, view }: { range: Range; view: View }) => <p className="small muted">{pointNote(range)} Cloudflare works these figures out from a sample, so they are estimates. {view.people ? 'Bots are left out.' : 'Bots are counted too.'}</p>;
+const Sampled = ({ range, view }: { range: Range; view: View }) => <p className="small muted">{pointNote(range, true)} Cloudflare works these figures out from a sample, so they are estimates. {view.people ? 'Bots are left out.' : 'Bots are counted too.'}</p>;
 const NoVisits = ({ view, site, onClear }: { view: View; site?: Row; onClear: () => void }) => (
   <Card><Empty title={view.filters.length ? 'No visit matches' : 'No visits in this period'} action={view.filters.length > 0 && <Button onClick={onClear}>Clear filters</Button>}>
     {view.filters.length ? 'Change the filters, or choose a longer period.' : site && !site.auto_install ? 'Visits are counted once the code of this site is on your pages. You find it in the settings of the site.' : 'Cloudflare adds the code by itself. Visits show up here a few minutes later.'}
@@ -63,7 +63,7 @@ function VisitFigures({ view, set, sites, site }: { view: View; set: Change; sit
             <Trends>
               <Trend title="Visits" icon={Eye} value={num(all.sum.visits)} delta={change(all.sum.visits, old?.sum.visits)} note={old ? deltaNote(range) : 'People who came from another site or directly'} bars points={names} lines={[{ name: 'Visits', values: of((p) => p.sum.visits) }]} />
               <Trend title="Page views" icon={FileText} value={num(all.count)} delta={change(all.count, old?.count)} note={all.sum.visits ? `${num(all.count / all.sum.visits)} pages per visit` : 'Every page that was opened'} bars points={names} lines={[{ name: 'Page views', values: of((p) => p.count) }]} />
-              <Trend title="Page load time" icon={Gauge} value={load === null ? '\u2013' : pace(load)} note="Half of the page views were faster" format={pace} points={names} lines={[{ name: 'Load time', values: course(range, speed, (p) => p.dimensions.time, (p) => milli(p.quantiles.pageLoadTimeP50), 'mean'), color: 'var(--series-2)' }]} />
+              <Trend title="Page load time" icon={Gauge} value={load === null ? '\u2013' : pace(load)} note="Half of the page views were faster" format={pace} points={pointNames(finest(range))} lines={[{ name: 'Load time', values: course(finest(range), speed, (p) => p.dimensions.time, (p) => milli(p.quantiles.pageLoadTimeP50), 'last'), color: 'var(--series-2)' }]} />
             </Trends>
             <Lists view={view} set={set} sites={sites} />
             <Sampled range={range} view={view} />
@@ -156,7 +156,7 @@ function VitalFigures({ view, set, site }: { view: View; set: Change; site?: Row
             <VitalCards all={all} open={open} onPick={setOpen} />
             <div className="stack tight"><h2 className="zf-title">{vital.term}</h2><p className="muted">{vital.about}</p></div>
             <div className="wa-half">
-              <Trend title={vital.label} icon={Clock} value={rating ? vital.show(value) : '\u2013'} delta={rating ? change(value, old?.quantiles[key]) : null} note={`Three out of four page views were ${vital.id === 'cls' ? 'this calm or calmer' : 'this fast or faster'}`} format={vital.show} points={names} lines={[{ name: vital.label, values: course(range, points, timeOf, (p) => (rate(vital, p.quantiles[key]) ? p.quantiles[key] : null), 'mean'), color: 'var(--series-2)' }]} />
+              <Trend title={vital.label} icon={Clock} value={rating ? vital.show(value) : '\u2013'} delta={rating ? change(value, old?.quantiles[key]) : null} note={`Three out of four page views were ${vital.id === 'cls' ? 'this calm or calmer' : 'this fast or faster'}`} format={vital.show} points={pointNames(finest(range))} lines={[{ name: vital.label, values: course(finest(range), points, timeOf, (p) => (rate(vital, p.quantiles[key]) ? p.quantiles[key] : null), 'last'), color: 'var(--series-2)' }]} />
               <Trend title="Good page views" icon={Layers2} value={percent(sharesOf(all.sum, vital.id)[0], sharesOf(all.sum, vital.id).reduce((a, b) => a + b, 0))} note={`Good is up to ${vital.limit}`} bars points={names} lines={lines} />
             </div>
             {parts.some((p) => p.value !== null) && (
@@ -217,7 +217,7 @@ function LoadFigures({ view, set, site }: { view: View; set: Change; site?: Row 
     <Async query={query} bare needs={ANALYTICS} rows={8}>
       {({ range, all: [all], before: [old], points, pages, places }) => {
         if (!all?.count) return <NoVisits view={view} site={site} onClear={() => set({ filters: [] })} />;
-        const names = pointNames(range), of = (field: string) => course(range, points, (p) => p.dimensions.time, (p) => milli(p.quantiles[field]), 'mean'), show = (n: number | undefined) => { const ms = milli(n); return ms === null ? '\u2013' : pace(ms); };
+        const each = finest(range), names = pointNames(each), of = (field: string) => course(each, points, (p) => p.dimensions.time, (p) => milli(p.quantiles[field]), 'last'), show = (n: number | undefined) => { const ms = milli(n); return ms === null ? '\u2013' : pace(ms); };
         const slow = pages.map((p) => ({ path: p.dimensions.value, views: p.count, half: milli(p.quantiles.pageLoadTimeP50), most: milli(p.quantiles.pageLoadTimeP75) })).sort((a, b) => (b.most ?? 0) - (a.most ?? 0)).slice(0, 10);
         return (
           <div className="stack">

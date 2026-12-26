@@ -6,7 +6,7 @@ import { ANALYTICS, CACHE_WORDS, compares, delta, deltaNote, figures, FREE, hitS
 import { ago, bytes, dash, dateTime, num } from '../lib/format';
 import { cacheProblem, checkOf, isMySql, limitProblem, originChange, originDraft, originProblem, tlsBody, tlsDraft, tlsProblem, usualPort, wayOf, type Hyperdrive, type OriginDraft, type TlsDraft, type Way } from '../lib/hyperdrive';
 import { leave } from '../lib/leave';
-import { course, pct, pointNames, pointNote, rangeOf, share, top, type Range, type RangeId } from '../lib/ranges';
+import { course, finest, pct, pointNames, pointNote, rangeOf, share, top, type Range, type RangeId } from '../lib/ranges';
 import type { Row } from '../lib/resource';
 import { go } from '../lib/route';
 import { BarList } from '../ui/chart';
@@ -121,11 +121,11 @@ function Metrics({ id, range, limit }: { id: string; range: RangeId; limit?: num
   return (
     <Async query={query} bare needs={ANALYTICS} rows={8}>
       {({ range, slots, times, time: [time], now: [now], before, pools }) => {
-        const points = pointNames(range), note = deltaNote(range), slotOf = (g: { dimensions: { slot: string } }) => g.dimensions.slot;
+        const points = pointNames(range), each = finest(range), note = deltaNote(range), slotOf = (g: { dimensions: { slot: string } }) => g.dimensions.slot;
         const hits = slots.filter((g) => g.dimensions.cacheStatus === 'hit'), others = slots.filter((g) => g.dimensions.cacheStatus !== 'hit'), failed = slots.filter((g) => g.dimensions.eventStatus === 'error');
         const count = (list: typeof slots) => course(range, list, slotOf, (g) => g.count, 'sum');
         const hit = count(hits), miss = count(slots.filter((g) => g.dimensions.cacheStatus === 'miss')), rate = hitShare(slots), total = count(slots), bad = count(failed);
-        const wait = (part: 'queryLatency' | 'connectionLatency') => course(range, times, slotOf, (g) => g.avg[part], 'mean');
+        const wait = (part: 'queryLatency' | 'connectionLatency') => course(each, times, slotOf, (g) => g.avg[part], 'last');
         const pool = (part: 'currentPoolSize' | 'maxPoolSize' | 'waitingClients') => course(range, pools, slotOf, (g) => g.max[part], 'max');
         const peak = (part: 'currentPoolSize' | 'waitingClients') => (pools.length ? Math.max(...pools.map((g) => g.max[part])) : undefined);
         const open = peak('currentPoolSize'), most = pools.length ? Math.max(...pools.map((g) => g.max.maxPoolSize)) : limit, waited = peak('waitingClients');
@@ -135,13 +135,13 @@ function Metrics({ id, range, limit }: { id: string; range: RangeId; limit?: num
             <Trends>
               <Trend title="Queries" icon={Activity} value={num(all(slots))} delta={delta(range, all(slots), before.length ? all(before) : undefined)} note={slots.length ? note : 'Nothing was asked in this period'} bars points={points} lines={[{ name: 'From the cache', values: hit }, { name: 'From the database', values: count(others) }]} />
               <Trend title="Answers from the cache" icon={Zap} value={pct(rate)} delta={rate !== null && before.length ? `${pct(hitShare(before))} before` : null} note="Of all queries that can be cached" format={pct} points={points} lines={[{ name: 'From the cache', values: hit.map((n, i) => share(n, n + miss[i])) }]} />
-              <Trend title="Time of a query" icon={Timer} value={ms(time?.avg.queryLatency)} note={time ? `Average in your database. A new connection takes ${ms(time.avg.connectionLatency)}` : ''} format={ms} points={points} lines={[{ name: 'Query', values: wait('queryLatency') }, { name: 'New connection', values: wait('connectionLatency') }]} />
+              <Trend title="Time of a query" icon={Timer} value={ms(time?.avg.queryLatency)} note={time ? `Average in your database. A new connection takes ${ms(time.avg.connectionLatency)}` : ''} format={ms} points={pointNames(each)} lines={[{ name: 'Query', values: wait('queryLatency') }, { name: 'New connection', values: wait('connectionLatency') }]} />
               <Trend title="Failed queries" icon={TriangleAlert} value={num(all(failed))} note={slots.length ? `${pct(share(all(failed), all(slots)))} of all queries` : ''} format={pct} points={points} lines={[{ name: 'Failed', values: bad.map((n, i) => share(n, total[i])), color: 'var(--series-2)' }]} />
               <Trend title="Connections to your database" icon={Cable} value={num(open)} note={open === undefined ? 'None in this period' : `Most at the same time. Up to ${num(most)} are allowed`} points={points} lines={[{ name: 'In use', values: pool('currentPoolSize') }, { name: 'Allowed', values: pool('maxPoolSize'), color: 'var(--series-rest)' }]} />
               <Trend title="Waiting for a connection" icon={Hourglass} value={num(waited)} note={waited ? 'Most at the same time' : waited === 0 ? 'Nobody had to wait' : 'No connections in this period'} points={points} lines={[{ name: 'Waiting', values: pool('waitingClients'), color: 'var(--series-2)' }]} />
             </Trends>
             <BarList title="Where answers came from" empty="Nothing was asked in this period." items={top(slots, (g) => CACHE_WORDS[g.dimensions.cacheStatus] ?? g.dimensions.cacheStatus, (g) => g.count)} />
-            <Remarks>{pointNote(range)} {now && `${bytes(now.sum.queryBytes)} were sent and ${bytes(now.sum.resultBytes)} came back. `}Answers from the cache count for the daily limit of Workers Free as well.</Remarks>
+            <Remarks>{pointNote(range, true)} {now && `${bytes(now.sum.queryBytes)} were sent and ${bytes(now.sum.resultBytes)} came back. `}Answers from the cache count for the daily limit of Workers Free as well.</Remarks>
           </div>
         );
       }}

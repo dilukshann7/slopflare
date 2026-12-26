@@ -4,7 +4,7 @@ import { enc, get, useApi } from '../lib/api';
 import { ANALYTICS, compares, delta, deltaNote, figures, ms } from '../lib/data-metrics';
 import { country, num } from '../lib/format';
 import { answerKind, formatName, pictureName, PRICES, statusName, type Picture } from '../lib/images';
-import { course, pct, pointNames, pointNote, rangeOf, share, split, top, type Range, type RangeId } from '../lib/ranges';
+import { average, course, pct, pointNames, pointNote, rangeOf, share, split, top, type Range, type RangeId } from '../lib/ranges';
 import { BarList } from '../ui/chart';
 import { RangePicker, useRange } from '../ui/figures';
 import { Async, Card, Empty } from '../ui/kit';
@@ -71,7 +71,7 @@ export function PictureFigures({ range: at, id }: { range: RangeId; id?: string 
             </Trends>
             <Trends>
               <Trend title="Not delivered" icon={TriangleAlert} value={num(add(bad))} note={`${pct(share(add(bad), all))} of all requests`} format={pct} points={points} lines={[{ name: 'Not delivered', values: wrong.map((n, i) => share(n, total[i])), color: 'var(--series-2)' }]} />
-              <Trend title="Time to answer" icon={Timer} value={ms(time?.avg.subrequestDurationMs)} note="Average at Cloudflare" format={ms} points={points} lines={[{ name: 'Time to answer', values: course(range, good, slotOf, (g) => g.avg.subrequestDurationMs, 'mean') }]} />
+              <Trend title="Time to answer" icon={Timer} value={ms(time?.avg.subrequestDurationMs)} note="Average at Cloudflare" format={ms} points={points} lines={[{ name: 'Time to answer', values: average(range, good, slotOf, (g) => g.avg.subrequestDurationMs, count) }]} />
             </Trends>
             <div className="md-half">
               {!id && <BarList title="Pictures" items={top(pictures, (g) => names[g.dimensions.imageId] ?? g.dimensions.imageId, count, (g) => g.dimensions.imageId)} empty="No picture was asked for." onPick={({ id: picture }) => openPicture(picture, 'metrics')} pickLabel="Open" />}

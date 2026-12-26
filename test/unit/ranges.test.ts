@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { course, pct, pointNames, rangeOf, share, split, top, total } from '../../src/renderer/src/lib/ranges';
+import { average, course, finest, pct, pointNames, rangeOf, share, split, top, total } from '../../src/renderer/src/lib/ranges';
 import { withFilter } from '../../src/renderer/src/lib/filters';
 
 const NOW = Date.parse('2026-12-25T17:42:31.500Z');
@@ -7,7 +7,7 @@ const NOW = Date.parse('2026-12-25T17:42:31.500Z');
 describe('time ranges', () => {
   it('end with the unit that is still running, and compare with as much time before', () => {
     const day = rangeOf('24h', NOW);
-    expect(day).toMatchObject({ since: '2026-12-24T18:00:00Z', until: '2026-12-25T17:42:31Z', before: '2026-12-23T18:00:00Z', field: 'datetimeHour' });
+    expect(day).toMatchObject({ since: '2026-12-24T18:00:00Z', until: '2026-12-25T17:42:31Z', before: '2026-12-23T18:17:29Z', field: 'datetimeHour' });
     expect([day.points.length, new Date(day.points.at(-1)!).toISOString()]).toEqual([24, '2026-12-25T17:00:00.000Z']);
     const month = rangeOf('30d', NOW);
     expect(month).toMatchObject({ since: '2026-11-26T00:00:00Z', firstDay: '2026-11-26', lastDay: '2026-12-25', field: 'date' });
@@ -21,9 +21,25 @@ describe('time ranges', () => {
     const sums = course(range, groups, (g) => g.t, (g) => g.value, 'sum');
     expect([sums[0], sums[1], sums.at(-1), total(sums)]).toEqual([4, 0, 7, 11]);
     expect(course(range, groups, (g) => g.t, (g) => g.value, 'max').slice(-2)).toEqual([null, 5]);
-    expect(course(range, groups, (g) => g.t, (g) => g.value, 'mean').at(-1)).toBe(3.5);
     expect(course(range, groups, (g) => g.t, (g) => g.value, 'last').at(-1)).toBe(2);
     expect(course(rangeOf('30d', NOW), [group('2026-12-25', 3), group('2026-11-26', 1)], (g) => g.t, (g) => g.value, 'sum')).toEqual([1, ...Array(28).fill(0), 3]);
+  });
+
+  it('compares with a time that is as long as the current one, also while an hour is running', () => {
+    for (const id of ['1h', '24h', '3d', '7d', '30d'] as const) for (const minutes of [0, 1, 17, 59]) {
+      const { before, since, until } = rangeOf(id, NOW + minutes * 60_000), [a, b, c] = [before, since, until].map(Date.parse);
+      expect(b - a).toBe(c - b);
+    }
+  });
+
+  it('never puts medians or averages of several hours together as if they were equally heavy', () => {
+    const range = rangeOf('7d', NOW), each = finest(range), busy = { t: '2026-12-25T16:00:00Z', ms: 10, count: 99 }, quiet = { t: '2026-12-25T17:00:00Z', ms: 4000, count: 1 };
+    expect([each.points.length, each.points[0], each.since, each.step]).toEqual([168, range.points[0], range.since, 3_600_000]);
+    expect(course(each, [quiet, busy], (g) => g.t, (g) => g.ms, 'last').slice(-3)).toEqual([null, 10, 4000]);
+    expect(average(range, [busy, quiet], (g) => g.t, (g) => g.ms, (g) => g.count).slice(-2)).toEqual([null, 49.9]);
+    expect(average(range, [busy, { ...quiet, count: 0 }], (g) => g.t, (g) => (g.count ? g.ms : null), (g) => g.count).at(-1)).toBe(10);
+    for (const id of ['1h', '24h', '30d'] as const) expect(finest(rangeOf(id, NOW)).points).toEqual(rangeOf(id, NOW).points);
+    expect(new Set(pointNames(each)).size).toBe(168);
   });
 
   it('shows the largest groups one by one, and adds up the others', () => {

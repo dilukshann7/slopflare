@@ -202,7 +202,9 @@ describe('health of a Logpush job', () => {
   it('counts an attempt that is made again neither as sent nor as lost', () => {
     expect(health.points.map((p) => outcomeOf(p.dimensions))).toEqual(['sent', 'retried', 'lost']);
     expect([sumOf(health.points, 'sent', 'records'), sumOf(health.points, 'lost', 'records'), sumOf(health.points, 'retried', 'uploads')]).toEqual([100, 25, 2]);
-    expect([courseOf(health, 'sent', 'bytes').at(-1), courseOf(health, 'sent', 'bytes')[0], paceOf(health).at(-1), paceOf(health)[0]]).toEqual([1000, 0, 1.5, null]);
+    expect([courseOf(health, 'sent', 'bytes').at(-1), courseOf(health, 'sent', 'bytes')[0], paceOf(health).course.at(-1), paceOf(health).course[0]]).toEqual([1000, 0, 1.5, null]);
+    const slow = { ...point(1, 0, 1, 1), avg: { uploadDuration: 11.5 } };
+    expect([paceOf({ ...health, points: [...health.points, slow] }).all, paceOf({ ...health, points: [] }).all]).toEqual([3.5, null]);
   });
   it('explains the codes of Cloudflare and of the destination', () => {
     expect([1102, 403, 503, 418].map((c) => codeOf(c).name)).toEqual(['No connection in time', '403 Not allowed', '503 Error at the destination', 'Status 418']);

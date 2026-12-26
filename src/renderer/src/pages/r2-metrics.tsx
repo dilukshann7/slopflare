@@ -3,7 +3,7 @@ import { useAccount } from '../lib/account';
 import { useApi } from '../lib/api';
 import { addLevels, ANALYTICS, bits, classOf, compares, delta, deltaNote, figures, level, measured, ms, readUsageName, speeds } from '../lib/data-metrics';
 import { bytes, num } from '../lib/format';
-import { course, pct, pointNames, pointNote, rangeOf, share, top, type Range, type RangeId } from '../lib/ranges';
+import { course, finest, pct, pointNames, pointNote, rangeOf, share, top, type Range, type RangeId } from '../lib/ranges';
 import { go } from '../lib/route';
 import { JURISDICTIONS, locationName } from '../lib/storage';
 import { BarList } from '../ui/chart';
@@ -86,12 +86,12 @@ export function BucketMetrics({ bucket, range }: { bucket: string; range: RangeI
   return (
     <Async query={query} bare needs={ANALYTICS} rows={8}>
       {({ range, slots, before, times, time: [time], errors, regions, objects, storage }) => {
-        const points = pointNames(range), all = sum(slots), failed = slots.filter((g) => g.dimensions.actionStatus !== 'success');
+        const points = pointNames(range), each = finest(range), all = sum(slots), failed = slots.filter((g) => g.dimensions.actionStatus !== 'success');
         const classes = [...new Set(storage.map((g) => g.dimensions.storageClass))];
         const held = (valueOf: (max: Bucket['storage'][number]['max']) => number) => classes.map((c) => level(range, storage.filter((g) => g.dimensions.storageClass === c), (g) => g.dimensions.datetimeHour, (g) => valueOf(g.max)));
         const sizes = held((m) => m.payloadSize + m.metadataSize), files = addLevels(held((m) => m.objectCount)).at(-1), uploads = addLevels(held((m) => m.uploadCount)).at(-1);
         const failures = (status: string) => course(range, failed.filter((g) => g.dimensions.actionStatus === status), (g) => g.dimensions.slot, (g) => g.sum.requests, 'sum');
-        const wait = (part: 'responseTimeMsP50' | 'responseTimeMsP99') => course(range, times, (g) => g.dimensions.slot, (g) => measured(g.quantiles[part]), 'mean');
+        const wait = (part: 'responseTimeMsP50' | 'responseTimeMsP99') => course(each, times, (g) => g.dimensions.slot, (g) => measured(g.quantiles[part]), 'last');
         const traffic = moved.data;
         return (
           <div className="stack st-six">
@@ -101,7 +101,7 @@ export function BucketMetrics({ bucket, range }: { bucket: string; range: RangeI
               {traffic
                 ? <Trend title="Downloaded and uploaded" icon={ArrowDownUp} value={bytes(total(traffic.slots, 'bytesDownload') + total(traffic.slots, 'bytesUpload'))} note={`${bytes(total(traffic.slots, 'bytesDownload'))} downloaded, ${bytes(total(traffic.slots, 'bytesUpload'))} uploaded`} format={bytes} bars points={points} lines={[{ name: 'Downloaded', values: course(range, traffic.slots, (g) => g.dimensions.slot, (g) => g.sum.bytesDownload, 'sum') }, { name: 'Uploaded', values: course(range, traffic.slots, (g) => g.dimensions.slot, (g) => g.sum.bytesUpload, 'sum') }]} />
                 : <Trend title="Downloaded and uploaded" icon={ArrowDownUp} value={'\u2013'} note={moved.error ? (refused(moved.error) ? 'Your API token may not see this' : moved.error.message) : 'Loading'} points={points} lines={[{ name: 'Downloaded', values: points.map(() => null) }]} />}
-              <Trend title="Time to answer" icon={Timer} value={ms(measured(time?.quantiles.responseTimeMsP50))} note={measured(time?.quantiles.responseTimeMsP99) === null ? 'No measurements in this period' : `Median. The slowest 1% took ${ms(time!.quantiles.responseTimeMsP99)} or more`} format={ms} points={points} lines={[{ name: 'Median', values: wait('responseTimeMsP50') }, { name: 'Slowest 1%', values: wait('responseTimeMsP99') }]} />
+              <Trend title="Time to answer" icon={Timer} value={ms(measured(time?.quantiles.responseTimeMsP50))} note={measured(time?.quantiles.responseTimeMsP99) === null ? 'No measurements in this period' : `Median. The slowest 1% took ${ms(time!.quantiles.responseTimeMsP99)} or more`} format={ms} points={pointNames(each)} lines={[{ name: 'Median', values: wait('responseTimeMsP50') }, { name: 'Slowest 1%', values: wait('responseTimeMsP99') }]} />
               <Trend title="Failed requests" icon={TriangleAlert} value={num(sum(failed))} note={all ? `${pct(share(sum(failed), all))} of all requests` : 'Nothing used this bucket in this period'} bars points={points} lines={[{ name: 'Wrong requests', values: failures('userError') }, { name: 'Errors of R2', values: failures('internalError') }]} />
             </Trends>
             <div className="st-half">
@@ -110,7 +110,7 @@ export function BucketMetrics({ bucket, range }: { bucket: string; range: RangeI
               <BarList title="Files with most requests" empty="No file was asked for in this period." items={top(objects, (g) => g.dimensions.objectName, (g) => g.sum.requests)} />
               <BarList title="Why requests failed" empty="No request failed." items={top(errors, (g) => `${g.dimensions.responseStatusCode}, ${g.dimensions.actionType}`, (g) => g.sum.requests)} />
             </div>
-            <Remarks>{pointNote(range)} Figures are estimates from samples. Downloads are free, and transfers below 100 KiB are not counted in them. Storage is measured from time to time.</Remarks>
+            <Remarks>{pointNote(range, true)} Figures are estimates from samples. Downloads are free, and transfers below 100 KiB are not counted in them. Storage is measured from time to time.</Remarks>
           </div>
         );
       }}

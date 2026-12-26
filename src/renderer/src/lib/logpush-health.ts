@@ -1,7 +1,7 @@
 /** Whether Logpush delivers, how much it sends, and how much of that is free. */
 import { compares } from './data-metrics';
 import { askAbout, askAccount, type Place } from './questions';
-import { course, rangeOf, type Range, type RangeId } from './ranges';
+import { average, course, rangeOf, type Range, type RangeId } from './ranges';
 
 /** `final` is 0 for an attempt that is tried again, and 1 for the last one of a file. */
 interface Kind { success: number; final: number }
@@ -27,8 +27,11 @@ export type Outcome = 'sent' | 'lost' | 'retried';
 export const outcomeOf = ({ success, final }: Kind): Outcome => (success ? 'sent' : final ? 'lost' : 'retried');
 export const sumOf = (list: By<Kind>[], outcome: Outcome, what: keyof Sums) => list.reduce((n, g) => (outcomeOf(g.dimensions) === outcome ? n + g.sum[what] : n), 0);
 export const courseOf = ({ range, points }: Health & { range: Range }, outcome: Outcome, what: keyof Sums) => course(range, points.filter((p) => outcomeOf(p.dimensions) === outcome), (p) => p.dimensions.time, (p) => p.sum[what], 'sum');
-/** Seconds for an upload that worked. */
-export const paceOf = ({ range, points }: Health & { range: Range }) => course(range, points.filter((p) => p.dimensions.success), (p) => p.dimensions.time, (p) => p.avg.uploadDuration, 'mean');
+/** Seconds for an upload that worked, over time and on average. */
+export function paceOf({ range, points }: Health & { range: Range }): { course: (number | null)[]; all: number | null } {
+  const good = points.filter((p) => p.dimensions.success), files = good.reduce((n, p) => n + p.sum.uploads, 0);
+  return { course: average(range, good, (p) => p.dimensions.time, (p) => p.avg.uploadDuration, (p) => p.sum.uploads), all: files ? good.reduce((n, p) => n + p.avg.uploadDuration * p.sum.uploads, 0) / files : null };
+}
 
 /** Codes that Cloudflare makes when the destination gives none, from its page about the health of Logpush. */
 const CODES: Record<number, [name: string, advice: string]> = {

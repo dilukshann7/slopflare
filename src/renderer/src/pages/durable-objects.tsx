@@ -7,7 +7,7 @@ import { gbSeconds, INCLUDED, stretch } from '../lib/compute-figures';
 import { ANALYTICS, compares, delta, deltaNote, figures, level, today } from '../lib/data-metrics';
 import { PLACES, readRef, refField, refFrom, refName, refText, type Namespace, type ObjectRef, type Place } from '../lib/durable';
 import { bytes, dash, num } from '../lib/format';
-import { course, pct, pointNames, pointNote, rangeOf, share, top, type Range, type RangeId } from '../lib/ranges';
+import { course, finest, pct, pointNames, pointNote, rangeOf, share, top, type Range, type RangeId } from '../lib/ranges';
 import type { Row } from '../lib/resource';
 import { go } from '../lib/route';
 import { BarList } from '../ui/chart';
@@ -192,10 +192,10 @@ function Metrics({ id, range, sqlite, at }: { id: string; range: RangeId; sqlite
     <Async query={query} bare needs={ANALYTICS} rows={8}>
       {({ range, calls, call: [call], before: [before], work, works: [works], stored, busy, awake }) => {
         if (!call?.sum.requests && !works && !stored.length) return <Card><Empty title={at ? 'This object did nothing in this period' : 'No object was used in this period'}>{at ? 'Choose a longer period, or check the name. Cloudflare does not say whether an object with this name exists.' : 'Figures appear here as soon as a Worker calls an object of this class.'}</Empty></Card>;
-        const points = pointNames(range), sum = call?.sum ?? { requests: 0, errors: 0 }, done = works?.sum, note = deltaNote(range);
-        const wall = (part: 'wallTimeP50' | 'wallTimeP99') => course(range, calls, slotOf, (g) => g.quantiles[part] / MICRO, 'mean');
+        const points = pointNames(range), each = finest(range), names = pointNames(each), sum = call?.sum ?? { requests: 0, errors: 0 }, done = works?.sum, note = deltaNote(range);
+        const wall = (part: 'wallTimeP50' | 'wallTimeP99') => course(each, calls, slotOf, (g) => g.quantiles[part] / MICRO, 'last');
         const add = (part: keyof Work) => course(range, work, slotOf, (g) => g.sum[part], 'sum');
-        const memory = course(range, work, slotOf, (g) => g.max.memoryUsageBytes || null, 'max'), size = level(range, stored, slotOf, (g) => g.max.storedBytes), now = size.findLast((n) => n !== null);
+        const memory = course(each, work, slotOf, (g) => g.max.memoryUsageBytes || null, 'max'), size = level(range, stored, slotOf, (g) => g.max.storedBytes), now = size.findLast((n) => n !== null);
         const [read, written]: [keyof Work, keyof Work] = sqlite ? ['rowsRead', 'rowsWritten'] : ['storageReadUnits', 'storageWriteUnits'], sockets = (done?.inboundWebsocketMsgCount ?? 0) + (done?.outboundWebsocketMsgCount ?? 0) + (works?.max.activeWebsocketConnections ?? 0);
         const label = (g: Named) => g.dimensions.name || g.dimensions.objectId, idOf = (g: Named) => g.dimensions.objectId, pick = ({ id: object = '' }: { id?: string }) => go(PAGE, LIST, id, 'metrics', object);
         return (
@@ -204,9 +204,9 @@ function Metrics({ id, range, sqlite, at }: { id: string; range: RangeId; sqlite
             {!!done?.exceededCpuErrors && <Problem>Objects used too much CPU time {num(done.exceededCpuErrors)} times and were stopped.</Problem>}
             <Trends>
               <Trend title="Requests" icon={Activity} value={num(sum.requests)} delta={delta(range, sum.requests, before?.sum.requests)} note={sum.errors ? `${num(sum.errors)} failed, ${pct(share(sum.errors, sum.requests))}` : note ?? 'None failed'} bars points={points} lines={[{ name: 'Succeeded', values: course(range, calls, slotOf, (g) => g.sum.requests - g.sum.errors, 'sum') }, { name: 'Failed', values: course(range, calls, slotOf, (g) => g.sum.errors, 'sum'), color: 'var(--series-2)' }]} />
-              <Trend title="Time of a request" icon={Timer} value={stretch(call && call.quantiles.wallTimeP50 / MICRO)} note={call ? `Half are faster. 1 in 100 takes ${stretch(call.quantiles.wallTimeP99 / MICRO)} or longer` : 'No requests'} format={stretch} points={points} lines={[{ name: 'Half are faster', values: wall('wallTimeP50') }, { name: '99 of 100 are faster', values: wall('wallTimeP99') }]} />
+              <Trend title="Time of a request" icon={Timer} value={stretch(call && call.quantiles.wallTimeP50 / MICRO)} note={call ? `Half are faster. 1 in 100 takes ${stretch(call.quantiles.wallTimeP99 / MICRO)} or longer` : 'No requests'} format={stretch} points={names} lines={[{ name: 'Half are faster', values: wall('wallTimeP50') }, { name: '99 of 100 are faster', values: wall('wallTimeP99') }]} />
               <Trend title="Time awake" icon={Hourglass} value={gbSeconds(done?.duration)} note="This is what Cloudflare bills, at 128 MB for each object" bars format={gbSeconds} points={points} lines={[{ name: 'Time awake', values: add('duration') }]} />
-              <Trend title="Memory" icon={MemoryStick} value={bytes(works?.max.memoryUsageBytes || undefined)} note="Most in this period. The limit is 128 MB, which objects of a class can share" format={bytes} points={points} lines={[{ name: 'Most', values: memory }, { name: 'Usual', values: course(range, work, slotOf, (g) => g.quantiles.memoryUsageBytesP50 || null, 'mean') }]} />
+              <Trend title="Memory" icon={MemoryStick} value={bytes(works?.max.memoryUsageBytes || undefined)} note="Most in this period. The limit is 128 MB, which objects of a class can share" format={bytes} points={names} lines={[{ name: 'Most', values: memory }, { name: 'Usual', values: course(each, work, slotOf, (g) => g.quantiles.memoryUsageBytesP50 || null, 'last') }]} />
               <Trend title={sqlite ? 'Rows' : 'Storage operations'} icon={Table2} value={num(done?.[read])} note={`${sqlite ? 'Read' : 'Read, in units of 4 kB'}. ${num(done?.[written])} were written`} points={points} lines={[{ name: 'Read', values: add(read) }, { name: 'Written', values: add(written) }]} />
               {at ? <Trend title="CPU time" icon={Cpu} value={stretch(done && done.cpuTime / MICRO)} note="For all requests together" bars format={stretch} points={points} lines={[{ name: 'CPU time', values: add('cpuTime').map((n) => n / MICRO) }]} />
                 : <Trend title="Stored data" icon={HardDrive} value={bytes(now)} note={now === undefined ? 'Not measured in this period' : 'In all objects of this class'} format={bytes} points={points} lines={[{ name: 'Stored', values: size }]} />}
@@ -218,7 +218,7 @@ function Metrics({ id, range, sqlite, at }: { id: string; range: RangeId; sqlite
                 <BarList title="Objects that were awake longest" format={gbSeconds} empty="No object was awake in this period." items={top(awake, label, (g) => g.sum.duration, idOf)} onPick={pick} pickLabel="Open object" />
               </div>
             )}
-            <Remarks>{pointNote(range)} The figures are estimates from samples.{at ? ' Memory is measured for everything that runs in the same process, which can be more than this object.' : ''}</Remarks>
+            <Remarks>{pointNote(range, true)} The figures are estimates from samples.{at ? ' Memory is measured for everything that runs in the same process, which can be more than this object.' : ''}</Remarks>
           </div>
         );
       }}

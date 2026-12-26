@@ -4,7 +4,7 @@ import { useAccount } from '../lib/account';
 import { call, get, useAction, useApi, type CfError } from '../lib/api';
 import { ANALYTICS, delta, deltaNote, figures, level, ms, queryHint, type D1Query, type QueryOrder } from '../lib/data-metrics';
 import { ago, bytes, dash, num } from '../lib/format';
-import { course, pointNames, pointNote, rangeOf, top, type RangeId } from '../lib/ranges';
+import { course, finest, pointNames, pointNote, rangeOf, top, type RangeId } from '../lib/ranges';
 import { locationName } from '../lib/storage';
 import { BarList } from '../ui/chart';
 import { ask, Async, Badge, Button, Card, Dialog, Empty, Segmented } from '../ui/kit';
@@ -49,8 +49,8 @@ export function D1Metrics({ id, size, range, onQuery }: { id: string; /** Bytes 
     <div className="stack">
       <Async query={query} bare needs={ANALYTICS} rows={8}>
         {({ range, slots, now: [now], before: [before], regions, storage }) => {
-          const points = pointNames(range), of = (part: keyof Sums) => course(range, slots, (g) => g.dimensions.slot, (g) => g.sum[part], 'sum');
-          const time = (part: keyof Times) => course(range, slots, (g) => g.dimensions.slot, (g) => g.quantiles[part], 'mean');
+          const points = pointNames(range), each = finest(range), of = (part: keyof Sums) => course(range, slots, (g) => g.dimensions.slot, (g) => g.sum[part], 'sum');
+          const time = (part: keyof Times) => course(each, slots, (g) => g.dimensions.slot, (g) => g.quantiles[part], 'last');
           const compared = (part: keyof Sums) => delta(range, now?.sum[part], before?.sum[part]), note = deltaNote(range);
           const queries = (s?: Sums) => (s ? s.readQueries + s.writeQueries : 0);
           const sizes = level(range, storage, (g) => g.dimensions.datetimeHour, (g) => g.max.databaseSizeBytes);
@@ -60,12 +60,12 @@ export function D1Metrics({ id, size, range, onQuery }: { id: string; /** Bytes 
                 <Trend title="Rows read" icon={Eye} value={num(now?.sum.rowsRead ?? 0)} delta={compared('rowsRead')} note={note} bars points={points} lines={[{ name: 'Rows read', values: of('rowsRead') }]} />
                 <Trend title="Rows written" icon={ListPlus} value={num(now?.sum.rowsWritten ?? 0)} delta={compared('rowsWritten')} note={note} bars points={points} lines={[{ name: 'Rows written', values: of('rowsWritten'), color: 'var(--series-2)' }]} />
                 <Trend title="Queries" icon={SquareTerminal} value={num(queries(now?.sum))} delta={before && delta(range, queries(now?.sum), queries(before.sum))} note={now ? `${num(now.sum.writeQueries)} of them write` : 'Nothing ran in this period'} bars points={points} lines={[{ name: 'Read', values: of('readQueries') }, { name: 'Write', values: of('writeQueries') }]} />
-                <Trend title="Query time" icon={Timer} value={ms(now?.quantiles.queryBatchTimeMsP50)} delta={now && before && delta(range, now.quantiles.queryBatchTimeMsP50, before.quantiles.queryBatchTimeMsP50)} note={now ? `Median. The slowest 1% took ${ms(now.quantiles.queryBatchTimeMsP99)} or more` : ''} format={ms} points={points} lines={[{ name: 'Median', values: time('queryBatchTimeMsP50') }, { name: 'Slowest 1%', values: time('queryBatchTimeMsP99') }]} />
+                <Trend title="Query time" icon={Timer} value={ms(now?.quantiles.queryBatchTimeMsP50)} delta={now && before && delta(range, now.quantiles.queryBatchTimeMsP50, before.quantiles.queryBatchTimeMsP50)} note={now ? `Median. The slowest 1% took ${ms(now.quantiles.queryBatchTimeMsP99)} or more` : ''} format={ms} points={pointNames(each)} lines={[{ name: 'Median', values: time('queryBatchTimeMsP50') }, { name: 'Slowest 1%', values: time('queryBatchTimeMsP99') }]} />
                 <Trend title="Data returned" icon={PackageOpen} value={bytes(now?.sum.queryBatchResponseBytes ?? 0)} delta={compared('queryBatchResponseBytes')} note={note} format={bytes} bars points={points} lines={[{ name: 'Data returned', values: of('queryBatchResponseBytes') }]} />
                 <Trend title="Database size" icon={Database} value={bytes(size ?? sizes.at(-1) ?? undefined)} note={sizes.some((s) => s !== null) ? '' : 'No readings in this period'} format={bytes} points={points} lines={[{ name: 'Size', values: sizes, color: 'var(--series-2)' }]} />
               </Trends>
               {new Set(regions.map((r) => r.dimensions.servedByRegion)).size > 1 && <BarList title="Queries by place" empty="" items={top(regions, (r) => `${locationName(r.dimensions.servedByRegion) ?? r.dimensions.servedByRegion}, ${r.dimensions.databaseRole === 'primary' ? 'main database' : 'copy for reading'}`, (r) => r.count)} />}
-              <Remarks>{pointNote(range)} Query time is only the time inside of D1, without the way to it. Cloudflare bills rows that are read and written.</Remarks>
+              <Remarks>{pointNote(range, true)} Query time is only the time inside of D1, without the way to it. Cloudflare bills rows that are read and written.</Remarks>
             </div>
           );
         }}

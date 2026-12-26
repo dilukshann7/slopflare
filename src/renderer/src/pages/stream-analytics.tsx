@@ -3,7 +3,7 @@ import { useAccount } from '../lib/account';
 import { call, get, useApi } from '../lib/api';
 import { ANALYTICS, compares, delta, deltaNote, figures, ms } from '../lib/data-metrics';
 import { country, num } from '../lib/format';
-import { course, pointNames, pointNote, rangeOf, top, type Range, type RangeId } from '../lib/ranges';
+import { course, finest, pointNames, pointNote, rangeOf, top, type Range, type RangeId } from '../lib/ranges';
 import { nameOf, readVideos, type LiveInput } from '../lib/stream';
 import { BarList } from '../ui/chart';
 import { RangePicker, useRange } from '../ui/figures';
@@ -68,7 +68,7 @@ export function VideoFigures({ range: at, id, live }: { range: RangeId; id?: str
   return (
     <Async query={query} bare needs={ANALYTICS} rows={8}>
       {({ range, slots, before, places, videos, creators, people: [all], course: steps, kinds }) => {
-        const points = pointNames(range), sum = minutes(slots), slotOf = (g: { dimensions: { slot: string } }) => g.dimensions.slot, saved = slots.filter((g) => g.dimensions.mediaType === 'downloads'), watched = slots.filter((g) => g.dimensions.mediaType !== 'downloads');
+        const points = pointNames(range), each = finest(range), sum = minutes(slots), slotOf = (g: { dimensions: { slot: string } }) => g.dimensions.slot, saved = slots.filter((g) => g.dimensions.mediaType === 'downloads'), watched = slots.filter((g) => g.dimensions.mediaType !== 'downloads');
         const count = (list: typeof slots) => course(range, list, slotOf, (g) => g.sum.minutesViewed, 'sum');
         if (!slots.length && !steps.length) return <Card><Empty title="Nobody watched in this period">{live ? 'The first figures come a few minutes after the start.' : id ? 'Choose a longer period, or come back when the video was watched.' : 'As soon as somebody watches one of your videos, you see here how long, where and which one.'}</Empty></Card>;
         return (
@@ -78,7 +78,7 @@ export function VideoFigures({ range: at, id, live }: { range: RangeId; id?: str
             </Trends>
             <Trends>
               <Trend title="Viewers" icon={Users} value={num(all?.uniq.viewers)} note="Sessions in the player of Stream, not people" points={points} lines={[{ name: range.id === '3d' || range.id === '7d' ? 'Viewers in the busiest hour' : 'Viewers', values: viewersIn(range, steps) }]} />
-              <Trend title="Waiting while playing" icon={Hourglass} value={ms(all?.avg.bufferStarvationDuration)} note={all ? `Average. Before the start: ${ms(all.avg.initialBufferStarvationDuration)}` : 'No player reported it'} format={ms} points={points} lines={[{ name: 'Waiting', values: course(range, steps, slotOf, (g) => g.avg.bufferStarvationDuration, 'mean'), color: 'var(--series-2)' }]} />
+              <Trend title="Waiting while playing" icon={Hourglass} value={ms(all?.avg.bufferStarvationDuration)} note={all ? `Average. Before the start: ${ms(all.avg.initialBufferStarvationDuration)}` : 'No player reported it'} format={ms} points={pointNames(each)} lines={[{ name: 'Waiting', values: course(each, steps, slotOf, (g) => g.avg.bufferStarvationDuration, 'last'), color: 'var(--series-2)' }]} />
             </Trends>
             <div className="md-half">
               {!id && <BarList title="Most watched" items={top(videos, (g) => names[g.dimensions.videoId] ?? g.dimensions.videoId, (g) => g.sum.minutesViewed, (g) => g.dimensions.videoId)} empty="Nothing was watched in this period." onPick={({ id: video }) => (inputs.has(video) ? go(PAGE, LIVE, video) : openVideo(video, 'metrics'))} pickLabel="Open" />}
@@ -86,7 +86,7 @@ export function VideoFigures({ range: at, id, live }: { range: RangeId; id?: str
               {!id && creators.length > 0 && <BarList title="Creators" items={top(creators, (g) => g.dimensions.creatorId, (g) => g.sum.minutesViewed)} empty="" />}
               <BarList title="Viewers by size of the picture" items={top(kinds, (g) => g.dimensions.resolution || 'Unknown', (g) => g.uniq.viewers)} empty="No player reported it." />
             </div>
-            <Remarks>{pointNote(range)} Lists show minutes. Delivered minutes cost {usd(1)} for 1,000, so these are about {usd(sum * PRICE)}. A download counts like the whole video. Figures are estimates and some minutes late.</Remarks>
+            <Remarks>{pointNote(range, true)} Lists show minutes. Delivered minutes cost {usd(1)} for 1,000, so these are about {usd(sum * PRICE)}. A download counts like the whole video. Figures are estimates and some minutes late.</Remarks>
           </div>
         );
       }}

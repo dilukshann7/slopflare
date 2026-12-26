@@ -3,7 +3,7 @@ import { useAccount } from '../lib/account';
 import { useApi } from '../lib/api';
 import { ANALYTICS, compares, delta, deltaNote, figures, kvResult, level, measured, ms } from '../lib/data-metrics';
 import { bytes, num } from '../lib/format';
-import { course, pct, pointNames, pointNote, rangeOf, share, top, type RangeId } from '../lib/ranges';
+import { course, finest, pct, pointNames, pointNote, rangeOf, share, top, type RangeId } from '../lib/ranges';
 import { BarList } from '../ui/chart';
 import { Async } from '../ui/kit';
 import { Trend, Trends } from '../ui/trend';
@@ -39,14 +39,14 @@ export function KvMetrics({ id, range }: { id: string; range: RangeId }) {
   return (
     <Async query={query} bare needs={ANALYTICS} rows={8}>
       {({ range, slots, times, read: [read], before, storage }) => {
-        const points = pointNames(range), note = deltaNote(range);
+        const points = pointNames(range), each = finest(range), note = deltaNote(range);
         const sum = (list: { sum: { requests: number } }[]) => list.reduce((n, g) => n + g.sum.requests, 0);
         const did = (what: string) => slots.filter((g) => g.dimensions.actionType === what), old = (what: string) => (before.length ? sum(before.filter((g) => g.dimensions.actionType === what)) : undefined);
         const over = (list: Figures['slots'], part: 'requests' | 'objectBytes' = 'requests') => course(range, list, (g) => g.dimensions.slot, (g) => g.sum[part], 'sum');
         const reads = did('read'), of = (result: string) => reads.filter((g) => g.dimensions.result === result), others = reads.filter((g) => !['hot_read', 'cold_read', 'not_found'].includes(g.dimensions.result));
         const writes = did('write'), deletes = did('delete'), lists = did('list');
         const hot = sum(of('hot_read')), found = hot + sum(of('cold_read'));
-        const time = (part: keyof Times) => course(range, times, (g) => g.dimensions.slot, (g) => measured(g.quantiles[part]), 'mean');
+        const time = (part: keyof Times) => course(each, times, (g) => g.dimensions.slot, (g) => measured(g.quantiles[part]), 'last');
         const held = (part: 'keyCount' | 'byteCount') => level(range, storage, (g) => g.dimensions.datetimeHour, (g) => g.max[part]);
         const keys = held('keyCount'), size = held('byteCount'), measuredYet = storage.length > 0 ? 'Latest reading' : 'No readings yet';
         const objects = (list: Figures['slots']) => list.reduce((n, g) => n + g.sum.objectBytes, 0);
@@ -55,13 +55,13 @@ export function KvMetrics({ id, range }: { id: string; range: RangeId }) {
             <Trends>
               <Trend title="Reads" icon={Eye} value={num(sum(reads))} delta={delta(range, sum(reads), old('read'))} note={sum(reads) ? note : 'Nothing was read in this period'} bars points={points} lines={[{ name: 'Close to the visitor', values: over(of('hot_read')) }, { name: 'From central storage', values: over(of('cold_read')) }, { name: 'Key does not exist', values: over(of('not_found')) }, ...(others.length ? [{ name: 'Other', values: over(others) }] : [])]} />
               <Trend title="Changes and lists" icon={Pencil} value={num(sum(writes) + sum(deletes) + sum(lists))} delta={delta(range, sum(writes) + sum(deletes) + sum(lists), before.length ? old('write')! + old('delete')! + old('list')! : undefined)} note={`${num(sum(writes))} writes, ${num(sum(deletes))} deletes, ${num(sum(lists))} lists`} bars points={points} lines={[{ name: 'Writes', values: over(writes) }, { name: 'Deletes', values: over(deletes) }, { name: 'Lists', values: over(lists) }]} />
-              <Trend title="Time of a read" icon={Timer} value={ms(measured(read?.quantiles.latencyMsP50))} note={read ? `Median. The slowest 1% took ${ms(measured(read.quantiles.latencyMsP99))} or more` : ''} format={ms} points={points} lines={[{ name: 'Median', values: time('latencyMsP50') }, { name: 'Slowest 1%', values: time('latencyMsP99') }]} />
+              <Trend title="Time of a read" icon={Timer} value={ms(measured(read?.quantiles.latencyMsP50))} note={read ? `Median. The slowest 1% took ${ms(measured(read.quantiles.latencyMsP99))} or more` : ''} format={ms} points={pointNames(each)} lines={[{ name: 'Median', values: time('latencyMsP50') }, { name: 'Slowest 1%', values: time('latencyMsP99') }]} />
               <Trend title="Data read" icon={Boxes} value={bytes(objects(reads))} note={found ? `${pct(share(hot, found))} of the values were found close to the visitor` : ''} format={bytes} bars points={points} lines={[{ name: 'Data read', values: over(reads, 'objectBytes') }]} />
               <Trend title="Keys" icon={KeyRound} value={num(keys.at(-1))} note={measuredYet} points={points} lines={[{ name: 'Keys', values: keys, color: 'var(--series-2)' }]} />
               <Trend title="Storage" icon={HardDrive} value={bytes(size.at(-1))} note={measuredYet} format={bytes} points={points} lines={[{ name: 'Storage', values: size, color: 'var(--series-2)' }]} />
             </Trends>
             <BarList title="How it went" empty="Nothing used this namespace in this period." items={top(slots, (g) => kvResult(g.dimensions.result), (g) => g.sum.requests)} />
-            <Remarks>{pointNote(range)} Reads of keys that do not exist count for the bill as well.</Remarks>
+            <Remarks>{pointNote(range, true)} Reads of keys that do not exist count for the bill as well.</Remarks>
           </div>
         );
       }}

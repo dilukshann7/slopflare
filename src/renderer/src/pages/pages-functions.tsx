@@ -4,7 +4,7 @@ import { useAccount } from '../lib/account';
 import { call, graphql, useApi } from '../lib/api';
 import { ago, dash, num } from '../lib/format';
 import { OUTCOMES } from '../lib/pages-settings';
-import { course, pct, pointNames, pointNote, rangeOf, share, type RangeId } from '../lib/ranges';
+import { course, finest, pct, pointNames, pointNote, rangeOf, share, type RangeId } from '../lib/ranges';
 import { deploymentState, type PagesDetail, type PagesEnv } from '../lib/storage';
 import type { PagesDeployment } from '../lib/types';
 import { change } from '../lib/worker';
@@ -30,14 +30,14 @@ function useFigures(script: string | undefined, id: RangeId) {
   return useApi(['pages-functions', account.id, script, id], async () => {
     const range = rangeOf(id), filter = '{ scriptName: $script, datetime_geq: $since, datetime_leq: $until }';
     const data = await graphql<{ viewer: { accounts: {
-      hours: { dimensions: { datetimeHour: string }; sum: Sum; quantiles: Pick<Quantiles, 'cpuTimeP50' | 'cpuTimeP99'> }[];
+      hours: { dimensions: { slot: string }; sum: Sum; quantiles: Pick<Quantiles, 'cpuTimeP50' | 'cpuTimeP99'> }[];
       total: { sum: Sum & { duration: number }; quantiles: Quantiles }[];
       before: { sum: Sum }[];
       outcomes: { dimensions: { status: string }; sum: { requests: number } }[];
     }[] } }>(
       `query PagesFunctions($account: string, $script: string, $before: string, $since: string, $until: string) {
         viewer { accounts(filter: { accountTag: $account }) {
-          hours: pagesFunctionsInvocationsAdaptiveGroups(limit: 1000, orderBy: [datetimeHour_ASC], filter: ${filter}) { dimensions { datetimeHour } sum { requests errors subrequests } quantiles { cpuTimeP50 cpuTimeP99 } }
+          hours: pagesFunctionsInvocationsAdaptiveGroups(limit: 1000, orderBy: [${range.field}_ASC], filter: ${filter}) { dimensions { slot: ${range.field} } sum { requests errors subrequests } quantiles { cpuTimeP50 cpuTimeP99 } }
           total: pagesFunctionsInvocationsAdaptiveGroups(limit: 1, filter: ${filter}) { sum { requests errors subrequests duration } quantiles { cpuTimeP50 cpuTimeP99 durationP50 durationP99 } }
           before: pagesFunctionsInvocationsAdaptiveGroups(limit: 1, filter: { scriptName: $script, datetime_geq: $before, datetime_lt: $since }) { sum { requests errors subrequests } }
           outcomes: pagesFunctionsInvocationsAdaptiveGroups(limit: 20, orderBy: [sum_requests_DESC], filter: ${filter}) { dimensions { status } sum { requests } }
@@ -59,16 +59,16 @@ function Figures({ script, env, range: id }: { script?: string; env: PagesEnv; r
     <Async query={query} bare rows={8} needs="Account Analytics Read">
       {({ range, hours, total, before, outcomes }) => {
         if (!total?.sum.requests) return <Card title={`Requests, last ${range.label}`}><Empty title="No requests in this time">{env === 'production' ? 'Static files are not counted here, only requests that ran a Function.' : 'Previews are counted as soon as somebody opens a page that runs a Function.'}</Empty></Card>;
-        const points = pointNames(range), at = (h: (typeof hours)[number]) => h.dimensions.datetimeHour, { sum, quantiles: q } = total;
+        const points = pointNames(range), each = finest(range), at = (h: (typeof hours)[number]) => h.dimensions.slot, { sum, quantiles: q } = total;
         const requests = course(range, hours, at, (h) => h.sum.requests, 'sum'), errors = course(range, hours, at, (h) => h.sum.errors, 'sum');
-        const line = (of: 'cpuTimeP50' | 'cpuTimeP99') => course(range, hours, at, (h) => h.quantiles[of], of === 'cpuTimeP50' ? 'mean' : 'max');
+        const line = (of: 'cpuTimeP50' | 'cpuTimeP99') => course(each, hours, at, (h) => h.quantiles[of], 'last');
         return (
           <div className={`stack ${query.isPlaceholderData ? 'stale' : ''}`}>
             <StaleNote query={query} bare />
             <div className="trends">
               <Trend title={`Requests, last ${range.label}`} icon={Activity} value={num(sum.requests)} delta={change(sum.requests, before?.requests)} note={before?.requests ? `${num(before.requests)} in the ${range.label} before` : 'Requests that ran a Function'} bars points={points} lines={[{ name: 'Requests', values: requests }]} />
               <Trend title="Error rate" icon={TriangleAlert} value={pct(share(sum.errors, sum.requests))} note={`${num(sum.errors)} requests failed`} format={pct} points={points} lines={[{ name: 'Failed', values: requests.map((n, i) => share(errors[i], n)), color: 'var(--series-2)' }]} />
-              <Trend title="CPU time" icon={Cpu} value={cpu(q.cpuTimeP50)} note={`Median. The slowest 1% took ${cpu(q.cpuTimeP99)} or more`} format={cpu} points={points} lines={[{ name: 'Median', values: line('cpuTimeP50') }, { name: 'Slowest 1%', values: line('cpuTimeP99') }]} />
+              <Trend title="CPU time" icon={Cpu} value={cpu(q.cpuTimeP50)} note={`Median. The slowest 1% took ${cpu(q.cpuTimeP99)} or more`} format={cpu} points={pointNames(each)} lines={[{ name: 'Median', values: line('cpuTimeP50') }, { name: 'Slowest 1%', values: line('cpuTimeP99') }]} />
             </div>
             <div className="wk-half even">
               <BarList title="How requests ended" empty="No requests" items={outcomes.map((o) => ({ label: OUTCOMES[o.dimensions.status] ?? o.dimensions.status, value: o.sum.requests }))} />
@@ -82,7 +82,7 @@ function Figures({ script, env, range: id }: { script?: string; env: PagesEnv; r
                 <p className="small muted" style={{ marginTop: 12 }}>Subrequests are calls to other servers and to KV, R2 or D1. Duration is time multiplied by the memory that was reserved.</p>
               </Card>
             </div>
-            <p className="small muted">{pointNote(range)} The figures are estimates. Every one of these requests counts towards the free requests of a day, together with those of your Workers.</p>
+            <p className="small muted">{pointNote(range, true)} The figures are estimates. Every one of these requests counts towards the free requests of a day, together with those of your Workers.</p>
           </div>
         );
       }}

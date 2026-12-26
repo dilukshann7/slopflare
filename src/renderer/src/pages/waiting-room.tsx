@@ -7,7 +7,7 @@ import { stretch } from '../lib/compute-figures';
 import { measured } from '../lib/data-metrics';
 import { ago, dash, dateTime, num } from '../lib/format';
 import { leave } from '../lib/leave';
-import { course, pointNames, pointNote, rangeOf, type RangeId } from '../lib/ranges';
+import { course, finest, pointNames, pointNote, rangeOf, type RangeId } from '../lib/ranges';
 import type { Resource } from '../lib/resource';
 import { go } from '../lib/route';
 import type { Zone } from '../lib/types';
@@ -103,16 +103,16 @@ function Metrics({ zone, room, range: id }: { zone: Zone; room: Room; range: Ran
     <Async query={query} bare needs="Analytics Read" rows={8}>
       {({ range, slots, whole }) => {
         if (!whole || !slots.length) return <Card><Empty title="No visitors in this period">Nobody came to {room.host}{room.path}, or the waiting room was off.</Empty></Card>;
-        const points = pointNames(range), line = (value: (g: Group) => number, how: 'max' | 'mean') => course(range, slots, (g) => g.dimensions.time, (g) => measured(value(g)), how), minutes = (values: (number | null)[]) => values.map((v) => v && v * 1000), limit = 'var(--rest-mark)';
+        const points = pointNames(range), each = finest(range), names = pointNames(each), timeOf = (g: Group) => g.dimensions.time, most = (value: (g: Group) => number) => course(range, slots, timeOf, (g) => measured(value(g)), 'max'), line = (value: (g: Group) => number) => course(each, slots, timeOf, (g) => measured(value(g)), 'last'), minutes = (values: (number | null)[]) => values.map((v) => v && v * 1000), limit = 'var(--rest-mark)';
         return (
           <div className="stack zf-four">
             <Trends>
-              <Trend title="Visitors on the site" icon={Users} value={num(measured(whole.max.totalActiveUsers))} note="Most at the same time" points={points} lines={[{ name: 'On the site', values: line((g) => g.max.totalActiveUsers, 'max') }, { name: 'Limit', values: line((g) => g.max.totalActiveUsersConfig, 'max'), color: limit }]} />
-              <Trend title="Waiting" icon={Hourglass} value={num(measured(whole.max.totalQueuedUsers))} note={measured(whole.max.totalQueuedUsers) ? 'Most at the same time' : 'Nobody had to wait'} bars points={points} lines={[{ name: 'Waiting', values: line((g) => g.max.totalQueuedUsers, 'max'), color: 'var(--series-2)' }]} />
-              <Trend title="New visitors per minute" icon={UserPlus} value={num(measured(whole.avg.newUsersPerMinute))} note="On average" points={points} lines={[{ name: 'New per minute', values: line((g) => g.avg.newUsersPerMinute, 'mean') }, { name: 'Limit', values: line((g) => g.avg.newUsersPerMinuteConfig, 'mean'), color: limit }]} />
-              <Trend title="Time in the queue" icon={Hourglass} value={wait(whole.avgWeighted.totalTimeWaitedP50)} note={measured(whole.avgWeighted.totalTimeWaitedP50) ? `Typical, for those who got in. The longest 5% waited ${wait(whole.avgWeighted.totalTimeWaitedP95)} or more` : 'Nobody had to wait'} format={stretch} points={points} lines={[{ name: 'Typical', values: minutes(line((g) => g.avgWeighted.totalTimeWaitedP50, 'mean')) }, { name: 'Longest 5%', values: minutes(line((g) => g.avgWeighted.totalTimeWaitedP95, 'mean')) }]} />
+              <Trend title="Visitors on the site" icon={Users} value={num(measured(whole.max.totalActiveUsers))} note="Most at the same time" points={points} lines={[{ name: 'On the site', values: most((g) => g.max.totalActiveUsers) }, { name: 'Limit', values: most((g) => g.max.totalActiveUsersConfig), color: limit }]} />
+              <Trend title="Waiting" icon={Hourglass} value={num(measured(whole.max.totalQueuedUsers))} note={measured(whole.max.totalQueuedUsers) ? 'Most at the same time' : 'Nobody had to wait'} bars points={points} lines={[{ name: 'Waiting', values: most((g) => g.max.totalQueuedUsers), color: 'var(--series-2)' }]} />
+              <Trend title="New visitors per minute" icon={UserPlus} value={num(measured(whole.avg.newUsersPerMinute))} note="On average" points={names} lines={[{ name: 'New per minute', values: line((g) => g.avg.newUsersPerMinute) }, { name: 'Limit', values: line((g) => g.avg.newUsersPerMinuteConfig), color: limit }]} />
+              <Trend title="Time in the queue" icon={Hourglass} value={wait(whole.avgWeighted.totalTimeWaitedP50)} note={measured(whole.avgWeighted.totalTimeWaitedP50) ? `Typical, for those who got in. The longest 5% waited ${wait(whole.avgWeighted.totalTimeWaitedP95)} or more` : 'Nobody had to wait'} format={stretch} points={names} lines={[{ name: 'Typical', values: minutes(line((g) => g.avgWeighted.totalTimeWaitedP50)) }, { name: 'Longest 5%', values: minutes(line((g) => g.avgWeighted.totalTimeWaitedP95)) }]} />
             </Trends>
-            <Remarks>{pointNote(range)} A visitor typically stayed {wait(whole.avgWeighted.timeOnOriginP50)} on these pages. The figures are estimates, and Cloudflare keeps them for 30 days.</Remarks>
+            <Remarks>{pointNote(range, true)} A visitor typically stayed {wait(whole.avgWeighted.timeOnOriginP50)} on these pages. The figures are estimates, and Cloudflare keeps them for 30 days.</Remarks>
           </div>
         );
       }}

@@ -6,7 +6,7 @@ import { PROXIABLE, shortName, TYPES } from '../lib/dns';
 import { withFilter, type Filter } from '../lib/filters';
 import { num, percent } from '../lib/format';
 import { useKept } from '../lib/kept';
-import { course, pointNames, pointNote, rangeOf, split, top, type RangeId } from '../lib/ranges';
+import { average, course, pointNames, pointNote, rangeOf, split, top, type RangeId } from '../lib/ranges';
 import { go } from '../lib/route';
 import type { Zone } from '../lib/types';
 import { change } from '../lib/worker';
@@ -43,7 +43,7 @@ export function DnsAnalytics({ zone }: { zone: Zone }) {
     const rank = (field: keyof typeof DNS_FIELDS) => `${FROM}(limit: 50, filter: { ${now} }, orderBy: [count_DESC]) { count dimensions { of: ${DNS_FIELDS[field].name} } }`;
     const found = await gather<{ points: Point[]; course: Course[]; now: Sum[]; before: Sum[]; missing: { count: number; dimensions: { name: string; type: string } }[] } & Lists>(zone.id, 'ZoneDnsQueries', {
       points: `${FROM}(limit: 5000, filter: { ${now} }, orderBy: [count_DESC]) { count dimensions { time: ${range.field} of: ${of} } }`,
-      course: `${FROM}(limit: 100, filter: { ${now} }, orderBy: [${range.field}_ASC]) { count avg { processingTimeUs } dimensions { time: ${range.field} } }`,
+      course: `${FROM}(limit: 1000, filter: { ${now} }, orderBy: [${range.field}_ASC]) { count avg { processingTimeUs } dimensions { time: ${range.field} } }`,
       now: `${FROM}(limit: 1, filter: { ${now} }) { count avg { processingTimeUs } sum { countNotCachedAndNotStale } }`,
       before: compare && `${FROM}(limit: 1, filter: { datetime_geq: $before, datetime_lt: $since${text} }) { count avg { processingTimeUs } sum { countNotCachedAndNotStale } }`,
       missing: `${FROM}(limit: 100, filter: { ${now}, responseCode: "NXDOMAIN" }, orderBy: [count_DESC]) { count dimensions { name: queryName type: queryType } }`,
@@ -63,7 +63,7 @@ export function DnsAnalytics({ zone }: { zone: Zone }) {
           const count = now?.[0]?.count ?? 0, old = before?.[0], names = pointNames(range), nameOf = SPLITS.find(([id]) => id === shown)![2];
           if (!count) return <Card><Empty title={filters.length ? 'No query matches' : `Nobody asked in the last ${range.label}`} action={filters.length > 0 && <Button onClick={() => setFilters([])}>Clear filters</Button>}>{filters.length ? 'Change the filters, or choose a longer period.' : 'Cloudflare counts here how often others ask for the names of this domain. That begins as soon as its nameservers are in use.'}</Empty></Card>;
           const lost = missingNames(missing ?? []), nowhere = lost.reduce((n, m) => n + m.count, 0), time = now![0].avg.processingTimeUs, uncached = now![0].sum.countNotCachedAndNotStale;
-          const slow = course(range, times ?? [], (g) => g.dimensions.time, (g) => g.avg.processingTimeUs, 'mean'), seconds = (Date.parse(range.until) - Date.parse(range.since)) / 1000;
+          const slow = average(range, times ?? [], (g) => g.dimensions.time, (g) => g.avg.processingTimeUs, (g) => g.count), seconds = (Date.parse(range.until) - Date.parse(range.since)) / 1000;
           return (
             <div className="stack">
               <Trends>
