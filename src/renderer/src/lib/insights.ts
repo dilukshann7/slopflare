@@ -43,13 +43,12 @@ export function fixLink(link?: string): string | undefined {
 export const countsOf = (list: { value: string; count: number }[]) => Object.fromEntries(SEVERITIES.map(([id]) => [id, list.filter((c) => c.value.toLowerCase() === id).reduce((n, c) => n + c.count, 0)]));
 
 export interface Step { method: 'PUT' | 'PATCH'; path: string; body: Record<string, unknown> }
-/** What archives an insight with a reason, or takes it back to the list. A reason cannot be replaced by another one directly. */
+/** What archives an insight with a reason, or takes it back to the list. A reason cannot be replaced directly, and its note only counts together with it. */
 export function archiveSteps(insight: Insight, to: { reason: Reason; note: string } | null): Step[] {
   const why = (body: Record<string, unknown>): Step => ({ method: 'PATCH', path: 'classification', body }), was = insight.user_classification || null;
-  const reset = was && was !== to?.reason ? [why({ classification: null })] : [];
+  const note = to?.note.trim(), stays = !!to && was === to.reason && !note, reset = was && !stays ? [why({ classification: null })] : [];
   if (!to) return [...reset, { method: 'PUT', path: 'dismiss', body: { dismiss: false } }];
-  const note = to.note.trim();
-  return [...reset, ...(was === to.reason ? [] : [why({ classification: to.reason, ...(note && { rationale: note }) })]), { method: 'PUT', path: 'dismiss', body: { dismiss: true } }];
+  return [...reset, ...(stays ? [] : [why({ classification: to.reason, ...(note && { rationale: note }) })]), { method: 'PUT', path: 'dismiss', body: { dismiss: true } }];
 }
 
 /* ---------- Details ---------- */

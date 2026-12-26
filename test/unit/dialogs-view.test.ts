@@ -45,14 +45,14 @@ vi.mock('@tanstack/react-query', async (original) => {
     useMutation: (options: never) => {
       const client = real.useQueryClient(), observer = ui.state.values[ui.keep(() => new real.MutationObserver(client, options))] as InstanceType<typeof real.MutationObserver>;
       observer.setOptions(options);
-      return { ...observer.getCurrentResult(), mutate: (vars: never) => void observer.mutate(vars).catch(() => {}) };
+      return { ...observer.getCurrentResult(), mutate: (vars: never) => void observer.mutate(vars).catch(() => {}), mutateAsync: (vars: never) => observer.mutate(vars) };
     },
   };
 });
 
 let mock: Awaited<ReturnType<typeof startMock>>;
 let client: QueryClient;
-let parts: Record<'Account' | 'ManyDialog' | 'Dns' | 'WorkerEditor' | 'Releases', FunctionComponent<Row>>;
+let parts: Record<'Account' | 'ManyDialog' | 'Dns' | 'WorkerEditor' | 'Releases' | 'RuntimeCard' | 'RecordingDialog' | 'ExportView' | 'EnvDialog' | 'Workers' | 'MoreMetrics', FunctionComponent<Row>>;
 let page: [name: keyof typeof parts, props: Row];
 
 beforeAll(async () => {
@@ -61,7 +61,8 @@ beforeAll(async () => {
   (globalThis as Row).window = { addEventListener() {}, removeEventListener() {}, slopflare: { onUpload: () => () => {}, request: cloudflare.request.bind(cloudflare) } };
   // Alone and first: it is still being replaced while the pages below load side by side.
   await import('../../src/renderer/src/ui/kit');
-  const [{ AccountContext }, ...rest] = await Promise.all([import('../../src/renderer/src/lib/account'), import('../../src/renderer/src/pages/dns-many'), import('../../src/renderer/src/pages/zone-dns'), import('../../src/renderer/src/pages/worker-editor'), import('../../src/renderer/src/pages/worker-releases')]);
+  const [{ AccountContext }, ...rest] = await Promise.all([import('../../src/renderer/src/lib/account'), import('../../src/renderer/src/pages/dns-many'), import('../../src/renderer/src/pages/zone-dns'), import('../../src/renderer/src/pages/worker-editor'), import('../../src/renderer/src/pages/worker-releases'),
+    import('../../src/renderer/src/pages/worker-runtime'), import('../../src/renderer/src/pages/observability-recording'), import('../../src/renderer/src/pages/observability-export'), import('../../src/renderer/src/pages/worker-env'), import('../../src/renderer/src/pages/workers'), import('../../src/renderer/src/pages/worker-metrics')]);
   parts = Object.assign({ Account: AccountContext.Provider }, ...rest);
   // The mock sets up its Workers with the first request.
   await cloudflare.request({ path: `/accounts/${mock.db.accounts[0].id}/workers/scripts` } as never);
@@ -99,6 +100,15 @@ async function open(...where: typeof page) {
   return draw();
 }
 const named = (name: string) => { draw(); return ui.drawn.findLast(({ type, props }) => type === 'button' && ((props['aria-label'] as string) ?? words(props.children as ReactNode)).trim() === name)?.props as Row | undefined; };
+/** Opens a window in the middle of a page. Everything behind it moves to another place, so only what the button changed is kept. */
+const pressAndForget = async (name: string) => {
+  const button = named(name)!, before = [...ui.state.values];
+  button.onClick({});
+  const at = ui.state.values.findIndex((v, i) => v !== before[i]), kept: unknown[] = [];
+  kept[at] = ui.state.values[at];
+  ui.state.values = kept;
+  return show();
+};
 const press = async (name: string) => { await named(name)!.onClick({}); return show(); };
 /** The open window, with the function behind its X. */
 const dialog = () => { draw(); return ui.drawn.findLast(({ props }) => props?.footer)?.props as { stay?: boolean; onClose: () => void; onSubmit: () => unknown } | undefined; };
@@ -111,7 +121,7 @@ function hold(method: string, end: string) {
   return { there, go };
 }
 const idle = () => vi.waitFor(() => { if (client.isMutating()) throw new Error('still saving'); });
-const writes = () => mock.log.filter((r) => r.method !== 'GET');
+const writes = () => mock.log.filter((r) => r.method !== 'GET' && r.path !== '/graphql');
 
 describe('many DNS records at once', () => {
   const onClose = vi.fn(), onDone = vi.fn();
@@ -250,6 +260,137 @@ describe('another type for a DNS record', () => {
     expect(ui.ok).not.toHaveBeenCalled();
     expect(ui.error.mock.calls.map(([t]) => t)).toEqual([expect.stringContaining('both are used. Delete the TXT record www in the list.')]);
     expect(dialog()).toBeUndefined();
+  });
+});
+
+describe('what somebody else changed while a window is open', () => {
+  const NAME = 'api-gateway', path = () => `/accounts/${mock.db.accounts[0].id}/workers/scripts/${NAME}`, script = () => mock.db.scripts.get(NAME);
+  const field = (label: string, value: string) => { draw(); ((ui.drawn.findLast(({ props }) => (props?.label as string)?.startsWith?.(label))!.props as Row).children as { props: Row }).props.onChange({ target: { value } }); };
+  const flip = (label: string, on: boolean) => { draw(); (ui.drawn.findLast(({ props }) => props?.label === label && 'checked' in props)!.props as Row).onChange(on); };
+  const save = async () => { draw(); await dialog()!.onSubmit(); await new Promise((done) => setImmediate(done)); await idle(); return show(); };
+
+  it('is not undone by a second click on Save', async () => {
+    const { limits, compatibility_date, compatibility_flags, placement } = script(), settings = { limits, compatibility_date, compatibility_flags, placement };
+    const props = { path: path(), name: NAME, settings, failed: false, editable: true };
+    for (const [button, edit, elsewhere] of [
+      ['Change the limits', () => field('Subrequests', '200'), { limits: { cpu_ms: 100, subrequests: 500 } }],
+      ['Change the placement', () => field('Where it runs', 'smart'), { placement: { region: 'aws:us-east-1' } }],
+      ['Change the compatibility date and flags', () => field('Compatibility date', '2026-10-01'), { compatibility_date: '2026-11-01' }],
+    ] as const) {
+      await open('RuntimeCard', props);
+      await press(button);
+      edit();
+      Object.assign(script(), elsewhere);
+      expect(await save(), button).toContain('changed elsewhere after you opened this');
+      // The page has loaded the new state by now, but the form still shows the old one.
+      page = ['RuntimeCard', { ...props, settings: { ...settings, ...elsewhere } }];
+      expect(await save(), button).toContain('changed elsewhere after you opened this');
+      expect(writes(), button).toEqual([]);
+      Object.assign(script(), settings);
+    }
+  });
+  it('leaves the form for what is recorded as it is, and says why nothing was saved', async () => {
+    const before = script().observability;
+    await open('RecordingDialog', { name: NAME, fromWrangler: false, onClose: vi.fn() });
+    const on = () => { draw(); return (ui.drawn.findLast(({ props }) => props?.label === 'Issues' && 'checked' in props)!.props as Row).checked; }, was = on();
+    flip('Issues', !was);
+    script().observability = { ...before, logs: { ...before.logs, head_sampling_rate: 0.2 } };
+    // The settings are loaded again after an error, and when the window gets the focus.
+    const again = hold('GET', '/script-settings');
+    await dialog()!.onSubmit();
+    await again.there;
+    again.go();
+    await idle();
+    void client.refetchQueries({ queryKey: ['worker-script-settings'] });
+    expect(draw()).toContain('changed elsewhere after you opened it');
+    expect(on()).toBe(!was);
+    await save();
+    expect(writes()).toEqual([]);
+    script().observability = before;
+  });
+  it('is not undone when a destination is edited', async () => {
+    await open('ExportView', {});
+    const found = mock.db.destinations.find((d: Row) => d.name === 'grafana'), { url } = found.configuration;
+    await press('Edit grafana');
+    found.enabled = false;
+    field('Address', `${url}/new`);
+    await save();
+    // It was paused elsewhere, and stays so.
+    expect(writes().map((r) => r.body)).toEqual([{ enabled: false, configuration: { type: 'logpush', url: `${url}/new`, headers: {} } }]);
+    await open('ExportView', {});
+    await press('Edit grafana');
+    found.configuration.url = 'https://otel.example.com/v1/logs';
+    field('Address', url);
+    expect(await save()).toContain('changed elsewhere after you opened it');
+    expect(await save()).toContain('changed elsewhere after you opened it');
+    expect(writes()).toEqual([]);
+    Object.assign(found, { enabled: true, configuration: { ...found.configuration, url } });
+  });
+  it('is not undone by a .env file', async () => {
+    const saved = script().bindings, bindings = [...saved, { type: 'plain_text', name: 'STAGE', text: 'one' }], props = { path: path(), name: NAME, bindings, onClose: vi.fn() };
+    script().bindings = bindings;
+    await open('EnvDialog', props);
+    field('Lines like', 'STAGE=mine');
+    const newer = [...saved, { type: 'plain_text', name: 'STAGE', text: 'theirs' }];
+    script().bindings = newer;
+    expect(await save()).toContain('changed elsewhere');
+    page = ['EnvDialog', { ...props, bindings: newer }];
+    expect(await save()).toContain('changed elsewhere');
+    expect(writes()).toEqual([]);
+    script().bindings = saved;
+  });
+});
+
+describe('the page of a Worker', () => {
+  const field = (label: string, value: string) => { draw(); ((ui.drawn.findLast(({ props }) => props?.label === label)!.props as Row).children as { props: Row }).props.onChange({ target: { value } }); };
+  it.each([['Add route', { Domain: 'zone', Address: 'example.com/shop/*' }], ['Add custom domain', { Domain: 'zone', Subdomain: 'shop' }]])('takes over nothing if %s is sent untouched', async (button, values) => {
+    await open('Workers', { name: 'api-gateway', tab: 'domains' });
+    await pressAndForget(button);
+    await dialog()!.onSubmit();
+    await idle();
+    expect(writes()).toEqual([]);
+    for (const [label, value] of Object.entries(values)) { field(label, value === 'zone' ? mock.db.zones[0].id : value.replace('example.com', mock.db.zones[0].name)); await show(); }
+    await dialog()!.onSubmit();
+    await idle();
+    expect(writes().map((r) => r.body.pattern ?? r.body.hostname)).toEqual([button === 'Add route' ? `${mock.db.zones[0].name}/shop/*` : `shop.${mock.db.zones[0].name}`]);
+  });
+  it('says why there are no builds to show', async () => {
+    const bridge = (globalThis as Row).window.slopflare, real = bridge.request;
+    bridge.request = (req: Row) => (req.path.endsWith('/workers/scripts') ? Promise.resolve({ ok: false, status: 403, errors: [{ code: 10000, message: 'Authentication error' }] }) : real(req));
+    await open('Workers', { name: 'api-gateway', tab: 'builds' });
+    expect(draw()).toContain('Authentication error');
+    expect(named('Try again')).toBeTruthy();
+    bridge.request = real;
+    client.clear();
+    expect(await open('Workers', { name: 'gone', tab: 'builds' })).toContain('This Worker was not found');
+    client.clear();
+    expect(await open('Workers', { name: 'api-gateway', tab: 'builds' })).toContain('Build settings');
+  });
+  it('says that build settings for previews count only for new ones', async () => {
+    await open('Workers', { name: 'api-gateway', tab: 'builds' });
+    const previews = () => { draw(); (ui.drawn.findLast(({ props }) => props?.label === 'Settings for')!.props as Row).onChange('previews'); return show(); };
+    expect(await previews()).toContain('Previews that exist keep their own');
+    await pressAndForget('Change settings');
+    const out = await previews();
+    expect(out).toContain('Previews that exist keep theirs.');
+    expect(out).not.toContain('The next build uses these settings');
+  });
+  it('remembers the chosen period, also in the list', async () => {
+    const period = () => { draw(); return ui.drawn.findLast(({ props }) => props?.label === 'Period')!.props as Row; };
+    await open('Workers', {});
+    expect(period().value).toBe('24h');
+    period().onChange('7d');
+    await open('Workers', { name: 'api-gateway' });
+    expect(period().value).toBe('7d');
+    period().onChange('24h');
+  });
+  it('counts all requests for the share of a version, also of those that are not listed', async () => {
+    mock.db.manyVersions = 20;
+    const out = await open('MoreMetrics', { name: 'api-gateway', period: '24h', hourly: String, subrequests: null, outcomes: null });
+    mock.db.manyVersions = undefined;
+    expect(out).toContain('The 8 versions with the most requests.');
+    const rows = ui.drawn.filter(({ type, props }) => type === 'tr' && Array.isArray(props.children) && (props.children as { props: Row }[])[0]?.props?.className === 'mono').map(({ props }) => words((props.children as ReactNode[])[2]));
+    expect(rows).toEqual(Array(8).fill('5%'));
   });
 });
 

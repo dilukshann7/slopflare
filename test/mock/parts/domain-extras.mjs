@@ -30,7 +30,7 @@ export function graphql(query, variables, db) {
 const start = (db, hex, daysAgo) => (db.zoneExtras ??= {
   total: { enabled: false }, hosts: [{ setting: 'min_tls_version', hostname: 'pay.example.com', value: '1.3', status: 'active' }, { setting: 'min_tls_version', hostname: 'old-scanners.example.com', value: '1.0', status: 'pending_deployment' }, { setting: 'ciphers', hostname: 'pay.example.com', value: ['ECDHE-ECDSA-AES128-GCM-SHA256', 'ECDHE-ECDSA-CHACHA20-POLY1305', 'ECDHE-RSA-AES128-GCM-SHA256', 'ECDHE-RSA-CHACHA20-POLY1305', 'ECDHE-ECDSA-AES256-GCM-SHA384', 'ECDHE-RSA-AES256-GCM-SHA384'], status: 'active' }],
   mtls: ['api.example.com', 'devices.example.com'],
-  pulls: { enabled: true, zone: [{ id: 'a1b2c3d4-0000-4000-8000-000000000001', issuer: 'Acme Test Lab Internal CA', status: 'active', expires_on: daysAgo(-200), uploaded_on: daysAgo(160), certificate: 'made-up', private_key: 'made-up' }], host: [{ id: 'a1b2c3d4-0000-4000-8000-000000000002', issuer: 'Acme Test Lab Internal CA', status: 'active', expires_on: daysAgo(-12), uploaded_on: daysAgo(350), certificate: 'made-up' }], pairs: [{ hostname: 'pay.example.com', cert_id: 'a1b2c3d4-0000-4000-8000-000000000002', enabled: true, status: 'active' }] },
+  pulls: { enabled: true, zone: [{ id: 'a1b2c3d4-0000-4000-8000-000000000001', issuer: 'Acme Test Lab Internal CA', status: 'active', expires_on: daysAgo(-200), uploaded_on: daysAgo(160), certificate: 'made-up', private_key: 'made-up' }], host: [{ id: 'a1b2c3d4-0000-4000-8000-000000000002', issuer: 'Acme Test Lab Internal CA', status: 'active', expires_on: daysAgo(-12), uploaded_on: daysAgo(350), certificate: 'made-up' }], pairs: [{ hostname: 'pay.example.com', cert_id: 'a1b2c3d4-0000-4000-8000-000000000002', enabled: true, status: 'active' }, { hostname: 'new.example.com', cert_id: 'a1b2c3d4-0000-4000-8000-000000000002', enabled: true, status: 'pending_deployment' }] },
   ddos: { id: DDOS, name: 'HTTP DDoS Attack Protection ruleset', kind: 'managed', phase: 'ddos_l7', version: '1', rules: DDOS_RULES.map((description, i) => ({ id: hex(`ddos rule ${i}`), description, action: 'ddos_dynamic', enabled: true, categories: [['generic', 'botnets', 'unusual-requests', 'advanced', 'generic', 'adaptive'][i]] })) },
   google: { enabled: false, endpoint: '', measurementId: '', hideOriginalIp: true },
 });
@@ -65,7 +65,7 @@ export default async function ({ is, Z, q, path, body, method, db, ok, fail, pag
   const pulls = s.pulls;
   if (is(`GET ${Z}/origin_tls_client_auth/settings`)) return done(ok({ enabled: pulls.enabled }));
   if (is(`PUT ${Z}/origin_tls_client_auth/settings`)) { pulls.enabled = body.enabled; return done(ok(body)); }
-  if (is(`GET ${Z}/origin_tls_client_auth/hostnames`)) return done(paged(pulls.pairs));
+  if (is(`GET ${Z}/origin_tls_client_auth/hostnames`)) { const states = (q.get('status') ?? 'active').split(','); return done(paged(pulls.pairs.filter((p) => states.includes('all') || states.includes(p.status)))); }
   if (is(`PUT ${Z}/origin_tls_client_auth/hostnames`)) { for (const c of body.config) { pulls.pairs = pulls.pairs.filter((p) => p.hostname !== c.hostname); if (c.enabled !== null) pulls.pairs.push({ ...c, status: 'pending_deployment' }); } return done(ok(pulls.pairs)); }
   if ((m = is(`(GET|POST) ${Z}/origin_tls_client_auth(/hostnames/certificates)?`))) {
     const list = m[3] ? 'host' : 'zone';

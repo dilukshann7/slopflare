@@ -33,7 +33,7 @@ export function CustomPages({ zone }: { zone: Zone }) {
     <Async query={query} rows={8} needs="Zone Settings Read">
       {(pages) => !pages.length ? <Card title="Block and error pages"><Empty title="No pages to choose from">Cloudflare offers none for the plan of this domain.</Empty></Card> : (
         <div className="stack">
-          <p className="ai-quiet">Visitors see a page of Cloudflare here, unless you choose one of yours. Cloudflare copies your page when you save, so it also works while your server is down. For a page that depends on the address, use the rules under “Error pages”.</p>
+          <p className="ai-quiet">Visitors see a page of Cloudflare here, unless you choose one of yours. Cloudflare copies your page when you save, so it also works while your server is down. For a page that depends on the address, use “Error page rules”.</p>
           {GROUPS.map(([id, title]) => [title, pages.filter((p) => groupOf(p) === id)] as const).filter(([, list]) => list.length).map(([title, list]) => (
             <Card key={title} title={title}>
               {list.map((p) => {

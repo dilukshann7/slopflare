@@ -3,11 +3,14 @@ import { useState } from 'react';
 import { useAccount } from '../lib/account';
 import { call, enc, get, getAll, useAction, useApi } from '../lib/api';
 import { ago, dash, dateTime } from '../lib/format';
+import { usePins } from '../lib/pins';
 import { changedSince } from '../lib/resource';
 import { go } from '../lib/route';
 import { ascii } from '../lib/tunnel';
 import type { DnsRecord, WorkerScript, Zone } from '../lib/types';
+import { useWantedRow } from '../lib/wanted';
 import { ask, Async, Badge, Button, Card, Dialog, Empty, Field, IconButton, Segmented, Switch } from '../ui/kit';
+import { RowPin } from '../ui/pin';
 import './zone.css';
 
 interface Rule {
@@ -184,13 +187,14 @@ function Rules({ zone }: { zone: Zone }) {
     if (byWorker(now)) throw new Error('This rule now belongs to the configuration of a Worker. Change it there.');
     if (changedSince(rule, now, change, { keep: ['matchers'] })) throw new Error('This rule was changed elsewhere, so nothing was saved. The list shows it as it is now. Open it again to change it.');
     return call({ method: 'PUT', path: one, body: ruleBody(now, change) });
-  }, { success: 'Rule updated', refresh: [key, catchKey], onDone: () => setEditing(null), needs: 'Email Routing Rules Write' });
+  }, { success: 'Rule updated', refresh: [key, catchKey], wait: true, onDone: () => setEditing(null), needs: 'Email Routing Rules Write' });
   const add = useAction((rule: Rule) => call({ method: 'POST', path, body: { ...rule, enabled: true } }), { success: 'Address added', refresh: [key], onDone: () => setEditing(null), needs: 'Email Routing Rules' });
   const remove = useAction((r: Rule) => call({ method: 'DELETE', path: `${path}/${ruleId(r)}` }), { success: 'Address deleted', refresh: [key], needs: 'Email Routing Rules' });
   const forget = useAction((a: Address) => call({ method: 'DELETE', path: `/accounts/${account.id}/email/routing/addresses/${enc(a.id ?? a.tag ?? '')}` }), { success: 'Inbox removed', refresh: [addressKey, key, catchKey], needs: 'Email Routing Addresses' });
 
   const list = rules.data?.filter((r) => r.matchers?.[0]?.type === 'literal') ?? [];
-  const rest = catchAll.data;
+  const rest = catchAll.data, pins = usePins(account.id);
+  useWantedRow('email-routing-rules', { rows: rules.data && list, loading: rules.isFetching, idOf: (r) => r.id ?? r.tag ?? '', noun: 'address' }, setEditing);
   return (
     <>
       <Card title={<><h2>Addresses</h2>{list.length > 0 && <span className="count">{list.length}</span>}</>} actions={<Button kind="primary" onClick={() => setEditing('new')}><Plus size={15} /> Add address</Button>}>
@@ -208,6 +212,7 @@ function Rules({ zone }: { zone: Zone }) {
                         <td className="break">{describe(r)}</td>
                         <td><Switch label={`Rule for ${address}`} checked={r.enabled !== false} disabled={save.isPending || byWorker(r)} onChange={(enabled) => save.mutate({ rule: r, change: { enabled } })} /></td>
                         <td className="end">
+                          {!byWorker(r) && <RowPin pin={{ name: address, to: ['zones', zone.id, 'email', 'routing'], note: 'Email address', row: { list: 'email-routing-rules', id: r.id ?? r.tag ?? '' } }} pins={pins} />}
                           <IconButton label={`Edit ${address}`} disabled={byWorker(r)} onClick={() => setEditing(r)}><Pencil size={14} /></IconButton>
                           <IconButton label={`Delete ${address}`} danger onClick={async () => { if (await ask({ title: `Delete ${address}?`, body: rest?.enabled ? `Mail to this address then follows the rule for all other addresses: ${describe(rest).toLowerCase()}.` : 'Mail to this address is then refused.', action: 'Delete address' })) remove.mutate(r); }}><Trash2 size={14} /></IconButton>
                         </td>

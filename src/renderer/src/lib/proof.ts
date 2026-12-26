@@ -101,6 +101,9 @@ export function sslBody(ssl: NonNullable<CustomHostname['ssl']>, change: Row = {
   return Object.fromEntries(Object.entries(all).filter(([, v]) => v !== undefined && v !== null && !(typeof v === 'object' && !Array.isArray(v) && !Object.keys(v).length)));
 }
 
+/** A hostname as far as somebody can set it. The state, the proofs and the dates of its certificate change by themselves. */
+export const settable = (h: CustomHostname, enterprise = false): Row => ({ ...h, ssl: h.ssl && sslBody(h.ssl, {}, enterprise) });
+
 /** A text for the customer, with everything that has to be done at the other DNS provider. */
 export function customerText(h: Pick<CustomHostname, 'hostname'>, target: string | undefined, proofs: Proof[]): string {
   const lines = (p: Proof) => (p.kind === 'file' ? [`Serve this file on your current web server:`, `  Address: ${p.name}`, `  Content: ${p.value}`] : p.kind === 'email' ? [`Follow the link in the mail that was sent to: ${p.value}`] : [`Add this ${p.kind} record:`, `  Name:  ${p.name}`, `  Value: ${p.value}`]);

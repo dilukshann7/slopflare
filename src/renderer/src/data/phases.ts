@@ -222,12 +222,12 @@ export const PHASES: Phase[] = [
     tell: (rule) => { const names = (rule.action_parameters?.algorithms ?? []).map((a: Row) => a.name); return names[0] === 'none' ? 'No compression' : names.length ? `Use ${names.join(', then ')}` : actionName(rule); },
   },
   {
-    id: 'errors', phase: 'http_custom_errors', title: 'Error pages', about: 'Show your own page when your server or Cloudflare answers with an error. Needs a paid plan.', where: 'rules', action: 'serve_error', needs: 'Custom Errors', add: 'Add error page',
+    id: 'errors', phase: 'http_custom_errors', title: 'Error page rules', about: 'Show your own page when your server or Cloudflare answers with an error. Needs a paid plan.', where: 'rules', action: 'serve_error', needs: 'Custom Errors', add: 'Add error page',
     fields: [
-      { path: 'from', label: 'Page', type: 'select', options: [['content', 'Written here'], ['asset', 'A saved custom error asset']], value: 'content' },
+      { path: 'from', label: 'Page', type: 'select', options: [['content', 'Written here'], ['asset', 'A saved error page']], value: 'content' },
       { path: 'action_parameters.content_type', label: 'Type of page', type: 'select', options: [['text/html', 'HTML'], ['text/plain', 'Text'], ['application/json', 'JSON'], ['text/xml', 'XML']], value: 'text/html' },
       { path: 'action_parameters.status_code', label: 'Status code', type: 'number', optional: true, hint: 'From 400 to 999. Empty keeps the original one.' },
-      { path: 'action_parameters.asset_name', label: 'Name of the asset', placeholder: '500_error_template', when: (f) => f.from === 'asset' },
+      { path: 'action_parameters.asset_name', label: 'Name of the saved page', placeholder: '500_error_template', when: (f) => f.from === 'asset' },
       { path: 'action_parameters.content', label: 'Content', type: 'area', placeholder: '<h1>We will be right back</h1>', when: (f) => f.from === 'content' },
     ],
     read: (rule) => [{ ...rule, from: rule.action_parameters?.asset_name !== undefined ? 'asset' : 'content' }],

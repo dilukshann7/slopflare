@@ -115,7 +115,8 @@ type Save = (change: (params: Row) => Row, text: string) => void;
 
 function RulesetPage({ zone, set, run }: { zone: Zone; set: Ruleset; run?: Rule }) {
   const client = useQueryClient(), query = useRuleset(zone, set.id), { busy: switching, change } = useSwitch(zone);
-  const [editing, setEditing] = useState(false);
+  /** The rule as it was when its form opened. */
+  const [editing, setEditing] = useState<Rule>();
   const save = useAction(({ change }: { change: (params: Row) => Row; text: string }) => changeRun(zone, set.id, change), { success: (v) => v.text, refresh: [keyOf(zone)], needs: NEEDS });
   const remove = useAction(async () => call({ method: 'DELETE', path: (await currentRule(zone.id, PHASE, run!)).path }), { success: `${nameOf(set)} no longer runs`, refresh: [keyOf(zone)], onDone: () => go('zones', zone.id, 'security', 'managed'), needs: NEEDS });
   const on = !!run && run.enabled !== false, busy = switching || save.isPending || remove.isPending, params = run?.action_parameters, put: Save = (how, text) => save.mutate({ change: how, text });
@@ -134,7 +135,7 @@ function RulesetPage({ zone, set, run }: { zone: Zone; set: Ruleset; run?: Rule 
           <>
             <div className="setting">
               <div className="grow"><h3>Runs for</h3><p className={`break ${inWords(run.expression) ? '' : 'mono'}`}>{inWords(run.expression) ?? run.expression}</p></div>
-              <Button disabled={busy} onClick={() => setEditing(true)}><Pencil size={14} /> Change</Button>
+              <Button disabled={busy} onClick={() => setEditing(run)}><Pencil size={14} /> Change</Button>
             </div>
             {query.data?.rules && (set.id === OWASP ? <Points rules={query.data.rules} params={params!} busy={busy} save={put} /> : <ForAll params={params!} busy={busy} save={put} />)}
           </>
@@ -143,8 +144,8 @@ function RulesetPage({ zone, set, run }: { zone: Zone; set: Ruleset; run?: Rule 
       <Async query={query} rows={8} needs={NEEDS}>{(data) => <RuleTable rules={data.rules ?? []} params={params} owasp={set.id === OWASP} busy={busy} save={put} />}</Async>
       {editing && run && (
         <RuleEditor
-          phase={phase} rule={run} onClose={() => setEditing(false)} check={(body) => replaceRule(zone.id, PHASE, run, body, 'check')}
-          save={async (body) => { await replaceRule(zone.id, PHASE, run, body); toast.ok('Ruleset saved'); setEditing(false); await client.invalidateQueries({ queryKey: keyOf(zone) }); }}
+          phase={phase} rule={editing} onClose={() => setEditing(undefined)} check={(body) => replaceRule(zone.id, PHASE, editing, body, 'check')}
+          save={async (body) => { await replaceRule(zone.id, PHASE, editing, body); toast.ok('Ruleset saved'); setEditing(undefined); await client.invalidateQueries({ queryKey: keyOf(zone) }); }}
         />
       )}
     </div>

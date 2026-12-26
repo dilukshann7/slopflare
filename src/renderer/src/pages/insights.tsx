@@ -195,7 +195,7 @@ export function Scan({ base, cache, needs, what }: Place) {
   }, [query.dataUpdatedAt]);
   return (
     <div className="row wrap">
-      <span className="small muted" role="status">{running ? `Looking at ${what}. New problems show up here.` : [last && `Last scan ${ago(last)}`, left !== undefined && `${num(left)} left today for the whole account`].filter(Boolean).join(', ')}</span>
+      <span className="small muted" role="status">{running ? `Looking at ${what}. New problems show up here.` : [last && `Last scan ${ago(last)}`, left !== undefined && `${num(left)} left in 24 hours for the whole account`].filter(Boolean).join(', ')}</span>
       <Button busy={start.isPending || running} disabled={left === 0} title={left === 0 ? 'The scans of the last 24 hours are used up' : undefined} onClick={() => start.mutate()}>{!start.isPending && !running && <ScanSearch size={14} />} Scan now</Button>
     </div>
   );

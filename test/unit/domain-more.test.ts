@@ -4,7 +4,7 @@ import { queryKey, readQueryKey, statusLines, statusProblem, statusTimes, varyHe
 import { addressProblem, starter } from '../../src/renderer/src/lib/custom-pages';
 import { changeOf, emptyForm, fromRecord, toBody, type RecordForm } from '../../src/renderer/src/lib/dns';
 import { dnsFields, micros, missingNames, perSecond, withRest } from '../../src/renderer/src/lib/dns-figures';
-import { hiddenBy, isHidden, keepForm, nextSort, readTags, sameRecord, shadowNote, sorted, tagsProblem, typeChange } from '../../src/renderer/src/lib/dns-record';
+import { hiddenBy, isHidden, keepForm, nextSort, readTags, sameRecord, shadowNote, showTag, sorted, tagsProblem, typeChange } from '../../src/renderer/src/lib/dns-record';
 import { archiveSteps, countsOf, fixLink, problemName, type Insight } from '../../src/renderer/src/lib/insights';
 import { changeAll, changeRule, changesOf, changeTag, OWASP_SCORE, paranoia, rulesFrom, ruleLines, scoreOf, scoreRule, setParanoia, skipText, stateOf, tagsOf, tooLate, type ManagedRule } from '../../src/renderer/src/lib/managed-rules';
 import type { Form, Row } from '../../src/renderer/src/lib/resource';
@@ -40,7 +40,7 @@ describe('cache rules', () => {
     expect(create(p, { query: 'only', queryList: 'page\nsort', [`${P}cache_key.cache_deception_armor`]: 'true', [`${P}additional_cacheable_ports`]: '8443, 2053' }).action_parameters).toEqual({ cache: true, cache_key: { cache_deception_armor: true, custom_key: { query_string: { include: { list: ['page', 'sort'] } } } }, additional_cacheable_ports: [8443, 2053] });
     expect(create(p, { [`${P}vary.default.action`]: 'bypass', [`${P}vary.headers`]: 'accept|normalize|text/html;application/json' }).action_parameters.vary).toEqual({ default: { action: 'bypass' }, headers: { accept: { action: 'normalize', media_types: ['text/html', 'application/json'] } } });
   });
-  it.each([[{ query: 'only' }, /Parameters is required/], [{ [`${P}additional_cacheable_ports`]: '99999' }, /port/], [{ [`${P}read_timeout`]: '5' }, /100 to 6000/], [{ [`${P}edge_ttl.status_code_ttl`]: '=60' }, /status code/], [{ [`${P}cache`]: '' }, /at least one/]] as [Form, RegExp][])('refuses %o', (change, text) => expect(formsProblem(p, [{ ...toForms(p)[0], ...change }])).toMatch(text));
+  it.each([[{ query: 'only' }, /Parameters.? is required/], [{ [`${P}additional_cacheable_ports`]: '99999' }, /port/], [{ [`${P}read_timeout`]: '5' }, /100 to 6000/], [{ [`${P}edge_ttl.status_code_ttl`]: '=60' }, /status code/], [{ [`${P}cache`]: '' }, /at least one/]] as [Form, RegExp][])('refuses %o', (change, text) => expect(formsProblem(p, [{ ...toForms(p)[0], ...change }])).toMatch(text));
   it('says what a rule does', () => expect(p.tell(full)).toBe('Can be cached, 2 times by status code, any order of the query string, own copies by query string, headers, visitor, own copies by Vary, waits 900 seconds, Cache Reserve'));
   it('reads and writes times by status code', () => {
     const list = [{ status_code: 404, value: 60 }, { status_code_range: { from: 500, to: 599 }, value: -1 }];
@@ -136,7 +136,7 @@ describe('managed rules', () => {
     expect(ruleBody(p, forms, head)).toEqual({ enabled: true, action: 'skip', ...head, logging: { enabled: true }, action_parameters: { rules: { set: ['a', 'b'], other: ['c'] } } });
     expect(ruleBody(p, [{ ...forms[0], what: 'all' }], head).action_parameters).toEqual({ ruleset: 'current' });
     expect(ruleBody(p, [{ ...forms[0], what: 'rulesets', [`${P}rulesets`]: ['set'] }], head).action_parameters).toEqual({ rulesets: ['set'] });
-    expect(formsProblem(p, toForms(p))).toBe('Rules to skip is required.');
+    expect(formsProblem(p, toForms(p))).toMatch(/Rules to skip.? is required/);
     expect(rulesFrom(ruleLines({ a: ['1', '2'] }))).toEqual({ a: ['1', '2'] });
     for (const action_parameters of [{ ruleset: 'current' }, { rulesets: ['set'] }, { rules: { set: ['a'] } }]) {
       const old = { ...head, id: 'i', enabled: true, action: 'skip', action_parameters };
@@ -224,7 +224,9 @@ describe('DNS records', () => {
     expect(toBody({ ...emptyForm('CNAME'), name: 'x', content: 'y.example.net', proxied: false, flatten: true, tags: [] }, zone)).toEqual({ type: 'CNAME', name: 'x.example.com', content: 'y.example.net', ttl: 1, comment: '', proxied: false, settings: { flatten_cname: true } });
   });
   it('reads tags as people write them', () => {
-    expect(readTags('owner:web, shop,, shop,a : b:c')).toEqual(['owner:web', 'shop:', 'a:b:c']);
+    expect(readTags('owner:web\n shop\n\nshop\r\na : b:c')).toEqual(['owner:web', 'shop:', 'a:b:c']);
+    // What the dashboard or Terraform wrote stays as it is when another tag is added.
+    expect(readTags(['note:a, b', 'team:web'].map(showTag).join('\n') + '\nnew')).toEqual(['note:a, b', 'team:web', 'new:']);
     expect(tagsProblem(['owner:web'])).toBeNull();
     expect(['a b:', 'cf-x:', `${'n'.repeat(33)}:`, `a:${'v'.repeat(101)}`].map((t) => tagsProblem([t]))).not.toContain(null);
     expect(tagsProblem(Array.from({ length: 21 }, (_, i) => `t${i}:`))).toMatch(/20/);
@@ -306,6 +308,9 @@ describe('security insights', () => {
     // One reason cannot follow another one directly.
     expect(archiveSteps(insight({ user_classification: 'other' }), { reason: 'accept_risk', note: 'x' }).map((s) => s.body)).toEqual([{ classification: null }, { classification: 'accept_risk', rationale: 'x' }, { dismiss: true }]);
     expect(archiveSteps(insight(), null)).toHaveLength(1);
+    // A note goes along with its reason, also if that one was chosen before.
+    expect(archiveSteps(insight({ user_classification: 'accept_risk' }), { reason: 'accept_risk', note: 'why' }).map((s) => s.body)).toEqual([{ classification: null }, { classification: 'accept_risk', rationale: 'why' }, { dismiss: true }]);
+    expect(archiveSteps(insight({ user_classification: 'false_positive' }), { reason: 'false_positive', note: ' ' }).map((s) => s.body)).toEqual([{ dismiss: true }]);
   });
   it('opens only addresses of Cloudflare', () => {
     expect(fixLink('/abc/dns')).toBe('https://dash.cloudflare.com/abc/dns');

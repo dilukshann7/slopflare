@@ -7,7 +7,7 @@ import { dash, num } from '../lib/format';
 import { go } from '../lib/route';
 import type { DnsRecord, Zone } from '../lib/types';
 import { LineChart } from '../ui/chart';
-import { Figures, Tile } from '../ui/figures';
+import { Figures, Tile, useRange } from '../ui/figures';
 import { Async, Badge, Button, CopyButton, Dialog, Field, FormError, Segmented } from '../ui/kit';
 import './zone.css';
 import './email.css';
@@ -97,7 +97,7 @@ const DATES = 'filter: { date_geq: $since, date_leq: $until }';
 /** Messages of the account or of one domain, by what happened to them. */
 export function SendingFigures({ zone }: { zone?: Zone }) {
   const account = useAccount();
-  const [span, setSpan] = useState<'7' | '30'>('7');
+  const [range, setRange] = useRange('email', '7d'), span = range === '30d' ? '30' : '7';
   const id = zone?.id ?? account.id, days = lastDays(Number(span));
   const from = zone ? 'zones(filter: { zoneTag: $id })' : 'accounts(filter: { accountTag: $id })';
   const variables = { id, since: days[0], until: days.at(-1) };
@@ -118,7 +118,7 @@ export function SendingFigures({ zone }: { zone?: Zone }) {
           <div className="stack">
             <div className="row between wrap">
               <h2 className="part-title">Messages in the last {span} days</h2>
-              <Segmented label="Time" value={span} onChange={setSpan} options={[['7', '7 days'], ['30', '30 days']]} />
+              <Segmented label="Time" value={span} onChange={(days) => setRange(`${days}d`)} options={[['7', '7 days'], ['30', '30 days']]} />
             </div>
             <div className="tiles">
               <Tile label="Delivered" value={num(totals.delivered)} note={share(totals.delivered)} />

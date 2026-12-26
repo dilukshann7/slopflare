@@ -50,6 +50,12 @@ export function Dns({ zone }: { zone: Zone }) {
     setAsked(() => null);
   }, [asked]);
   const close = () => { setEditing(null); setStart(null); };
+  const heading = useRef<HTMLHeadingElement>(null), gone = useRef(false);
+  useEffect(() => {
+    // The button that had the focus went away with its row, or with the selection.
+    if (gone.current && document.activeElement === document.body) heading.current?.focus();
+    gone.current = false;
+  }, [records.data]);
   const usage = useApi(['dns-usage', zone.id], () => get<{ record_quota: number; record_usage: number }>(`${path}/usage`));
 
   const proxy = useAction((r: DnsRecord) => call({ method: 'PATCH', path: `${path}/${enc(r.id)}`, body: { proxied: !r.proxied } }), {
@@ -72,13 +78,15 @@ export function Dns({ zone }: { zone: Zone }) {
       body: <><div className="mono">{r.type} {r.name}</div><p style={{ marginTop: 10 }}>Visitors and services that rely on it stop resolving once caches expire.</p></>,
       action: 'Delete record',
     });
-    if (yes) remove.mutate(r);
+    if (!yes) return;
+    gone.current = true;
+    remove.mutate(r, { onError: () => { gone.current = false; } });
   };
 
   return (
     <div className="stack">
       <Card
-        title={<h2>Records</h2>}
+        title={<h2 ref={heading} tabIndex={-1}>Records</h2>}
         actions={
           <>
             <SearchBox value={text} onChange={(v) => { setText(v); setLimit(PAGE); }} placeholder="Filter by name or value" />
@@ -179,7 +187,7 @@ export function Dns({ zone }: { zone: Zone }) {
         </Async>
       </Card>
       <Dnssec zone={zone} />
-      {many && <ManyDialog zone={zone} kind={many.kind} ids={many.ids} all={records.data ?? []} onClose={() => setMany(null)} onDone={() => { setMany(null); setSelected(new Set()); }} />}
+      {many && <ManyDialog zone={zone} kind={many.kind} ids={many.ids} all={records.data ?? []} onClose={() => setMany(null)} onDone={() => { gone.current = true; setMany(null); setSelected(new Set()); }} />}
       {editing && <RecordDialog zone={zone} record={editing === 'new' ? null : editing} all={records.data ?? []} start={start ?? undefined} onClose={close} />}
       {dialog === 'import' && <ImportDialog zone={zone} existing={records.data ?? []} onScan={() => setDialog('scan')} onClose={() => setDialog(null)} />}
       {dialog === 'export' && <ExportDialog zone={zone} records={records.data ?? []} onClose={() => setDialog(null)} />}
@@ -197,7 +205,7 @@ const clashText = (clash: DnsRecord[], zone: string) => (clash.length ? `A CNAME
 function RecordDialog({ zone, record, all, start, onClose }: { zone: Zone; record: DnsRecord | null; all: DnsRecord[]; /** For a new record. */ start?: { name: string; type?: string }; onClose: () => void }) {
   const paid = isPaid(zone), extras = { ...((paid || record?.tags?.length) && { tags: record?.tags ?? [] }), flatten: record?.settings?.flatten_cname === true };
   const [form, setForm] = useState<RecordForm>(() => ({ ...(record ? fromRecord(record, zone.name) : { ...emptyForm(TYPES.includes(start?.type ?? '') ? start!.type : undefined), name: start?.name ?? '' }), ...extras }));
-  const [tags, setTags] = useState(() => (record?.tags ?? []).map(showTag).join(', '));
+  const [tags, setTags] = useState(() => (record?.tags ?? []).map(showTag).join('\n'));
   const [error, setError] = useState<string | null>(null);
   const [tries, setTries] = useState(0);
   const set = (patch: Partial<RecordForm>) => {
@@ -316,7 +324,7 @@ function RecordDialog({ zone, record, all, start, onClose }: { zone: Zone; recor
           <Switch label="Answer with the address" checked={form.flatten === true} onChange={(v) => set({ flatten: v })} />
         </div>
       )}
-      {form.tags && <Field label="Tags (optional)" hint="For your own order, such as owner:web, shop. Commas separate them. Only members of the account see them."><input value={tags} spellCheck={false} onChange={(e) => { setTags(e.target.value); set({ tags: readTags(e.target.value) }); }} /></Field>}
+      {form.tags && <Field label="Tags (optional)" hint="For your own order, one for each line, such as owner:web or shop. Only members of the account see them."><textarea rows={3} value={tags} spellCheck={false} onChange={(e) => { setTags(e.target.value); set({ tags: readTags(e.target.value) }); }} /></Field>}
       <FormError error={error} attempt={tries} />
     </Dialog>
   );

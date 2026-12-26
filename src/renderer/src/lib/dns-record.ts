@@ -10,8 +10,8 @@ export const commentLimit = (zone: Pick<Zone, 'plan'>) => (isPaid(zone) ? 500 : 
 /* ---------- Tags ---------- */
 
 const TAGS = 20, NAME = 32, VALUE = 100;
-/** Tags out of what somebody typed: "owner:web, shop". */
-export const readTags = (text: string) => [...new Set(text.split(/[\n,]/).map((t) => t.trim()).filter(Boolean).map((t) => { const at = t.indexOf(':'); return at < 0 ? `${t}:` : `${t.slice(0, at).trim()}:${t.slice(at + 1).trim()}`; }))];
+/** Tags out of what somebody typed, one for each line. A value can contain a comma. */
+export const readTags = (text: string) => [...new Set(text.split('\n').map((t) => t.trim()).filter(Boolean).map((t) => { const at = t.indexOf(':'); return at < 0 ? `${t}:` : `${t.slice(0, at).trim()}:${t.slice(at + 1).trim()}`; }))];
 export const showTag = (tag: string) => tag.replace(/:$/, '');
 export function tagsProblem(tags: string[]): string | null {
   for (const tag of tags) {

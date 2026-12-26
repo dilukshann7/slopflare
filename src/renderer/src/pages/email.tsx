@@ -7,9 +7,10 @@ import { bridge, call, CfError, enc, get, graphql, saveAs, useAction, useApi } f
 import { canSendFrom, chunks, groupMail, idForms, inDays, isAddress, joinEvents, mailFields, mailFilter, mailStatus, olderThan, readAddresses, REPUTATION, suspendsAt, type Limits, type MailEvent, type Reputation } from '../lib/email';
 import type { Filter } from '../lib/filters';
 import { ago, dash, dateTime, num, percent } from '../lib/format';
+import type { RangeId } from '../lib/ranges';
 import { createBody, type Resource, type Row } from '../lib/resource';
 import { go } from '../lib/route';
-import { Figures } from '../ui/figures';
+import { Figures, useRange } from '../ui/figures';
 import { Filters } from '../ui/filters';
 import { Async, Badge, Button, Card, CopyButton, Dialog, Empty, Field, FormError, IconButton, Page, Segmented } from '../ui/kit';
 import { FormDialog, ResourceCard, useResource } from '../ui/resource';
@@ -24,7 +25,7 @@ export function EmailSending({ part, id }: { part?: string; id?: string }) {
   if (part === 'messages' && id) return <MessagePage key={id} id={id} />;
   const current = PARTS.find(([p]) => p === part)?.[0] ?? 'overview';
   return (
-    <Page title="Email sending" actions={<Button kind="primary" onClick={() => setTesting(true)}><Send size={14} /> Send a test email</Button>}>
+    <Page title="Email sending" part={current === 'overview' ? undefined : PARTS.find(([p]) => p === current)![1]} actions={<Button kind="primary" onClick={() => setTesting(true)}><Send size={14} /> Send a test email</Button>}>
       <Segmented label="Show" value={current} onChange={(p) => (p === 'overview' ? go('email') : go('email', p))} options={PARTS} />
       {current === 'overview' ? <Overview /> : current === 'suppressions' ? <Suppressions /> : <Messages />}
       {testing && <TestEmail onClose={() => setTesting(false)} />}
@@ -269,22 +270,23 @@ async function loadEvents(account: string, { since, until = inDays(0), ids, filt
   return data.viewer.accounts[0]?.events ?? [];
 }
 
-const PERIODS: [string, string][] = [['1', '24 hours'], ['7', '7 days'], ['30', '30 days']];
+const PERIODS: [id: RangeId, label: string, days: number][] = [['24h', '24 hours', 1], ['7d', '7 days', 7], ['30d', '30 days', 30]];
 
 function Messages() {
   const account = useAccount(), domains = useSendingDomains();
   const [id, setId] = useState(''), [filters, setFilters] = useState<Filter[]>([]);
-  // The range stays the same until another one is chosen, so that older messages fit to those that are there.
-  const [period, setPeriod] = useState(() => ({ days: '7', since: inDays(-7) }));
+  const [chosen, choose] = useRange('email', '7d'), [range, label, days] = PERIODS.find(([p]) => p === chosen) ?? PERIODS[1];
+  // The start stays the same until another period is chosen, so that older messages fit to those that are there.
+  const [since, setSince] = useState(() => inDays(-days));
   const query = useInfiniteQuery<MailEvent[], CfError, MailEvent[], unknown[], string | undefined>({
-    queryKey: ['email-sending', account.id, 'messages', period.since, filters],
-    queryFn: ({ pageParam }) => loadEvents(account.id, { since: period.since, until: pageParam, filters }),
+    queryKey: ['email-sending', account.id, 'messages', since, filters],
+    queryFn: ({ pageParam }) => loadEvents(account.id, { since, until: pageParam, filters }),
     initialPageParam: undefined,
     getNextPageParam: (page) => olderThan(page, LOADED),
     select: ({ pages }) => joinEvents(pages),
     placeholderData: keepPreviousData,
   });
-  const mails = useMemo(() => groupMail(query.data ?? []), [query.data]), label = PERIODS.find(([days]) => days === period.days)![1];
+  const mails = useMemo(() => groupMail(query.data ?? []), [query.data]);
   return (
     <>
       <Card pad title="What happened to a message">
@@ -295,9 +297,9 @@ function Messages() {
       </Card>
       <div className="row between wrap">
         <Filters fields={mailFields(domains.data?.domains.map((d) => d.name) ?? [])} value={filters} onChange={setFilters} />
-        <Segmented label="Period" value={period.days} onChange={(days) => setPeriod({ days, since: inDays(-Number(days)) })} options={PERIODS} />
+        <Segmented label="Period" value={range} onChange={(id) => { choose(id); setSince(inDays(-PERIODS.find(([p]) => p === id)![2])); }} options={PERIODS.map(([p, name]) => [p, name])} />
       </div>
-      <Card title={<><h2>Messages</h2>{mails.length > 0 && <span className="count">{num(mails.length)}{query.hasNextPage && '+'}</span>}</>} actions={<IconButton label="Load the newest messages" onClick={() => setPeriod({ days: period.days, since: inDays(-Number(period.days)) })}><RefreshCw size={15} className={query.isFetching && !query.isFetchingNextPage ? 'spin' : ''} /></IconButton>}>
+      <Card title={<><h2>Messages</h2>{mails.length > 0 && <span className="count">{num(mails.length)}{query.hasNextPage && '+'}</span>}</>} actions={<IconButton label="Load the newest messages" onClick={() => setSince(inDays(-days))}><RefreshCw size={15} className={query.isFetching && !query.isFetchingNextPage ? 'spin' : ''} /></IconButton>}>
         <Async query={query} rows={8} needs="Account Analytics Read">
           {() => !mails.length ? <Empty title={filters.length ? 'No message matches' : `No messages in the last ${label}`}>{filters.length ? 'Remove a filter, or choose a longer period. Cloudflare keeps messages for about a month.' : 'A message shows up here a few minutes after it was sent.'}</Empty> : (
             <>

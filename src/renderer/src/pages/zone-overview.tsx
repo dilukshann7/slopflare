@@ -13,7 +13,7 @@ import { ask, Async, Button, Card, CopyButton, Empty } from '../ui/kit';
 import { useResource } from '../ui/resource';
 import { Trend, Trends } from '../ui/trend';
 import { AttackMode } from './zone-attack';
-import { NEED, RANKS, useDay, useFilters } from './zone-data';
+import { NEED, RANKS, useDay, useFilters, usePeriod } from './zone-data';
 import { DEVELOPMENT, SettingRow, useSetting } from './zone-settings';
 
 /** How a domain is doing, and the way to everything else. */
@@ -116,7 +116,7 @@ type Lists = { path: { count: number; dimensions: { value: string } }[]; country
 
 /** What is asked for most, and from where. A click opens it in the analytics. */
 function Busiest({ zone }: { zone: Zone }) {
-  const [, setFilters] = useFilters(zone);
+  const [, setFilters] = useFilters(zone), [, setPeriod] = usePeriod(['24h']);
   const query = useApi(['zone-busiest', zone.id], () => {
     const list = (by: string) => `httpRequestsAdaptiveGroups(limit: 20, filter: { datetime_geq: $since, datetime_leq: $until, requestSource: "eyeball" }, orderBy: [count_DESC]) { count dimensions { value: ${by} } }`;
     return gather<Lists>(zone.id, 'ZoneBusiest', { path: list(RANKS.path.by), country: list(RANKS.country.by) }, { ...rangeOf('24h') });
@@ -124,7 +124,7 @@ function Busiest({ zone }: { zone: Zone }) {
   const { path, country } = query.data ?? {};
   // The figures above already say what is wrong, or that there was no traffic.
   if (!path?.length && !country?.length) return null;
-  const open = (field: string) => ({ id }: { id: string }) => { if (id) setFilters([{ field, op: 'is', value: id }]); go('zones', zone.id, 'analytics'); };
+  const open = (field: string) => ({ id }: { id: string }) => { if (id) setFilters([{ field, op: 'is', value: id }]); setPeriod('24h'); go('zones', zone.id, 'analytics'); };
   const items = (list: Lists['path'], name: (value: string) => string) => top(list, (g) => name(g.dimensions.value), (g) => g.count, (g) => g.dimensions.value);
   return (
     <div className="stack tight">

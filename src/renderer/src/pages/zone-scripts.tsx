@@ -1,6 +1,7 @@
 import { ArrowUpRight } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { bridge, CfError, enc, get, useApi } from '../lib/api';
+import { stretch } from '../lib/compute-figures';
 import { ago, dash, dateTime, num } from '../lib/format';
 import type { Resource, Row } from '../lib/resource';
 import type { Zone } from '../lib/types';
@@ -52,7 +53,7 @@ function Details({ zone, kind, id, row, onClose }: { zone: Zone; kind: Kind; id:
                 {kind !== 'cookies' && fact('Address', <span className="row" style={{ gap: 4 }}><span className="mono break">{d.url}</span><CopyButton text={String(d.url)} label="Copy address" /></span>)}
                 {fact('Host', d.host ?? dash)}
                 {kind !== 'cookies' && fact('Known as harmful', d.url_reported_malicious || d.domain_reported_malicious ? <Badge status="critical" label={[...(d.malicious_url_categories ?? []), ...(d.malicious_domain_categories ?? [])].join(', ') || 'Yes'} /> : 'No')}
-                {kind === 'cookies' && <>{fact('Set by', d.type === 'first_party' ? 'Your site' : 'Not known')}{fact('Domain and path', [d.domain_attribute, d.path_attribute].filter(Boolean).join(' ') || dash)}{fact('Only over HTTPS', d.secure_attribute === undefined ? dash : d.secure_attribute ? 'Yes' : 'No')}{fact('Hidden from scripts', d.http_only_attribute === undefined ? dash : d.http_only_attribute ? 'Yes' : 'No')}{fact('SameSite', d.same_site_attribute ?? dash)}{fact('Ends', d.max_age_attribute ? `After ${num(Math.round(d.max_age_attribute / 86_400))} days` : d.expires_attribute ? dateTime(d.expires_attribute) : 'With the browser')}</>}
+                {kind === 'cookies' && <>{fact('Set by', d.type === 'first_party' ? 'Your site' : 'Not known')}{fact('Domain and path', [d.domain_attribute, d.path_attribute].filter(Boolean).join(' ') || dash)}{fact('Only over HTTPS', d.secure_attribute === undefined ? dash : d.secure_attribute ? 'Yes' : 'No')}{fact('Hidden from scripts', d.http_only_attribute === undefined ? dash : d.http_only_attribute ? 'Yes' : 'No')}{fact('SameSite', d.same_site_attribute ?? dash)}{fact('Ends', d.max_age_attribute ? `After ${stretch(d.max_age_attribute * 1000)}` : d.expires_attribute ? dateTime(d.expires_attribute) : 'With the browser')}</>}
                 {fact('First seen', <>{dateTime(d.first_seen_at)}{d.first_page_url && <span className="muted">, on {d.first_page_url}</span>}</>)}
                 {fact('Last seen', <>{dateTime(d.last_seen_at)} <span className="muted">({ago(d.last_seen_at)})</span></>)}
                 {versions.length > 1 && fact('Changed', `${num(versions.length)} versions, the newest from ${dateTime(versions[0].fetched_at)}`)}

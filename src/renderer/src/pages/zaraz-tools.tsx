@@ -1,8 +1,12 @@
 import { ArrowUpRight, ChartNoAxesColumn, ChevronLeft, CodeXml, Image, Info, Megaphone, Pencil, Plus, Trash2, type LucideIcon } from 'lucide-react';
 import { useId, useState, type ReactNode } from 'react';
+import { useAccount } from '../lib/account';
+import { usePins } from '../lib/pins';
 import type { Row } from '../lib/resource';
+import { useWantedRow } from '../lib/wanted';
 import { ACTION_NAME, actionName, actionsOf, hiddenPath, isOld, kindOf, KINDS, nameAction, needsVendor, newId, newTool, pageviewOf, pictureCode, productOf, purposesOf, same, toolProblem, triggersOf, type Action, type Config, type Consent, type Kind, type Setting, type Tool } from '../lib/zaraz';
 import { ask, Button, Card, Dialog, Empty, Field, FormError, IconButton, Switch } from '../ui/kit';
+import { RowPin } from '../ui/pin';
 import { toast } from '../ui/toast';
 import type { PartProps } from './zaraz';
 import { dashboard, saveLabel, useBusy, useSave, type Setup } from './zaraz-use';
@@ -11,7 +15,8 @@ export function Tools({ zone, setup }: PartProps) {
   const { config } = setup.doc;
   const [open, setOpen] = useState<{ id?: string; seen: Setup } | null>(null);
   const save = useSave(zone), busy = useBusy(zone);
-  const tools = Object.entries(config.tools ?? {});
+  const tools = Object.entries(config.tools ?? {}), pins = usePins(useAccount().id);
+  useWantedRow('zaraz-tools', { rows: tools, loading: false, idOf: ([id]) => id, noun: 'tool' }, ([id]) => setOpen({ id, seen: setup }));
   const purposes = Object.fromEntries(purposesOf(config.consent).map((p) => [p.id, p.name]));
   const consent = !!config.consent?.enabled;
 
@@ -49,6 +54,7 @@ export function Tools({ zone, setup }: PartProps) {
                     {consent && <td><div className="cell">{tool.defaultPurpose ? purposes[tool.defaultPurpose] ?? 'A deleted purpose' : <span className="muted">Runs without asking</span>}</div></td>}
                     <td><Switch label={`Run ${tool.name}`} checked={!!tool.enabled} disabled={busy} onChange={(on) => toggle(id, tool, on)} /></td>
                     <td className="end">
+                      <RowPin pin={{ name: tool.name, to: ['zones', zone.id, 'zaraz', 'tools'], note: 'Zaraz tool', row: { list: 'zaraz-tools', id } }} pins={pins} />
                       <IconButton label={`Edit ${tool.name}`} disabled={busy} onClick={() => setOpen({ id, seen: setup })}><Pencil size={15} /></IconButton>
                       <IconButton label={`Delete ${tool.name}`} danger disabled={busy} onClick={() => remove(id, tool)}><Trash2 size={15} /></IconButton>
                     </td>

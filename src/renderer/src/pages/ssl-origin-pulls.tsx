@@ -16,10 +16,14 @@ interface Certificate { id: string; issuer?: string; status?: string; expires_on
 interface Pair { cert_id: string; hostname: string; enabled?: boolean | null; status?: string }
 type Level = 'zone' | 'host';
 
+const PAIR_STATES: Record<string, [status: string, label: string]> = { active: ['active', 'Active'], pending_deployment: ['pending', 'On its way'], deployment_timed_out: ['failed', 'Took too long'] };
+
 /** Private keys and certificates are not needed here, so they do not stay in memory. */
 const safe = (rows: Row[]) => rows.map((r) => { for (const path of ['private_key', 'certificate']) dropPath(r, path); return r as unknown as Certificate; }).filter((c) => !['deleted', 'pending_deletion'].includes(c.status ?? ''));
+/** Without a state, Cloudflare leaves out hostnames that were added or switched a moment ago. */
+const PAIRS = { status: 'active,pending_deployment,deployment_timed_out' };
 const usePulls = (zone: Zone) => useApi(['origin-pulls', zone.id], async () => {
-  const base = `/zones/${zone.id}/origin_tls_client_auth`, [settings, own, single, pairs] = await Promise.all([get<{ enabled?: boolean } | null>(`${base}/settings`), getAll<Row>(base, {}, 100), getAll<Row>(`${base}/hostnames/certificates`, {}, 100), getAll<Pair>(`${base}/hostnames`, {}, 100)]);
+  const base = `/zones/${zone.id}/origin_tls_client_auth`, [settings, own, single, pairs] = await Promise.all([get<{ enabled?: boolean } | null>(`${base}/settings`), getAll<Row>(base, {}, 100), getAll<Row>(`${base}/hostnames/certificates`, {}, 100), getAll<Pair>(`${base}/hostnames`, PAIRS, 100)]);
   return { enabled: settings?.enabled === true, zone: safe(own), host: safe(single), pairs: pairs.filter((p) => p.enabled !== null) };
 });
 
@@ -59,8 +63,8 @@ export function OriginPulls({ zone }: { zone: Zone }) {
             {data.pairs.length > 0 && (
               <div className="table-wrap">
                 <table>
-                  <thead><tr><th>Hostname</th><th>Certificate</th><th>On</th><th><span className="sr">Actions</span></th></tr></thead>
-                  <tbody>{data.pairs.map((p) => <tr key={p.hostname}><td>{p.hostname}</td><td>{data.host.find((c) => c.id === p.cert_id)?.issuer || <span className="mono">{p.cert_id.slice(0, 8)}</span>}</td><td><Switch label={`On: ${p.hostname}`} checked={p.enabled === true} disabled={pair.isPending} onChange={async (on) => { if (on || (await ask({ title: `Stop showing the certificate to ${p.hostname}?`, body: `${refuse} The certificate of the whole domain is not shown for this hostname either.`, action: 'Stop showing it' }))) pair.mutate({ ...p, enabled: on }); }} /></td><td className="end"><IconButton danger label={`Remove ${p.hostname}`} disabled={pair.isPending} onClick={async () => { if (await ask({ title: `Remove ${p.hostname}?`, body: `Its requests get the certificate of the whole domain, if that is on. ${refuse}`, action: 'Remove hostname' })) pair.mutate({ ...p, enabled: null }); }}><Trash2 size={15} /></IconButton></td></tr>)}</tbody>
+                  <thead><tr><th>Hostname</th><th>Certificate</th><th>State</th><th>On</th><th><span className="sr">Actions</span></th></tr></thead>
+                  <tbody>{data.pairs.map((p) => <tr key={p.hostname}><td>{p.hostname}</td><td>{data.host.find((c) => c.id === p.cert_id)?.issuer || <span className="mono">{p.cert_id.slice(0, 8)}</span>}</td><td><Badge status={PAIR_STATES[p.status ?? '']?.[0] ?? p.status ?? 'unknown'} label={PAIR_STATES[p.status ?? '']?.[1]} /></td><td><Switch label={`On: ${p.hostname}`} checked={p.enabled === true} disabled={pair.isPending} onChange={async (on) => { if (on || (await ask({ title: `Stop showing the certificate to ${p.hostname}?`, body: `${refuse} The certificate of the whole domain is not shown for this hostname either.`, action: 'Stop showing it' }))) pair.mutate({ ...p, enabled: on }); }} /></td><td className="end"><IconButton danger label={`Remove ${p.hostname}`} disabled={pair.isPending} onClick={async () => { if (await ask({ title: `Remove ${p.hostname}?`, body: `Its requests get the certificate of the whole domain, if that is on. ${refuse}`, action: 'Remove hostname' })) pair.mutate({ ...p, enabled: null }); }}><Trash2 size={15} /></IconButton></td></tr>)}</tbody>
                 </table>
               </div>
             )}

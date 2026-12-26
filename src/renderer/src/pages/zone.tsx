@@ -18,6 +18,7 @@ import { DnsTab } from './zone-dns-parts';
 import { EmailTab } from './email-domain';
 import { BlockedContent, useRegionNames } from './hostname-parts';
 import { LogsTab } from './logpush';
+import { placeName } from './palette';
 import { ZONE_ITEMS } from './zone-items';
 import { Overview } from './zone-overview';
 import { Parts } from './zone-parts';
@@ -77,7 +78,7 @@ export function ZonePage({ zoneId, tab: place, sub }: { zoneId: string; tab?: st
       title={name ?? '\u00a0'}
       back={back}
       sub={zone.data && <State zone={zone.data} />}
-      part={place && [TABS.find(([id]) => id === tab)?.[1], /^[a-z-]+$/.test(sub ?? '') && sub!.replaceAll('-', ' ')].filter(Boolean).join(', ')}
+      part={place && placeName(tab, sub)}
       actions={zone.data && (
         <>
           <Button onClick={() => bridge.openExternal(`https://${name}`)}><ExternalLink size={14} /> Visit site</Button>

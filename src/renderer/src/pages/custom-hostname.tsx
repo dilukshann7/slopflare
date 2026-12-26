@@ -2,11 +2,10 @@ import { ClipboardCopy, ExternalLink, Pencil, RotateCw, Trash2 } from 'lucide-re
 import { useState } from 'react';
 import { ZONE } from '../data/resources';
 import { bridge, call, CfError, copy, enc, get, useAction, useApi } from '../lib/api';
-import { fresh } from '../lib/careful';
 import { ago, dash, dateTime, num } from '../lib/format';
 import { leave } from '../lib/leave';
-import { aboutStatus, customerText, delegationOf, hostnameState, ownershipOf, proofsOf, sslBody, stepOf, type CustomHostname } from '../lib/proof';
-import type { Row } from '../lib/resource';
+import { aboutStatus, customerText, delegationOf, hostnameState, ownershipOf, proofsOf, settable, sslBody, stepOf, type CustomHostname } from '../lib/proof';
+import { changedSince, type Row } from '../lib/resource';
 import { go } from '../lib/route';
 import type { Zone } from '../lib/types';
 import { ask, Async, Badge, Button, Card, CopyButton, Empty, Field, Page, Switch } from '../ui/kit';
@@ -50,7 +49,11 @@ interface Props { zone: Zone; hostname: CustomHostname; path: string; refresh: u
 function Setup({ zone, hostname: h, path, refresh }: Props) {
   const fallback = useFallback(zone).data, target = fallback?.origin, active = hostnameState(h.status)[0] === 'active', step = stepOf(h.ssl?.status), ownership = active ? [] : ownershipOf(h), certificate = step === 'ready' ? [] : proofsOf(h.ssl?.validation_records), forever = step === 'ready' ? [] : delegationOf(h.ssl?.dcv_delegation_records);
   const errors = (h.ssl?.validation_errors ?? []).map((e) => e.message).filter(Boolean) as string[], waits = !!h.ssl && step !== 'ready' && step !== 'gone';
-  const again = useAction(() => call({ method: 'PATCH', path, body: { ssl: sslBody(h.ssl!, {}, isEnterprise(zone)) } }), { success: 'Cloudflare is checking again', refresh, needs: NEEDS });
+  const again = useAction(async () => {
+    // Cloudflare looks again when it gets the settings once more, so they have to be the ones it has now.
+    const now = await get<CustomHostname>(path);
+    if (now.ssl) await call({ method: 'PATCH', path, body: { ssl: sslBody(now.ssl, {}, isEnterprise(zone)) } });
+  }, { success: 'Cloudflare is checking again', refresh, needs: NEEDS });
   if (active && !waits) return null;
   const text = customerText(h, target, [...ownership.slice(0, 1), ...certificate]);
   return (
@@ -87,11 +90,15 @@ const METHODS: [string, string][] = [['http', 'With a file, which Cloudflare ser
 const TLS = ['1.0', '1.1', '1.2', '1.3'];
 
 function Settings({ zone, hostname: h, path, refresh }: Props) {
-  const [open, setOpen] = useState<Part>(), fallback = useFallback(zone).data?.origin, ssl = h.ssl, own = !!ssl && !ssl.method, set = ssl?.settings ?? {}, enterprise = isEnterprise(zone);
-  const save = async (change: Row) => { await fresh(path, h, change, 'hostname'); await call({ method: 'PATCH', path, body: change }); }, saveSsl = (change: Row) => save({ ssl: sslBody(ssl!, change, enterprise) });
+  const [open, setOpen] = useState<{ part: Part; was: CustomHostname }>(), fallback = useFallback(zone).data?.origin, ssl = h.ssl, own = !!ssl && !ssl.method, set = ssl?.settings ?? {}, enterprise = isEnterprise(zone);
+  // The page loads again while something is pending, but a form belongs to the hostname as it was when it opened.
+  const was = open?.was ?? h, save = async (change: Row) => {
+    if (changedSince(settable(was, enterprise), settable(await get<CustomHostname>(path), enterprise), change, {})) throw new Error('This hostname was changed elsewhere after you opened it, so nothing was saved. Close this window and open it again, so that the other change is not lost.');
+    await call({ method: 'PATCH', path, body: change });
+  }, saveSsl = (change: Row) => save({ ssl: sslBody(was.ssl!, change, enterprise) });
   const toggle = useAction(({ setting, on }: { setting: 'http2' | 'tls_1_3'; on: boolean }) => saveSsl({ settings: { ...set, [setting]: on ? 'on' : 'off' } }), { success: 'Hostname saved', refresh, needs: NEEDS });
   const remove = useAction(() => call({ method: 'DELETE', path }), { success: 'Hostname deleted', refresh: [['resource', `/zones/${zone.id}/custom_hostnames`], ['hostname-quota', zone.id]], needs: NEEDS, onDone: () => leave(['zones', zone.id, 'hostnames', HOSTNAMES.id, h.id], 'zones', zone.id, 'hostnames', HOSTNAMES.id) });
-  const row = (title: string, text: string, part: Part, label: string) => <div className="setting"><div className="grow"><h3>{title}</h3><p className="break">{text}</p></div><Button onClick={() => setOpen(part)}><Pencil size={14} /> {label}</Button></div>, form = { hostname: h, refresh, onClose: () => setOpen(undefined) };
+  const row = (title: string, text: string, part: Part, label: string) => <div className="setting"><div className="grow"><h3>{title}</h3><p className="break">{text}</p></div><Button onClick={() => setOpen({ part, was: h })}><Pencil size={14} /> {label}</Button></div>, form = { hostname: was, refresh, onClose: () => setOpen(undefined) };
   return (
     <>
       {ssl && (
@@ -119,10 +126,10 @@ function Settings({ zone, hostname: h, path, refresh }: Props) {
         <div className="setting"><div className="grow"><h3>ID</h3><p className="mono break">{h.id}</p></div><CopyButton text={h.id} label="Copy ID" /></div>
         <div className="setting"><div className="grow"><h3>Delete this hostname</h3><p>Visitors of {h.hostname} get an error until the customer points it elsewhere.</p></div><Button kind="danger" busy={remove.isPending} onClick={async () => { if (await ask({ title: `Delete ${h.hostname}?`, body: 'The customer’s domain stops working at once, and its certificate is deleted. The customer has to prove everything again if it comes back.', action: 'Delete hostname', typeToConfirm: h.hostname.length <= 60 ? h.hostname : 'delete' })) remove.mutate(); }}><Trash2 size={14} /> Delete hostname</Button></div>
       </Card>
-      {open === 'origin' && <OriginDialog {...form} zone={zone} save={save} />}
-      {open === 'method' && <MethodDialog {...form} save={saveSsl} />}
-      {open === 'tls' && <TlsDialog {...form} zone={zone} save={saveSsl} />}
-      {open === 'ciphers' && <CiphersDialog {...form} save={saveSsl} />}
+      {open?.part === 'origin' && <OriginDialog {...form} zone={zone} save={save} />}
+      {open?.part === 'method' && <MethodDialog {...form} save={saveSsl} />}
+      {open?.part === 'tls' && <TlsDialog {...form} zone={zone} save={saveSsl} />}
+      {open?.part === 'ciphers' && <CiphersDialog {...form} save={saveSsl} />}
     </>
   );
 }
