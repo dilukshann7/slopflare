@@ -39,6 +39,8 @@ beforeAll(async () => {
   zones = mock.db.zones;
   const cloudflare = new CloudflareClient(() => TOKEN, mock.base);
   (globalThis as Row).window = { slopflare: { request: async (req: ApiRequest) => (broken(req) ? { ok: false, status: 500, errors: [{ code: 9500, message: 'Internal error' }], result: null } : cloudflare.request(req as never)) } };
+  // Alone and first: it is still being replaced while the pages below load side by side.
+  await import('../../src/renderer/src/ui/kit');
   const [zaraz, schemas, tokens] = await Promise.all([import('../../src/renderer/src/pages/zaraz'), import('../../src/renderer/src/pages/api-shield-schemas'), import('../../src/renderer/src/pages/api-shield-tokens')]);
   pages = { ...zaraz, ...schemas, ...tokens } as never;
 });

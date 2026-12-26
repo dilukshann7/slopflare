@@ -45,6 +45,8 @@ beforeAll(async () => {
   mock = await startMock();
   const cloudflare = new CloudflareClient(() => TOKEN, mock.base);
   (globalThis as Row).window = { slopflare: { onUpload: () => () => {}, request: async (req: ApiRequest) => (refused(req) ? { ok: false, status: 403, errors: [{ code: 10000, message: 'Authentication error' }], result: null } : cloudflare.request(req as never)) } };
+  // Alone and first: it is still being replaced while the pages below load side by side.
+  await import('../../src/renderer/src/ui/kit');
   const [account, section, email] = await Promise.all([import('../../src/renderer/src/lib/account'), import('../../src/renderer/src/pages/section'), import('../../src/renderer/src/pages/email')]);
   Account = account.AccountContext.Provider as never;
   Section = section.Section as never;

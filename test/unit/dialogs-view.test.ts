@@ -59,6 +59,8 @@ beforeAll(async () => {
   mock = await startMock();
   const cloudflare = new CloudflareClient(() => TOKEN, mock.base);
   (globalThis as Row).window = { addEventListener() {}, removeEventListener() {}, slopflare: { onUpload: () => () => {}, request: cloudflare.request.bind(cloudflare) } };
+  // Alone and first: it is still being replaced while the pages below load side by side.
+  await import('../../src/renderer/src/ui/kit');
   const [{ AccountContext }, ...rest] = await Promise.all([import('../../src/renderer/src/lib/account'), import('../../src/renderer/src/pages/dns-many'), import('../../src/renderer/src/pages/zone-dns'), import('../../src/renderer/src/pages/worker-editor'), import('../../src/renderer/src/pages/worker-releases')]);
   parts = Object.assign({ Account: AccountContext.Provider }, ...rest);
   // The mock sets up its Workers with the first request.
@@ -202,6 +204,52 @@ describe('many DNS records at once', () => {
     expect(writes()).toEqual([]);
     expect(ui.ok.mock.calls).toEqual([['Stopped. Nothing was changed']]);
     expect(named('Cancel')).toBeTruthy();
+  });
+});
+
+describe('another type for a DNS record', () => {
+  const zone = () => mock.db.zones[0], field = (label: string, value: string) => { draw(); ((ui.drawn.findLast(({ props }) => props?.label === label)!.props as Row).children as { props: Row }).props.onChange({ target: { value } }); };
+  const edit = async (type: string, to: string, label: string, value: string) => {
+    mock.db.records = [{ id: 'one', type, name: `www.${zone().name}`, content: type === 'TXT' ? '"x"' : '203.0.113.10', ttl: 300, proxied: false, proxiable: type !== 'TXT', comment: 'Ours', tags: ['owner:web'] }];
+    await open('Dns', { zone: zone() });
+    await press(`Edit record www, ${type}`);
+    field('Type', to);
+    field(label, value);
+    mock.log.length = 0;
+    await dialog()!.onSubmit();
+    await idle();
+  };
+  it('adds the new record before it deletes the old one', async () => {
+    await edit('TXT', 'A', 'IPv4 address', '203.0.113.7');
+    expect(ui.ask.mock.calls[0][0].body.props.children[0].props.children).toContain('always has an answer');
+    expect(writes().map((r) => [r.path.split('/').pop(), r.body.type ?? r.body])).toEqual([['dns_records', 'A'], ['batch', { deletes: [{ id: 'one' }] }]]);
+    expect(writes()[0].body).toMatchObject({ comment: 'Ours', tags: ['owner:web'] });
+    expect(ui.ok.mock.calls).toEqual([['Record replaced']]);
+  });
+  it('does it in one step where Cloudflare cannot keep both, and says so', async () => {
+    await edit('A', 'CNAME', 'Target', 'web.example.net');
+    expect(ui.ask.mock.calls[0][0]).toMatchObject({ safe: false });
+    expect(writes().map((r) => r.body)).toEqual([{ deletes: [{ id: 'one' }], posts: [{ type: 'CNAME', name: `www.${zone().name}`, content: 'web.example.net', ttl: 300, comment: 'Ours', proxied: false, tags: ['owner:web'] }] }]);
+  });
+  it('sends nothing after "Cancel", or if somebody else changed the record', async () => {
+    ui.ask.mockResolvedValue(false);
+    await edit('TXT', 'A', 'IPv4 address', '203.0.113.7');
+    expect(writes()).toEqual([]);
+    ui.ask.mockResolvedValue(true);
+    mock.db.records[0].content = '"changed elsewhere"';
+    await dialog()!.onSubmit();
+    await idle();
+    expect(writes()).toEqual([]);
+    expect(ui.error.mock.calls[0][0]).toContain('changed elsewhere');
+  });
+  it('says that both are there if the old one could not be deleted, and does not add it again', async () => {
+    const bridge = (globalThis as Row).window.slopflare, real = bridge.request;
+    bridge.request = (req: Row) => (req.body?.deletes ? Promise.resolve({ ok: false, status: 500, errors: [{ message: 'try later' }] }) : real(req));
+    await edit('TXT', 'A', 'IPv4 address', '203.0.113.7');
+    bridge.request = real;
+    expect(ui.ok).not.toHaveBeenCalled();
+    expect(ui.error.mock.calls.map(([t]) => t)).toEqual([expect.stringContaining('both are used. Delete the TXT record www in the list.')]);
+    expect(dialog()).toBeUndefined();
   });
 });
 

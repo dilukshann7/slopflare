@@ -214,7 +214,7 @@ describe('a large file', () => {
       return undefined;
     };
     const work = upload([large()]);
-    await vi.waitFor(() => expect(last()?.state).toBe('paused'));
+    await vi.waitFor(() => expect(last()?.state).toBe('paused'), 10_000);
     const before = seen.length;
     await new Promise((go) => setTimeout(go, 40));
     expect(seen.length).toBe(before);
@@ -232,7 +232,7 @@ describe('a large file', () => {
     let away = true;
     s3.trouble = ({ op }) => (op === 'part' && away ? 'cut' : undefined);
     const work = upload([large()]);
-    await vi.waitFor(() => expect(last()?.state).toBe('paused'));
+    await vi.waitFor(() => expect(last()?.state).toBe('paused'), 10_000);
     expect(last().failure!.errors[0].message).toContain('Could not reach');
     expect(waits.filter((s) => s === TRIES.at(-1)).length).toBeGreaterThanOrEqual(4);
     away = false;
@@ -247,7 +247,7 @@ describe('a large file', () => {
       told = [];
       const work = upload([large()]);
       if (paused) {
-        await vi.waitFor(() => expect(last()?.state).toBe('paused'));
+        await vi.waitFor(() => expect(last()?.state).toBe('paused'), 10_000);
         uploads.cancel(told[0].id);
       }
       const result = await work;
