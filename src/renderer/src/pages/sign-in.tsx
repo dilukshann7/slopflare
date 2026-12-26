@@ -80,7 +80,7 @@ export function Protect({ apps, place, title, about, name, warning, confirm, off
         {children}
         {!app ? <Button onClick={() => setEditing(true)}><Lock size={13} /> Require sign-in</Button> : (
           <div className="row" style={{ flex: 'none' }}>
-            {editable ? <Button aria-label={`Change who can open it: ${title}`} onClick={() => setEditing(true)}>Change</Button> : state!.kind !== 'open' && <Button aria-label={`Open in Access: ${title}`} onClick={() => go('access')}>Open in Access</Button>}
+            {editable ? <Button aria-label={`Change who can open it: ${title}`} onClick={() => setEditing(true)}>Change</Button> : state!.kind !== 'open' && <Button aria-label={`Open in Access: ${title}`} onClick={() => go('access', 'apps', app.id, 'policies')}>Open in Access</Button>}
             {!isShared(app) && <Button aria-label={`${!exception ? 'Turn off sign-in' : above ? 'Require sign-in again' : 'Remove the exception'}: ${title}`} busy={remove.isPending} onClick={async () => {
               if (await ask(!exception ? { title: 'Turn off the sign-in?', body: off, action: 'Turn off sign-in' }
                 : above ? { title: 'Require sign-in again?', body: 'The exception is deleted, and the wider rule applies here again. Who is not on its list sees a sign-in page at once.', action: 'Require sign-in' }
@@ -174,7 +174,7 @@ export function WorkerSignIn({ name, tag, hosts }: { name: string; tag?: string;
             {appsForHosts(apps, hosts).map(({ app, uri }) => (
               <div key={app.id + uri} className="setting">
                 <div className="grow"><h3 className="mono break">{uri}</h3><p className="break">Has a rule of its own, “{app.name ?? 'Application without a name'}”. It counts before the ones above.</p></div>
-                <Button aria-label={`Open the rule for ${uri} in Access`} onClick={() => go('access')}>Open in Access</Button>
+                <Button aria-label={`Open the rule for ${uri} in Access`} onClick={() => go('access', 'apps', app.id, 'policies')}>Open in Access</Button>
               </div>
             ))}
           </>

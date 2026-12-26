@@ -1,15 +1,16 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { CircleAlert, Info, KeyRound, LogOut, Plus, Trash2, TriangleAlert } from 'lucide-react';
+import { CircleAlert, Info, KeyRound, Plus, Trash2, TriangleAlert } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { SECTIONS } from '../data/resources';
 import { PAGE_KINDS, PAGES } from '../data/trust';
 import { useAccount } from '../lib/account';
 import { bridge, call, enc, explain, get, useAction, useApi } from '../lib/api';
+import { appBody, type App } from '../lib/access-apps';
 import { ago, dash, dateTime, num } from '../lib/format';
 import { leave, useLeaveGuard } from '../lib/leave';
-import { assign, contrast, DESIGN, designBody, designProblem, intervalProblem, isKind, KINDS, ownAddress, pageProblem, preview, rotateText, sameDesign, sessionApps, showsPages, STARTER, VARIABLES, type BlockPage, type Checked, type Design, type Finding, type Keys, type Kind, type Session } from '../lib/login-pages';
+import { assign, contrast, DESIGN, designBody, designProblem, intervalProblem, isKind, KINDS, ownAddress, pageProblem, preview, rotateText, sameDesign, showsPages, STARTER, VARIABLES, type BlockPage, type Checked, type Design, type Finding, type Keys, type Kind } from '../lib/login-pages';
 import { organizationKey, organizationPath, useOrganization, type Organization } from '../lib/organization';
-import { changedSince, editBody, type Row } from '../lib/resource';
+import { changedSince, type Row } from '../lib/resource';
 import { go } from '../lib/route';
 import { permissionName } from '../lib/token';
 import { ask, Async, Button, Card, CopyButton, Dialog, Empty, ErrorBox, Field, FormError, Page, Switch } from '../ui/kit';
@@ -20,15 +21,12 @@ import './trust.css';
 const def = (id: string) => SECTIONS.access.find((r) => r.id === id)!;
 const APPS = def('apps');
 const LISTED = def('block-pages');
-const USERS = def('users');
-const ORGANIZATION = 'Access: Organizations, Identity Providers, and Groups';
+export const ORGANIZATION = 'Access: Organizations, Identity Providers, and Groups';
 const plural = (n: number, noun: string) => `${num(n)} ${noun}${n === 1 ? '' : 's'}`;
 const zeroTrust = (path = '') => bridge.openExternal(`https://one.dash.cloudflare.com/${path && `?to=/:account/${path}`}`);
 
-/** An item of Access that has a page of its own. */
-export function AccessItem({ part, id }: { part: 'block-pages' | 'users'; id: string }) {
-  return part === 'users' ? <Person id={id} /> : <EditPage key={id} id={id} />;
-}
+/** A block page of this account. "new" is one that is not there yet. */
+export const BlockPageItem = ({ id }: { id: string }) => <EditPage key={id} id={id} />;
 
 /* ---------- Block pages ---------- */
 
@@ -55,7 +53,7 @@ function PageForm({ page: opened, others, back }: { page?: BlockPage; others: Bl
   const [page, setPage] = useState(opened);
   const [name, setName] = useState(opened?.name ?? '');
   const [kind, setKind] = useState<string>(opened?.type ?? 'identity_denied');
-  const [html, setHtml] = useState(opened?.custom_html ?? STARTER);
+  const [html, setHtml] = useState(opened ? opened.custom_html ?? '' : STARTER);
   const [found, setFound] = useState<{ errors: Finding[]; warnings: Finding[] }>();
   const [error, setError] = useState<string>();
   const [attempt, setAttempt] = useState(0);
@@ -146,12 +144,9 @@ function Shown({ page, all }: { page: BlockPage; all: BlockPage[] }) {
 
   const choose = useAction(async ({ app, use }: { app: Row; use: boolean }) => {
     const path = `/accounts/${account.id}/access/apps/${enc(app.id)}`;
-    const now = await get<Row>(path);
-    if (!APPS.edit!.when!(now)) throw new Error(`${app.name} provisions users. Change it in Cloudflare.`);
+    const now = await get<App>(path);
     if (changedSince(app, now, {}, { keep: ['custom_pages'] })) throw new Error(`The pages of ${app.name} were changed elsewhere. The list is loaded again, so look at it first.`);
-    // The rest of the application is sent back as it is, because the request replaces it.
-    const body = APPS.edit!.prepare!(editBody([], {}, now, APPS.edit!), { row: now, picked: {} }) as Row;
-    await call({ method: 'PUT', path, body: { ...body, custom_pages: assign(now.custom_pages, page, all, use) } });
+    await call({ method: 'PUT', path, body: appBody(now, { custom_pages: assign(now.custom_pages, page, all, use) }) });
   }, { success: ({ app, use }) => (use ? `${app.name} shows this page` : `${app.name} no longer shows this page`), refresh, needs: APPS.needs });
 
   const everywhere = useAction(async ({ on, before: seen }: { on: boolean; /** What the question named. */ before?: string }) => {
@@ -366,61 +361,6 @@ function IntervalDialog({ keys: given, path, queryKey, onClose }: { keys: Keys; 
     <Dialog title="How often the keys change" stay={save.isPending} onClose={() => { if (!save.isPending) onClose(); }} onSubmit={submit} footer={<><Button disabled={save.isPending} onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={save.isPending}>Save</Button></>}>
       <Field label="Days between two changes" hint="From 21 to 365. Each time, servers that keep a copy of the key need the new one within 7 days."><input inputMode="numeric" value={days} onChange={(e) => setDays(e.target.value)} /></Field>
       <FormError error={problem ?? save.error} attempt={attempt} />
-    </Dialog>
-  );
-}
-
-/* ---------- One person ---------- */
-
-function Person({ id }: { id: string }) {
-  const account = useAccount();
-  const { key, query } = useResource(USERS);
-  const person = query.data?.rows.find((r) => r.id === id);
-  const sessions = useApi(['access-sessions', account.id, id], async () => (await get<Session[] | null>(`/accounts/${account.id}/access/users/${enc(id)}/active_sessions`)) ?? []);
-  const [ending, setEnding] = useState(false);
-  const back = { label: 'Users', onClick: () => go('access', 'users') };
-  if (!person) return <Page title={query.data ? 'User' : '\u00a0'} back={back}><Async query={query} bare needs={USERS.needs}>{() => <Card><Empty title="This user is not in the list">They may have been removed since the list was loaded.</Empty></Card>}</Async></Page>;
-  return (
-    <Page back={back} title={person.name || person.email} sub={person.name ? person.email : undefined} actions={<Button onClick={() => setEnding(true)}><LogOut size={14} /> Sign out everywhere</Button>}>
-      <Card title="Sign-ins that are still valid">
-        <Async query={sessions} rows={2} needs={USERS.needs}>
-          {(list) => !list.length ? <Empty title="Not signed in anywhere">{person.last_successful_login ? `The last sign-in was ${ago(person.last_successful_login)}.` : 'This person has not signed in yet.'}</Empty> : (
-            <div className="table-wrap">
-              <table>
-                <thead><tr><th>Applications</th><th>Signed in</th><th>Valid until</th></tr></thead>
-                <tbody>{list.map((s, i) => <tr key={i}><td>{sessionApps(s).join(', ') || dash}</td><td className="muted">{time(s.metadata?.iat)}</td><td className="muted">{time(s.expiration ?? s.metadata?.expires)}</td></tr>)}</tbody>
-              </table>
-            </div>
-          )}
-        </Async>
-      </Card>
-      <Card title="About this person">
-        <div className="trust-facts">
-          <div><span className="muted">Last sign-in</span><span>{person.last_successful_login ? dateTime(person.last_successful_login) : dash}</span></div>
-          <div><span className="muted">Uses a seat for Access</span><span>{person.access_seat ? 'Yes' : 'No'}</span></div>
-          <div><span className="muted">Uses a seat for Gateway</span><span>{person.gateway_seat ? 'Yes' : 'No'}</span></div>
-        </div>
-      </Card>
-      {ending && <EndDialog email={person.email} refresh={[key, ['access-sessions', account.id, id]]} onClose={() => setEnding(false)} />}
-    </Page>
-  );
-}
-
-const time = (seconds?: number) => (seconds ? dateTime(new Date(seconds * 1000).toISOString()) : dash);
-
-function EndDialog({ email, refresh, onClose }: { email: string; refresh: (string | null | unknown)[][]; onClose: () => void }) {
-  const account = useAccount();
-  const [devices, setDevices] = useState(false);
-  const end = useAction(async () => {
-    const { result } = await call<boolean>({ method: 'POST', path: `${organizationPath(account.id)}/revoke_user`, body: { email, ...(devices ? { devices: true } : {}) } });
-    if ((result as unknown) === false) throw new Error('Cloudflare did not end the sessions of this person. Try it again.');
-  }, { success: `${email} is signed out everywhere`, refresh, needs: ORGANIZATION, inline: true, onDone: onClose });
-  return (
-    <Dialog title={`Sign out ${email} everywhere?`} stay={end.isPending} onClose={() => { if (!end.isPending) onClose(); }} onSubmit={() => end.mutate()} footer={<><Button disabled={end.isPending} onClick={onClose}>Cancel</Button><Button type="submit" kind="danger" busy={end.isPending}>Sign out</Button></>}>
-      <p className="muted">This person has to sign in again in every application. Unsaved work there can be lost.</p>
-      <div className="trust-warn"><TriangleAlert size={16} /><div>They can sign in again after about a minute, as long as a policy lets them in. To keep somebody out, block their account at your login method first, or change the policies.</div></div>
-      <div className="row between"><div><div>Also disconnect their devices</div><div className="small muted">Every device of this person has to join your organization again before it reaches private networks.</div></div><Switch label="Also disconnect their devices" checked={devices} onChange={setDevices} /></div>
-      <FormError error={end.error} />
     </Dialog>
   );
 }

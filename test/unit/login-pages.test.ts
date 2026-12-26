@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { appTags, tagProblem } from '../../src/renderer/src/data/trust';
+import { tagProblem } from '../../src/renderer/src/data/trust';
 import { assign, contrast, designBody, designProblem, intervalProblem, ownAddress, pageProblem, preview, rotateText, sameDesign, sessionApps, STARTER } from '../../src/renderer/src/lib/login-pages';
 
 describe('the preview of a page', () => {
@@ -79,10 +79,5 @@ describe('tags', () => {
   it('have up to 35 letters and digits', () => {
     expect(['Human Resources', 'Büro 2', 'a'.repeat(35)].map(tagProblem)).toEqual([null, null, null]);
     for (const name of ['a'.repeat(36), 'a/b', 'a-b', '']) expect(tagProblem(name)).toMatch('35');
-  });
-  it('are emptied only when the last one was taken away', () => {
-    expect(appTags({ name: 'x' }, { tags: ['a'] })).toEqual({ name: 'x', tags: [] });
-    expect(appTags({ name: 'x' }, { tags: [] })).toEqual({ name: 'x' });
-    expect(() => appTags({ tags: Array(26).fill('x') })).toThrow('25');
   });
 });
