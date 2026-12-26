@@ -64,7 +64,7 @@ function Switches({ dataset, now, on }: { dataset: string; now?: Tracing; on: bo
     await call({ method: 'PUT', path: `/accounts/${account.id}/observability/config/datasets/${enc(dataset)}`, body: tracingBody(fresh, change) });
   }, { success: (c) => ('enabled' in c ? (c.enabled ? 'Cloudflare records your agents now' : 'Cloudflare no longer records your agents') : 'Share saved'), refresh: [key], needs: WRITE });
   const turn = async (to: boolean) => {
-    const yes = await ask(to ? { title: 'Record what your agents do?', safe: true, action: 'Turn on', body: <div className="stack tight"><p>Cloudflare keeps the runs of agents that send them, for 7 days. That includes what people wrote to them and what they answered, unless their code leaves it out.</p><p>Everybody who may see logs in this account can read it. It counts towards the data for logs and traces: Workers Free includes 0.5 GB a day, Workers Paid 50 GB a month, and each GB after that costs $0.25.</p></div> }
+    const yes = await ask(to ? { title: 'Record what your agents do?', safe: true, action: 'Turn on', body: <div className="stack tight"><p>Cloudflare keeps the runs of agents that send them, for 7 days. That includes what people wrote to them and what they answered, unless their code leaves it out.</p><p>Everybody who may see logs in this account can read it. It counts towards the data for logs and traces: Workers Free includes 0.5 GB a day, Workers Paid 50 GB a month, and each GB after that costs $0.25. Storing costs extra from about 43 GB a month on.</p></div> }
       : { title: 'Stop recording your agents?', action: 'Turn off', body: 'New runs no longer appear here. What is already recorded stays until its 7 days are over.' });
     if (yes) save.mutate({ enabled: to });
   };

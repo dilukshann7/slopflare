@@ -3,7 +3,7 @@ import { ArrowUpRight, CircleAlert, Clock, KeyRound, RefreshCw, Wrench } from 'l
 import { useState, type ReactNode } from 'react';
 import { SECTIONS } from '../data/resources';
 import type { App } from '../lib/access-apps';
-import { rulesOf, saysPolicy, stateOf, STATES, type Policy } from '../lib/access-rules';
+import { rulesOf, saysPolicy, saysState, stateOf, type Policy } from '../lib/access-rules';
 import { useAccount } from '../lib/account';
 import { bridge, call, enc, get, useAction, useApi } from '../lib/api';
 import { num } from '../lib/format';
@@ -24,6 +24,8 @@ import './mcp.css';
 export const NEEDS = 'MCP Portals';
 export const [PORTALS, SERVERS] = SECTIONS.mcp;
 export const DASHBOARD = 'https://one.dash.cloudflare.com/?to=/:account/access/ai-controls/mcp-server-portal';
+/** For a window whose item was changed elsewhere. */
+export const OPEN_AGAIN = 'Close this window and open it again, so that the other change is not lost.';
 export const basePath = (account: string) => `/accounts/${account}/access/ai-controls/mcp`;
 
 export const usePortals = () => { const { query, ...list } = useResource(PORTALS); return { ...list, query, rows: query.data?.rows as McpPortal[] | undefined }; };
@@ -144,7 +146,7 @@ export function useAllow(of: Item) {
 /** Says who gets in, and asks first if that is more than a few chosen people. */
 export async function sureWho(name: string, policies: Policy[], names: Parameters<typeof stateOf>[1]) {
   const state = stateOf(policies, names);
-  return state === 'limited' || ask({ title: `Let people use ${name}?`, body: <div className="stack tight"><p>{STATES[state][2]}</p>{policies.map((p) => <p key={p.id}>{saysPolicy(p, names)}</p>)}</div>, action: 'Let them in' });
+  return state === 'limited' || ask({ title: `Let people use ${name}?`, body: <div className="stack tight"><p>{saysState(policies, names)[2]}</p>{policies.map((p) => <p key={p.id}>{saysPolicy(p, names)}</p>)}</div>, action: 'Let them in' });
 }
 
 export function WhoMay(of: Item) {

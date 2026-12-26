@@ -1,36 +1,39 @@
 import { ChevronRight, CircleAlert, CircleCheck, Pencil, Plus, Trash2 } from 'lucide-react';
-import { useMemo, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { SERVER_STATES } from '../data/mcp';
 import { useAccount, useZones } from '../lib/account';
+import { plural } from '../lib/ai-search';
 import { call, CfError, getAll, useAction, useApi } from '../lib/api';
+import { useOpened } from '../lib/careful';
 import { ago, dateTime, num } from '../lib/format';
 import { leave, useLeaveGuard } from '../lib/leave';
 import { addressOf, basesOf, basesOfServer, capabilities, clientConfig, CODE_MODES, exposed, linksOf, newLink, portalBody, portalState, TARGET, troubleOf, withHidden, type Capability, type Link, type McpPortal, type McpServer } from '../lib/mcp';
-import type { Row } from '../lib/resource';
 import { go } from '../lib/route';
 import { planRecord, zoneFor, type DnsEntry } from '../lib/tunnel';
 import type { Zone } from '../lib/types';
 import { ask, Async, Badge, Button, Card, CopyButton, Dialog, Empty, Field, FormError, IconButton, Page, SearchBox, Switch, Tabs } from '../ui/kit';
 import { toast } from '../ui/toast';
 import { ChangeDialog } from './compute-forms';
-import { appOf, Calls, forgetApp, NEEDS, useApps, useDays, usePortal, useServers, WhoMay } from './mcp-parts';
+import { appOf, Calls, forgetApp, NEEDS, OPEN_AGAIN, useApps, useDays, usePortal, useServers, WhoMay } from './mcp-parts';
 import { Capabilities, toolWords } from './mcp-tools';
 import type { ItemProps } from './registry';
 
 type Tab = 'overview' | 'servers' | 'people' | 'settings';
 const TABS: [Tab, string][] = [['overview', 'Overview'], ['servers', 'Servers and tools'], ['people', 'Who may use it'], ['settings', 'Settings']];
 
-/** Writes a change of a portal. Its servers are replaced as a whole, so it is read again right before, and looked at afterwards. */
-function useSavePortal(portal: McpPortal, success: string, options: { onDone?: () => void; inline?: boolean } = {}) {
-  const { path, load, refresh } = usePortal(portal.id);
-  return useAction(async (change: Parameters<typeof portalBody>[1]) => {
+/** Writes a change of a portal that was made while it looked like `seen`. Its servers are replaced as a whole, so it is read again right before, and looked at afterwards. */
+function useSavePortal(id: string, success: string, { overtaken, ...options }: { /** What helps if somebody else was faster. */ overtaken: string; onDone?: () => void; inline?: boolean }) {
+  const { path, load, refresh } = usePortal(id);
+  return useAction(async ({ seen, change }: { seen: McpPortal; change: NonNullable<Parameters<typeof portalBody>[1]> }) => {
     const now = await load();
-    if (portalState(now) !== portalState(portal)) throw new Error('This portal was changed elsewhere after you opened it, so nothing was saved. It is loaded again, so look at it first.');
+    if (portalState(now) !== portalState(seen)) throw new Error(`This portal was changed elsewhere after you opened it, so nothing was saved. ${overtaken}`);
     await call({ method: 'PUT', path, body: portalBody(now, change) });
-    const { links } = change ?? {};
-    if (!links) return;
-    if (exposed(await load(), links)) throw new Error('Cloudflare saved the portal, but its tools are not all as you chose. Look at them now, so that nobody gets more than you want.');
-  }, { success, refresh, needs: NEEDS, ...options });
+    // It is saved by now, so a failed look at it is no reason to keep the draft.
+    const after = change.links && await load().catch(() => null);
+    if (after === null) toast.error('The portal is saved, but its tools could not be checked. Look at them once more.');
+    else if (after && exposed(after, change.links!)) toast.error('Cloudflare saved the portal, but its tools are not all as you chose. Look at them now, so that nobody gets more than you want.');
+    else if (success) toast.ok(success);
+  }, { refresh, needs: NEEDS, ...options });
 }
 
 export function PortalPage({ id, tab: at }: ItemProps) {
@@ -126,16 +129,18 @@ function entriesOf(portal: McpPortal, links: Link[], all: McpServer[]): Entry[] 
   });
 }
 
-function Servers({ portal }: { portal: McpPortal }) {
-  const all = useServers(), first = useMemo(() => linksOf(portal), [portal]), [draft, setDraft] = useState<Link[] | null>(null), [open, setOpen] = useState<string | undefined>(portal.servers?.length === 1 ? portal.servers[0].server_id : undefined), [adding, setAdding] = useState(false);
-  const links = draft ?? first, list = entriesOf(portal, links, all.rows ?? []), before = entriesOf(portal, first, all.rows ?? []), dirty = !!draft && JSON.stringify(draft) !== JSON.stringify(first), latest = useRef(dirty);
+function Servers({ portal: live }: { portal: McpPortal }) {
+  // The portal is loaded again in the background, but a draft belongs to the portal that it was made from.
+  const all = useServers(), [draft, setDraft] = useState<{ links: Link[]; seen: McpPortal } | null>(null), portal = draft?.seen ?? live, [open, setOpen] = useState<string | undefined>(portal.servers?.length === 1 ? portal.servers[0].server_id : undefined), [adding, setAdding] = useState(false);
+  const first = linksOf(portal), links = draft?.links ?? first, list = entriesOf(portal, links, all.rows ?? []), before = entriesOf(portal, first, all.rows ?? []), dirty = !!draft, latest = useRef(dirty);
   latest.current = dirty;
   useLeaveGuard(() => latest.current, { title: `Leave ${portal.name} without saving?`, body: 'Its servers and tools stay as they were.', action: 'Leave' });
-  const save = useSavePortal(portal, 'Portal saved', { inline: true, onDone: () => setDraft(null) });
-  const change = (link: Link) => setDraft(links.map((l) => (l.server_id === link.server_id ? link : l)));
+  const save = useSavePortal(portal.id, 'Portal saved', { overtaken: 'Discard your changes to see it as it is now.', inline: true, onDone: () => setDraft(null) });
+  const forget = () => { setDraft(null); save.reset(); }, choose = (next: Link[]) => (JSON.stringify(next) === JSON.stringify(first) ? forget() : setDraft({ links: next, seen: portal }));
+  const change = (link: Link) => choose(links.map((l) => (l.server_id === link.server_id ? link : l)));
   const lost = first.filter((l) => !links.some((x) => x.server_id === l.server_id)), nameOf = (id: string) => (portal.servers?.find((s) => s.server_id === id) ?? all.rows?.find((s) => s.id === id))?.name ?? id;
   const submit = async () => {
-    if (!lost.length || (await ask({ title: lost.length === 1 ? `Take ${nameOf(lost[0].server_id)} out of ${portal.name}?` : `Take ${lost.length} servers out of ${portal.name}?`, body: <>People lose these tools the next time they connect{lost.length > 1 && <>: <b>{lost.map((l) => nameOf(l.server_id)).join(', ')}</b></>}. The {lost.length === 1 ? 'server itself stays' : 'servers themselves stay'}, but what you chose for the tools in this portal is lost.</>, action: 'Save portal' }))) save.mutate({ links });
+    if (!lost.length || (await ask({ title: lost.length === 1 ? `Take ${nameOf(lost[0].server_id)} out of ${portal.name}?` : `Take ${lost.length} servers out of ${portal.name}?`, body: <>People lose these tools the next time they connect{lost.length > 1 && <>: <b>{lost.map((l) => nameOf(l.server_id)).join(', ')}</b></>}. The {lost.length === 1 ? 'server itself stays' : 'servers themselves stay'}, but what you chose for the tools in this portal is lost.</>, action: 'Save portal' }))) save.mutate({ seen: portal, change: { links } });
   };
   return (
     <>
@@ -147,7 +152,7 @@ function Servers({ portal }: { portal: McpPortal }) {
               <header>
                 <button type="button" aria-expanded={shown} onClick={() => setOpen(shown ? undefined : id)}><ChevronRight size={15} /><span className="grow"><b>{name}</b><small>{toolWords(tools, prompts)}{!was && ', new'}</small></span></button>
                 {server?.status && server.status !== 'ready' && <Badge status={server.status === 'error' ? 'error' : 'pending'} label={SERVER_STATES[server.status]} />}
-                <IconButton danger label={`Take ${name} out of this portal`} disabled={save.isPending} onClick={() => setDraft(links.filter((_, n) => n !== i))}><Trash2 size={15} /></IconButton>
+                <IconButton danger label={`Take ${name} out of this portal`} disabled={save.isPending} onClick={() => choose(links.filter((_, n) => n !== i))}><Trash2 size={15} /></IconButton>
               </header>
               {shown && (
                 <div className="mcp-inside">
@@ -166,10 +171,10 @@ function Servers({ portal }: { portal: McpPortal }) {
       {dirty && (
         <div className="ac-save" role="status">
           <span className="grow"><b>Nothing is saved yet.</b> People see the change the next time they connect.<FormError error={save.error} attempt={save.submittedAt} /></span>
-          <span className="row"><Button disabled={save.isPending} onClick={() => setDraft(null)}>Discard</Button><Button kind="primary" busy={save.isPending} onClick={submit}>Save portal</Button></span>
+          <span className="row"><Button disabled={save.isPending} onClick={forget}>Discard</Button><Button kind="primary" busy={save.isPending} onClick={submit}>Save portal</Button></span>
         </div>
       )}
-      {adding && <AddServers rows={(all.rows ?? []).filter((s) => !links.some((l) => l.server_id === s.id))} onClose={() => setAdding(false)} onAdd={(chosen) => { setDraft([...links, ...chosen.map(newLink)]); setAdding(false); }} />}
+      {adding && <AddServers rows={(all.rows ?? []).filter((s) => !links.some((l) => l.server_id === s.id))} onClose={() => setAdding(false)} onAdd={(chosen) => { choose([...links, ...chosen.map(newLink)]); setAdding(false); }} />}
     </>
   );
 }
@@ -182,7 +187,7 @@ function AddServers({ rows, onAdd, onClose }: { rows: McpServer[]; onAdd: (serve
         <>
           <p className="muted">All tools of a server are on at first, unless they are off at the server itself. You can change that before you save.</p>
           {rows.length > 8 && <SearchBox value={text} onChange={setText} placeholder="Search servers" />}
-          <div className="ac-pick">{found.map((s) => <label key={s.id}><input type="checkbox" checked={chosen.includes(s.id)} onChange={(e) => setChosen(e.target.checked ? [...chosen, s.id] : chosen.filter((id) => id !== s.id))} /><span className="truncate" title={s.hostname}>{s.name}</span><span className="small muted">{s.status === 'ready' ? `${num(s.tools?.length ?? 0)} tools` : SERVER_STATES[s.status ?? ''] ?? ''}</span></label>)}</div>
+          <div className="ac-pick">{found.map((s) => <label key={s.id}><input type="checkbox" checked={chosen.includes(s.id)} onChange={(e) => setChosen(e.target.checked ? [...chosen, s.id] : chosen.filter((id) => id !== s.id))} /><span className="truncate" title={s.hostname}>{s.name}</span><span className="small muted">{s.status === 'ready' ? plural(s.tools?.length ?? 0, 'tool') : SERVER_STATES[s.status ?? ''] ?? ''}</span></label>)}</div>
         </>
       )}
     </Dialog>
@@ -192,10 +197,10 @@ function AddServers({ rows, onAdd, onClose }: { rows: McpServer[]; onAdd: (serve
 /* ---------- Settings ---------- */
 
 function Settings({ portal }: { portal: McpPortal }) {
-  const account = useAccount(), { path, refresh } = usePortal(portal.id), apps = useApps(), zones = useZones().data ?? [], [editing, setEditing] = useState(false), save = useSavePortal(portal, 'Setting saved');
+  const account = useAccount(), { path, refresh } = usePortal(portal.id), apps = useApps(), zones = useZones().data ?? [], [editing, setEditing] = useState(false), save = useSavePortal(portal.id, 'Setting saved', { overtaken: 'It is loaded again, so look at it first.' });
   const mode = CODE_MODES.find(([id]) => id === (portal.code_mode ?? 'opt_in'));
-  const remove = useAction(async () => {
-    const zone = zoneFor(portal.hostname, zones), left: string[] = [];
+  const remove = useAction(async (zone: Zone | undefined) => {
+    const left: string[] = [];
     await call({ method: 'DELETE', path });
     await forgetApp(account.id, apps.reload, { kind: 'portal', item: portal }).catch((e: Error) => left.push(`its application in Access (${e.message})`));
     // Only the record that leads to portals. Any other one with this name serves something else.
@@ -203,16 +208,17 @@ function Settings({ portal }: { portal: McpPortal }) {
     if (left.length) toast.error(`The portal is deleted, but this is still there: ${left.join(' and ')}.`);
   }, { success: 'Portal deleted', refresh: [...refresh.slice(1), apps.key, dnsKey(account.id, portal.hostname)], needs: NEEDS, onDone: () => leave(['mcp', 'portals', portal.id], 'mcp', 'portals') });
   const askRemove = async () => {
-    if (await ask({ title: `Delete the portal ${portal.name}?`, body: <>Everybody who uses <span className="mono">{addressOf(portal)}</span> loses all of its tools at once. Its application in Access, with the choice of who may use it, and its DNS record are deleted too. The servers stay. This cannot be undone.</>, action: 'Delete portal', typeToConfirm: portal.name.length <= 40 ? portal.name : 'delete' })) remove.mutate();
+    const zone = zoneFor(portal.hostname, zones);
+    if (await ask({ title: `Delete the portal ${portal.name}?`, body: <>Everybody who uses <span className="mono">{addressOf(portal)}</span> loses all of its tools at once. Its application in Access, with the choice of who may use it, {zone ? 'and its DNS record are' : 'is'} deleted too. The servers stay. This cannot be undone.{!zone && ' The app does not find the domain in this account, so delete the DNS record of this address yourself.'}</>, action: 'Delete portal', typeToConfirm: portal.name.length <= 40 ? portal.name : 'delete' })) remove.mutate(zone);
   };
   return (
     <>
       <Card>
         <div className="setting"><div className="grow"><h3>Name and description</h3><p className="break">{portal.name}{portal.description && `. ${portal.description}`}</p></div><Button onClick={() => setEditing(true)}><Pencil size={14} /> Change</Button></div>
         <div className="setting"><div className="grow"><h3>Address</h3><p>Programs of your people know it, so it stays. For another address, make a new portal.</p></div><span className="mono break">{portal.hostname}</span></div>
-        <div className="setting"><div className="grow"><h3>Tools as code</h3><p>{mode?.[2]} It saves room in the conversation if there are many tools.</p></div><select aria-label="Tools as code" value={mode?.[0]} disabled={save.isPending} onChange={(e) => save.mutate({ code_mode: e.target.value })}>{CODE_MODES.map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></div>
+        <div className="setting"><div className="grow"><h3>Tools as code</h3><p>{mode?.[2]} It saves room in the conversation if there are many tools.</p></div><select aria-label="Tools as code" value={mode?.[0]} disabled={save.isPending} onChange={(e) => save.mutate({ seen: portal, change: { code_mode: e.target.value } })}>{CODE_MODES.map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></div>
         <div className="setting"><div className="grow"><h3>Send all calls through Gateway</h3><p>Gateway writes them down and can look for confidential data, for every server in this portal. Servers that only know the old SSE way stop working.</p></div>
-          <Switch label="Send all calls through Gateway" checked={!!portal.secure_web_gateway} disabled={save.isPending} onChange={async (on) => { if (await ask(on ? { title: `Send all calls of ${portal.name} through Gateway?`, body: 'Your policies in Gateway count for them, so some calls may be blocked. Servers that only know the old SSE way cannot be reached any more.', action: 'Turn on', safe: true } : { title: `Send the calls of ${portal.name} past Gateway?`, body: 'Gateway no longer writes them down and no longer looks for confidential data in them.', action: 'Turn off' })) save.mutate({ secure_web_gateway: on }); }} /></div>
+          <Switch label="Send all calls through Gateway" checked={!!portal.secure_web_gateway} disabled={save.isPending} onChange={async (on) => { if (await ask(on ? { title: `Send all calls of ${portal.name} through Gateway?`, body: 'Your policies in Gateway count for them, so some calls may be blocked. Servers that only know the old SSE way cannot be reached any more.', action: 'Turn on', safe: true } : { title: `Send the calls of ${portal.name} past Gateway?`, body: 'Gateway no longer writes them down and no longer looks for confidential data in them.', action: 'Turn off' })) save.mutate({ seen: portal, change: { secure_web_gateway: on } }); }} /></div>
       </Card>
       <Card><div className="setting"><div className="grow"><h3>Delete this portal</h3><p>Everybody loses its tools. The servers stay.</p></div><Button kind="danger" busy={remove.isPending} onClick={askRemove}><Trash2 size={14} /> Delete portal</Button></div></Card>
       <p className="small muted">{portal.created_at && <>Created <span title={dateTime(portal.created_at)}>{ago(portal.created_at)}</span></>}{portal.created_by && ` by ${portal.created_by}`}{portal.modified_at && <>, changed <span title={dateTime(portal.modified_at)}>{ago(portal.modified_at)}</span></>}</p>
@@ -221,10 +227,10 @@ function Settings({ portal }: { portal: McpPortal }) {
   );
 }
 
-function NameDialog({ portal, onClose }: { portal: McpPortal; onClose: () => void }) {
-  const [name, setName] = useState(portal.name), [about, setAbout] = useState(portal.description ?? ''), save = useSavePortal(portal, '', { inline: true }), { refresh } = usePortal(portal.id);
+function NameDialog({ portal: given, onClose }: { portal: McpPortal; onClose: () => void }) {
+  const portal = useOpened(given), [name, setName] = useState(portal.name), [about, setAbout] = useState(portal.description ?? ''), save = useSavePortal(portal.id, '', { overtaken: OPEN_AGAIN, inline: true }), { refresh } = usePortal(portal.id);
   return (
-    <ChangeDialog title="Change name and description" action="Save" success="Changes saved" needs={NEEDS} refresh={refresh} onClose={onClose} problem={() => (!name.trim() ? 'Enter a name.' : null)} same={() => name.trim() === portal.name && about.trim() === (portal.description ?? '')} send={() => save.mutateAsync({ name: name.trim(), description: about.trim() } as Row)}>
+    <ChangeDialog title="Change name and description" action="Save" success="Changes saved" needs={NEEDS} refresh={refresh} onClose={onClose} problem={() => (!name.trim() ? 'Enter a name.' : null)} same={() => name.trim() === portal.name && about.trim() === (portal.description ?? '')} send={() => save.mutateAsync({ seen: portal, change: { name: name.trim(), description: about.trim() } })}>
       <Field label="Name"><input value={name} maxLength={350} onChange={(e) => setName(e.target.value)} /></Field>
       <Field label="Description" hint="Optional"><textarea rows={3} value={about} maxLength={512} onChange={(e) => setAbout(e.target.value)} /></Field>
     </ChangeDialog>

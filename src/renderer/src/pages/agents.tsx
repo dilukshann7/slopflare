@@ -8,7 +8,7 @@ import { ANALYTICS, compares, delta, deltaNote, figures } from '../lib/data-metr
 import type { Filter, FilterField } from '../lib/filters';
 import { ago, dash, dateTime, num } from '../lib/format';
 import { took } from '../lib/observability';
-import { course, pointNames, pointNote, rangeOf, top, type Range, type RangeId } from '../lib/ranges';
+import { course, finest, pointNames, pointNote, rangeOf, top, type Range, type RangeId } from '../lib/ranges';
 import { go } from '../lib/route';
 import { BarList } from '../ui/chart';
 import { RangePicker, useRange } from '../ui/figures';
@@ -43,7 +43,7 @@ function Overview({ tab }: { tab: Tab }) {
   return (
     <Page title="Agents" part={tab === 'overview' ? undefined : TABS.find(([t]) => t === tab)![1]} actions={<>{tab === 'overview' ? <RangePicker value={range} onChange={setRange} /> : tab !== 'recording' && <Segmented label="Period" value={view.hours} onChange={(hours) => change({ hours })} options={HOURS} />}<Button onClick={() => bridge.openExternal(DASHBOARD)}><ArrowUpRight size={14} /> Open in Cloudflare</Button></>}>
       <Tabs tabs={TABS} value={tab} onChange={(t) => go('agents', ...(t === 'overview' ? [] : [t]))} />
-      {tab === 'overview' ? <Use range={range} onPick={(agent, worker) => { change({ hours: '168', filters: [...(agent ? [{ field: 'agent', op: 'is', value: agent } as Filter] : []), { field: 'service', op: 'is', value: worker }] }); go('agents', 'runs'); }} /> : tab === 'recording' ? <AgentRecording /> : <Lists tab={tab} view={view} change={change} />}
+      {tab === 'overview' ? <Use range={range} onPick={(worker) => { change({ hours: '168', filters: [{ field: 'service', op: 'is', value: worker }] }); go('agents', 'runs'); }} /> : tab === 'recording' ? <AgentRecording /> : <Lists tab={tab} view={view} change={change} />}
     </Page>
   );
 }
@@ -67,18 +67,19 @@ async function load(account: string, id: RangeId): Promise<Answer & { range: Ran
   return { slots: [], all: [], agents: [], models: [], ...data, range };
 }
 
-function Use({ range: id, onPick }: { range: RangeId; onPick: (agent: string, worker: string) => void }) {
+function Use({ range: id, onPick }: { range: RangeId; /** The figures know the class of an agent, and its runs can have another name, so only the Worker is the same in both. */ onPick: (worker: string) => void }) {
   const account = useAccount(), query = useApi(['agent-use', account.id, id], () => load(account.id, id), { keep: true });
   return (
     <Async query={query} bare rows={8} needs={ANALYTICS}>
       {({ range, slots, all: [all], before, agents, models }) => {
         if (!all?.uniq?.runs && !agents.length) return <Card><NoAgents what="agents" /></Card>;
-        const points = pointNames(range), was = before?.[0], line = (value: (s: Slot) => number) => course(range, slots, (s) => s.dimensions.slot, value, 'sum'), lines = agentLines(agents, models), tokens = all.sum.inputTokens + all.sum.outputTokens;
+        // How many different ones there were cannot be added up over several hours.
+        const points = pointNames(range), each = finest(range), names = pointNames(each), was = before?.[0], line = (value: (s: Slot) => number, by = range) => course(by, slots, (s) => s.dimensions.slot, value, 'sum'), lines = agentLines(agents, models), tokens = all.sum.inputTokens + all.sum.outputTokens;
         return (
           <div className="stack">
             <Trends>
-              <Trend title="Runs" icon={Bot} value={num(all.uniq?.runs)} delta={delta(range, all.uniq?.runs, was?.uniq?.runs)} note={deltaNote(range)} bars points={points} lines={[{ name: 'Runs', values: line((s) => s.uniq?.runs ?? 0) }]} />
-              <Trend title="Conversations" icon={MessagesSquare} value={num(all.uniq?.sessions)} delta={delta(range, all.uniq?.sessions, was?.uniq?.sessions)} note={all.uniq?.sessions ? `${num((all.uniq.runs) / all.uniq.sessions)} runs in each, on average` : 'Your agents name no conversation'} bars points={points} lines={[{ name: 'Conversations', values: line((s) => s.uniq?.sessions ?? 0), color: 'var(--series-2)' }]} />
+              <Trend title="Runs" icon={Bot} value={num(all.uniq?.runs)} delta={delta(range, all.uniq?.runs, was?.uniq?.runs)} note={deltaNote(range)} bars points={names} lines={[{ name: 'Runs', values: line((s) => s.uniq?.runs ?? 0, each) }]} />
+              <Trend title="Conversations" icon={MessagesSquare} value={num(all.uniq?.sessions)} delta={delta(range, all.uniq?.sessions, was?.uniq?.sessions)} note={all.uniq?.sessions ? `${num((all.uniq.runs) / all.uniq.sessions)} runs in each, on average` : 'Your agents name no conversation'} bars points={names} lines={[{ name: 'Conversations', values: line((s) => s.uniq?.sessions ?? 0, each), color: 'var(--series-2)' }]} />
               <Trend title="Tokens" icon={Coins} value={num(tokens)} delta={delta(range, tokens, was && was.sum.inputTokens + was.sum.outputTokens)} note={`${num(all.sum.inputTokens)} read and ${num(all.sum.outputTokens)} written by the models`} bars points={points} lines={[{ name: 'Read', values: line((s) => s.sum.inputTokens), color: 'var(--series-1)' }, { name: 'Written', values: line((s) => s.sum.outputTokens), color: 'var(--series-3)' }]} />
             </Trends>
             <Card title={<><h2>Agents</h2><span className="count">{num(lines.length)}</span></>}>
@@ -86,7 +87,7 @@ function Use({ range: id, onPick }: { range: RangeId; onPick: (agent: string, wo
                 <thead><tr><th>Agent</th><th>Models</th><th className="num">Runs</th><th className="num">Conversations</th><th className="num">Tokens read</th><th className="num">Tokens written</th></tr></thead>
                 <tbody>{lines.map((a) => (
                   <tr key={a.key}>
-                    <td><div className="cell"><button type="button" className="link" title={`Show the runs of ${a.name || a.worker}`} onClick={() => onPick(a.name, a.worker)}>{a.name || 'Without a name'}</button></div><div className="cell small faint" title={a.worker}>{a.worker}</div></td>
+                    <td><div className="cell"><button type="button" className="link" title={`Show the runs of the Worker ${a.worker}`} onClick={() => onPick(a.worker)}>{a.name || 'Without a name'}</button></div><div className="cell small faint" title={a.worker}>{a.worker}</div></td>
                     <td><div className="cell" title={a.models.join('\n')}>{a.models.length ? `${modelName(a.models[0])}${a.models.length > 1 ? ` and ${a.models.length - 1} more` : ''}` : dash}</div></td>
                     <td className="num">{num(a.runs)}</td><td className="num">{num(a.sessions)}</td><td className="num">{num(a.input)}</td><td className="num">{num(a.output)}</td>
                   </tr>
@@ -94,7 +95,7 @@ function Use({ range: id, onPick }: { range: RangeId; onPick: (agent: string, wo
               </table></div>
             </Card>
             <BarList title="Tokens by model" items={top(models, (m) => m.dimensions.model || 'Not known', (m) => m.sum.inputTokens + m.sum.outputTokens)} empty="No model was asked in this time." />
-            <Remarks>{pointNote(range)} The figures are estimates from samples. What the models cost depends on their provider.</Remarks>
+            <Remarks>{pointNote(range)}{each.step < range.step && ' For runs and conversations it is one hour.'} A conversation counts in each point in which it went on. The figures are estimates from samples. What the models cost depends on their provider.</Remarks>
           </div>
         );
       }}
@@ -106,9 +107,9 @@ function Use({ range: id, onPick }: { range: RangeId; onPick: (agent: string, wo
 
 const PAGE = 50;
 /** A part can be empty although more follows, so it asks on until something is there. */
-async function part<T>(path: string, query: Record<string, string | number | undefined>, cursor?: string): Promise<{ items: T[]; after?: string }> {
+export async function part<T>(path: string, query: Record<string, string | number | undefined>, cursor?: string): Promise<{ items: T[]; after?: string }> {
   for (let tries = 0, at = cursor; ; tries++) {
-    const res = await call<T[]>({ path, query: { ...query, per_page: PAGE, cursor: at } }), items = res.result ?? [], after = (res.resultInfo as { cursors?: { after?: string | null } } | undefined)?.cursors?.after ?? undefined;
+    const res = await call<T[]>({ path, query: { per_page: PAGE, ...query, cursor: at } }), items = res.result ?? [], after = (res.resultInfo as { cursors?: { after?: string | null } } | undefined)?.cursors?.after ?? undefined;
     if (items.length || !after || tries >= 5) return { items, after };
     at = after;
   }
@@ -122,11 +123,11 @@ function Lists({ tab, view, change }: { tab: 'runs' | 'conversations'; view: typ
     queryFn: ({ pageParam }) => part(`${agentsPath(account.id)}/${runs ? 'traces' : 'sessions'}`, { ...about, from: until - Number(view.hours) * 3_600_000, to: until }, pageParam),
     initialPageParam: undefined, getNextPageParam: (last) => last.after, select: ({ pages }) => pages.flatMap((p) => p.items), staleTime: Infinity,
   });
-  // The names of agents and Workers come from the figures, if the token may read them.
+  // The names of Workers come from the figures, if the token may read them. For agents these only have the class, by which no run is found.
   const known = useApi(['agent-use', account.id, '7d'], () => load(account.id, '7d')).data?.agents ?? [];
-  const names = (of: 'agentName' | 'scriptName') => async (typed: string) => [...new Set(known.map((a) => a.dimensions[of]))].filter((n) => n && n.toLowerCase().includes(typed.toLowerCase()));
-  const fields: FilterField[] = [{ id: 'agent', label: 'Agent', ops: ['is'], hint: 'The whole name. Capital and small letters count.', suggest: names('agentName') }, { id: 'service', label: 'Worker', ops: ['is'], hint: 'The whole name', suggest: names('scriptName') }];
+  const those = (names: string[]) => async (typed: string) => [...new Set(names)].filter((n) => n && n.toLowerCase().includes(typed.toLowerCase()));
   const list = query.data ?? [];
+  const fields: FilterField[] = [{ id: 'agent', label: 'Agent', ops: ['is'], hint: 'The whole name, as its runs have it. Capital and small letters count.', suggest: those(list.flatMap((r) => ('agents' in r && r.agents) || [])) }, { id: 'service', label: 'Worker', ops: ['is'], hint: 'The whole name', suggest: those(known.map((a) => a.dimensions.scriptName)) }];
   return (
     <div className="stack">
       <div className="ob-bar"><Filters fields={fields} value={view.filters} onChange={(filters) => change({ filters })} /><span className="ob-tools"><IconButton label={`Load the newest ${tab}`} onClick={() => setUntil(Date.now())}><RefreshCw size={15} className={query.isFetching && !query.isFetchingNextPage ? 'spin' : ''} /></IconButton></span></div>

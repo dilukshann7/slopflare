@@ -1,5 +1,5 @@
 // AI agents: their runs with all steps, conversations, whether they are recorded, and how many tokens they used.
-// A test can set db.agents.refuse for an expression of paths, and db.agents.config.
+// A test can set db.agents.refuse for an expression of paths, db.agents.config, and db.agents.gap for a first part of a list that is empty although more follows.
 import { createHash } from 'node:crypto';
 import { answer, chance, hours, roll } from '../figures.mjs';
 import { TRACES } from './observability.mjs';
@@ -7,7 +7,8 @@ import { TRACES } from './observability.mjs';
 const hash = (text) => createHash('sha1').update(`agent ${text}`).digest('hex');
 const HOUR = 3_600_000, DAY = 24 * HOUR;
 const LLAMA = '@cf/meta/llama-3.3-70b-instruct-fp8-fast', WRITER = 'anthropic/writer-5';
-const AGENTS = [{ agent: 'support-assistant', worker: 'help-chat', model: WRITER, size: 1 }, { agent: 'order-helper', worker: 'help-chat', model: LLAMA, size: 0.35 }, { agent: 'release-notes', worker: 'nightly-report', model: LLAMA, size: 0.06 }];
+/** The figures know an agent by its class, and its runs by the name that its code gives it. */
+const AGENTS = [{ agent: 'support-assistant', worker: 'help-chat', model: WRITER, size: 1 }, { agent: 'order-helper', class: 'OrderHelper', worker: 'help-chat', model: LLAMA, size: 0.35 }, { agent: 'release-notes', worker: 'nightly-report', model: LLAMA, size: 0.06 }];
 export const DATASET = 'workers-agents';
 const text = (content) => ({ type: 'text', content });
 
@@ -53,7 +54,7 @@ export default async function ({ is, A, q, body, method, path, db, ok, fail, sen
   s.config ??= [{ dataset: 'workers-logs', enabled: true, send_to: [{ type: 'cloudflare' }] }, { dataset: DATASET, enabled: true, head_sampling_rate: 1, send_to: [{ type: 'cloudflare' }, { type: 'destination', name: 'honeycomb-traces' }], config: { redact_query_string: true } }];
   if (s.refuse?.test(path)) return fail(403, 10000, 'Authentication error'), true;
   const at = Number(q.get('cursor') ?? 0), per = Number(q.get('per_page') ?? 20), from = Number(q.get('from') ?? Date.now() - DAY), to = Number(q.get('to') ?? Date.now());
-  const page = (list) => send(200, { success: true, errors: [], messages: [{ message: 'Successful request' }], result: list.slice(at, at + per), result_info: { count: Math.min(per, list.length - at), cursors: { after: at + per < list.length ? String(at + per) : null }, from, per_page: per, to } });
+  const page = (list) => s.gap && !q.get('cursor') ? send(200, { success: true, errors: [], messages: [{ message: 'Successful request' }], result: [], result_info: { count: 0, cursors: { after: '0' }, from, per_page: per, to } }) : send(200, { success: true, errors: [], messages: [{ message: 'Successful request' }], result: list.slice(at, at + per), result_info: { count: Math.min(per, list.length - at), cursors: { after: at + per < list.length ? String(at + per) : null }, from, per_page: per, to } });
   let m;
   if (is(`GET ${A}/observability/datasets`)) return ok({ datasets: [['workers-logs', 'Logs of Workers'], ['workers-traces', 'Traces of Workers'], [DATASET, 'Runs of AI agents'], ['r2', 'Access to buckets']].map(([name, description]) => ({ name, description, config_defaults: {}, destination_dataset: null })) }), true;
   if (is(`GET ${A}/observability/config`)) return ok({ datasets: s.config }), true;
@@ -79,8 +80,8 @@ export default async function ({ is, A, q, body, method, path, db, ok, fail, sen
   return false;
 }
 
-const facts = () => hours().flatMap(({ t, busy }) => AGENTS.flatMap(({ agent, worker, model, size }) => {
+const facts = () => hours().flatMap(({ t, busy }) => AGENTS.flatMap(({ agent, class: name = agent, worker, model, size }) => {
   const runs = Math.round(26 * size * busy * (0.7 + 0.6 * chance(`${agent} ${t}`)));
-  return runs ? [{ t, n: runs, d: { agentName: agent, scriptName: worker, model }, v: { runs, sessions: agent === 'release-notes' ? 0 : Math.max(1, Math.round(runs / 2.6)), inputTokens: runs * 2400, outputTokens: runs * 210 } }] : [];
+  return runs ? [{ t, n: runs, d: { agentName: name, scriptName: worker, model }, v: { runs, sessions: agent === 'release-notes' ? 0 : Math.max(1, Math.round(runs / 2.6)), inputTokens: runs * 2400, outputTokens: runs * 210 } }] : [];
 }));
 export const graphql = (query, variables, db) => (/query AgentUse\b/.test(query) ? answer(query, variables, { agentModelInvocationsAdaptiveGroups: db.agents?.quiet ? () => [] : facts }, variables.account === db.accounts[0].id) : undefined);

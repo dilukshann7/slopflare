@@ -162,7 +162,7 @@ export const serverBody = (s: McpServer, change: Row = {}): Row => ({
   name: s.name, ...(s.description ? { description: s.description } : {}), ...(typeof s.secure_web_gateway === 'boolean' ? { secure_web_gateway: s.secure_web_gateway } : {}), ...(typeof s.is_shared_oauth_callback_enabled === 'boolean' ? { is_shared_oauth_callback_enabled: s.is_shared_oauth_callback_enabled } : {}), ...change,
 });
 /** What somebody could have changed elsewhere in the meantime. */
-export const serverState = (s: McpServer) => JSON.stringify([serverBody(s), serverOwn(s.updated_tools), serverOwn(s.updated_prompts)]);
+export const serverState = (s: McpServer) => JSON.stringify([serverBody(s), serverOwn(s.updated_tools), serverOwn(s.updated_prompts), s.auth_config_summary ?? null]);
 export const portalState = (p: McpPortal) => JSON.stringify(portalBody(p));
 
 /** Whether a portal offers more than somebody chose: another server, or a tool that should be off. */

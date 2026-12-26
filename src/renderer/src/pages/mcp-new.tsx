@@ -2,8 +2,8 @@ import { Plus } from 'lucide-react';
 import { useState } from 'react';
 import { rulesOf, type Policy } from '../lib/access-rules';
 import { useAccount, useZones } from '../lib/account';
+import { plural } from '../lib/ai-search';
 import { call, enc, useAction } from '../lib/api';
-import { num } from '../lib/format';
 import { CALLBACK, idFrom, MOST_PORTALS, NEW_SERVER, newPortalBody, newPortalProblem, newServerBody, newServerProblem, portalApp, serverApp, SIGN_INS, TARGET, type McpPortal, type McpServer, type NewServer } from '../lib/mcp';
 import { go } from '../lib/route';
 import { hostnameOf } from '../lib/tunnel';
@@ -51,7 +51,7 @@ function PortalDialog({ onClose }: { onClose: () => void }) {
         <Field label="Address" hint={domain && `People connect to https://${form.hostname}/mcp`}><input className="mono" value={sub} spellCheck={false} onChange={(e) => setSub(e.target.value)} /></Field>
         <Field label="On the domain" hint="The app creates the DNS record."><select value={domain?.id ?? ''} onChange={(e) => setZone(e.target.value)}>{zones.map((z) => <option key={z.id} value={z.id}>{z.name}</option>)}</select></Field>
       </div>
-      {!!servers.rows?.length && <section className="stack tight"><h3>Servers</h3><div className="ac-pick">{servers.rows.map((s) => <label key={s.id}><input type="checkbox" checked={picked.includes(s.id)} onChange={(e) => setPicked(e.target.checked ? [...picked, s.id] : picked.filter((id) => id !== s.id))} /><span className="truncate" title={s.hostname}>{s.name}</span><span className="small muted">{num(s.tools?.length ?? 0)} tools</span></label>)}</div><p className="small muted">All of their tools are on at first. You can choose afterwards.</p></section>}
+      {!!servers.rows?.length && <section className="stack tight"><h3>Servers</h3><div className="ac-pick">{servers.rows.map((s) => <label key={s.id}><input type="checkbox" checked={picked.includes(s.id)} onChange={(e) => setPicked(e.target.checked ? [...picked, s.id] : picked.filter((id) => id !== s.id))} /><span className="truncate" title={s.hostname}>{s.name}</span><span className="small muted">{plural(s.tools?.length ?? 0, 'tool')}</span></label>)}</div><p className="small muted">All of their tools are on at first. You can choose afterwards.</p></section>}
       <section className="stack tight"><h3>Who may use it</h3><PolicyPick chosen={policies} onChange={setPolicies} />{!policies.length && <p className="small muted">Without a policy, nobody gets in. You can choose one later.</p>}</section>
       <FormError error={tried ? (wrong ?? save.error) : null} attempt={tried} />
       <p className="small muted">The DNS record is a CNAME that leads to <span className="mono">{TARGET}</span>.</p>

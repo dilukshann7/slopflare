@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  aliasProblem, appOfPortal, appOfServer, basesOf, capabilities, clientSecret, credentials, exposed, idFrom, idProblem, lastDays, linkOf, linksOf, newLink, newPortalProblem, newServerBody, newServerProblem, NEW_SERVER, onDays, ownOf, portalBody, readHeaders, serverBody, troubleOf, turned, withHidden, withOwn, zoneText,
+  aliasProblem, appOfPortal, appOfServer, basesOf, capabilities, clientSecret, credentials, exposed, idFrom, idProblem, lastDays, linkOf, linksOf, newLink, newPortalProblem, newServerBody, newServerProblem, NEW_SERVER, onDays, ownOf, portalBody, readHeaders, serverBody, serverState, troubleOf, turned, withHidden, withOwn, zoneText,
   type McpPortal, type McpServer, type PortalServer,
 } from '../../src/renderer/src/lib/mcp';
 import { MCP_PORTALS, MCP_SERVERS, portalAnswer } from '../mock/mcp.mjs';
@@ -88,6 +88,12 @@ describe('servers', () => {
     expect(body.client_secret).toBe('new');
     expect(sent).toMatchObject({ auth_mode: 'manual', config: { token_endpoint: 'https://design.example.org/token' }, registration_info: { client_id: 'made-up-client', scope: 'files:read' } });
     expect(body.auth_credentials).not.toContain('new');
+  });
+  it('count as changed if only the client is another one, because a new secret sends the client back', () => {
+    const other = structuredClone(servers[4]);
+    other.auth_config_summary.config.token_endpoint = 'https://design.example.org/other';
+    expect(serverState(other)).not.toBe(serverState(servers[4]));
+    expect(serverState({ ...servers[4], last_synced: 'now' })).toBe(serverState(servers[4]));
   });
   const form = { ...NEW_SERVER, name: 'Docs', id: 'docs-2', url: 'https://docs.example.com/mcp' };
   it.each([

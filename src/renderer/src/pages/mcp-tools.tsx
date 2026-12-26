@@ -1,5 +1,7 @@
 import { ChevronRight, Pencil } from 'lucide-react';
 import { useState } from 'react';
+import { plural } from '../lib/ai-search';
+import { useOpened } from '../lib/careful';
 import { num } from '../lib/format';
 import { aliasProblem, turned, withOwn, type Capability, type Kind, type Own } from '../lib/mcp';
 import { Badge, Button, Dialog, Empty, Field, FormError, IconButton, SearchBox, Segmented, Switch } from '../ui/kit';
@@ -45,8 +47,8 @@ export function Capabilities({ kind, server, list, before, own, onChange, disabl
 }
 
 function EditTool({ what, of, all, onSave, onClose }: { what: string; of: Capability; all: Capability[]; onSave: (own: Own) => void; onClose: () => void }) {
-  const [name, setName] = useState(of.shown), [about, setAbout] = useState(of.about), [tried, setTried] = useState(0);
-  const alias = name.trim() === of.from.name ? '' : name.trim(), problem = !name.trim() ? 'Enter a name.' : aliasProblem(alias, of.name, all);
+  const [name, setName] = useState(of.shown), [about, setAbout] = useState(of.about), [tried, setTried] = useState(0), first = useOpened(of);
+  const alias = name.trim() === of.from.name ? '' : name.trim(), problem = JSON.stringify(first.own) !== JSON.stringify(of.own) ? `This ${what} was changed elsewhere after you opened it. Close this window and open it again.` : !name.trim() ? 'Enter a name.' : aliasProblem(alias, of.name, all);
   const submit = () => { setTried(tried + 1); if (!problem) onSave({ ...of.own, alias, description: about.trim() === of.from.about.trim() ? '' : about.trim() }); };
   return (
     <Dialog title={`Change the ${what} ${of.name}`} onClose={onClose} onSubmit={submit} footer={<><Button className="left" disabled={name === of.from.name && about === of.from.about} onClick={() => { setName(of.from.name); setAbout(of.from.about); }}>Back to the original</Button><Button onClick={onClose}>Cancel</Button><Button type="submit" kind="primary">Apply</Button></>}>
@@ -59,4 +61,4 @@ function EditTool({ what, of, all, onSave, onClose }: { what: string; of: Capabi
 }
 
 export const countOn = (list: Capability[]) => list.filter((c) => c.on).length;
-export const toolWords = (tools: Capability[], prompts: Capability[]) => [tools.length > 0 && `${num(countOn(tools))} of ${num(tools.length)} tools`, prompts.length > 0 && `${num(countOn(prompts))} of ${num(prompts.length)} prompts`].filter(Boolean).join(', ') || 'No tools yet';
+export const toolWords = (tools: Capability[], prompts: Capability[]) => [tools.length > 0 && `${num(countOn(tools))} of ${plural(tools.length, 'tool')}`, prompts.length > 0 && `${num(countOn(prompts))} of ${plural(prompts.length, 'prompt')}`].filter(Boolean).join(', ') || 'No tools yet';

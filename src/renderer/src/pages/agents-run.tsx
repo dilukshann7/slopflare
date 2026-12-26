@@ -9,7 +9,7 @@ import { total } from '../lib/ranges';
 import { go } from '../lib/route';
 import { Tile } from '../ui/figures';
 import { Async, Button, Card, Empty, Page, Tabs } from '../ui/kit';
-import { RunTable } from './agents';
+import { part, RunTable } from './agents';
 import { agentsPath, GUIDE, Hint, READ } from './agents-parts';
 import { useForget } from './observability-parts';
 import { Waterfall } from './observability-traces';
@@ -59,7 +59,7 @@ export function RunPage({ id, tab: at }: { id: string; tab?: string }) {
                   </div>
                 )}
                 <Async query={steps} bare needs={READ} rows={6}>
-                  {({ events, cut }) => <div className="stack">{cut && <Hint>This run has more than {num(EVENTS * PARTS)} steps. The oldest ones are missing here.</Hint>}{tab === 'timeline' ? <Timeline events={events} /> : <Conversation events={events} />}</div>}
+                  {({ events, cut }) => <div className="stack">{cut && <Hint>This run has more than the {num(events.length)} steps here. The oldest ones are missing.</Hint>}{tab === 'timeline' ? <Timeline events={events} /> : <Conversation events={events} />}</div>}
                 </Async>
               </div>
             )}
@@ -119,28 +119,37 @@ const ToolLine = ({ tool: t }: { tool: ToolUse }) => (
 
 /** So many of the latest runs are read for the text. */
 const READ_RUNS = 10;
+/** So many parts of the list of runs are read, with 100 in each. */
+const RUN_PARTS = 5;
 
 export function ConversationPage({ id }: { id: string }) {
   const account = useAccount(), [from] = useState(() => Date.now() - KEPT), [reading, setReading] = useState(false);
   useForget('agents', account.id, 'conversation', id);
   const query = useApi(['agents', account.id, 'conversation', id], async () => {
-    const res = await call<AgentRun[]>({ path: `${agentsPath(account.id)}/traces`, query: { conversation_id: id, from, per_page: 100 } });
-    return { runs: res.result ?? [], more: !!(res.resultInfo as { cursors?: { after?: string | null } } | undefined)?.cursors?.after };
+    const runs: AgentRun[] = [];
+    let after: string | undefined;
+    for (let i = 0; i < RUN_PARTS; i++) {
+      const next = await part<AgentRun>(`${agentsPath(account.id)}/traces`, { conversation_id: id, from, per_page: 100 }, after);
+      runs.push(...next.items);
+      after = next.after;
+      if (!after) break;
+    }
+    return { runs, more: !!after };
   });
   const runs = query.data?.runs ?? [], latest = [...runs].sort((a, b) => (b.traceStartMs ?? 0) - (a.traceStartMs ?? 0)).slice(0, READ_RUNS);
   const text = useApi(['agents', account.id, 'conversation', id, 'events', latest.map((r) => r.traceId)], async () => (await Promise.all(latest.map((r) => loadEvents(account.id, r.traceId)))).flatMap((r) => r.events), { enabled: reading && latest.length > 0 });
-  const errors = total(runs.map((r) => r.errorCount ?? 0)), started = Math.min(...runs.map((r) => r.traceStartMs ?? Infinity));
+  const errors = total(runs.map((r) => r.errorCount ?? 0)), tokens = tokensOf(runs), started = Math.min(...runs.map((r) => r.traceStartMs ?? Infinity));
   return (
     // Its ID can be a name or an address, so the page is not remembered for quick access.
     <Page title="Conversation" name="" back={{ label: 'Conversations', onClick: () => go('agents', 'conversations') }} sub={<span className="mono">{id}</span>} actions={<Button onClick={() => copy(id, 'Conversation ID copied')}>Copy ID</Button>}>
       <Async query={query} bare needs={READ} rows={6}>
-        {({ more }) => !runs.length ? <Card><Empty title="This conversation is gone" action={<Button onClick={() => go('agents', 'conversations')}>Back to all conversations</Button>}>Cloudflare keeps conversations for 7 days.</Empty></Card> : (
+        {({ more }) => !runs.length ? <Card><Empty title={more ? 'No runs found yet' : 'This conversation is gone'} action={<Button onClick={() => go('agents', 'conversations')}>Back to all conversations</Button>}>{more ? 'Cloudflare has not looked through all runs. Try it again later.' : 'Cloudflare keeps conversations for 7 days.'}</Empty></Card> : (
           <div className="stack">
             <div className="tiles">
               <Tile label="Runs" value={`${num(runs.length)}${more ? ' or more' : ''}`} note={[...new Set(runs.flatMap((r) => r.agents ?? []))].join(', ')} />
-              <Tile label="Started" value={ago(started)} note={dateTime(started)} />
-              <Tile label="Tokens" value={num(tokensOf(runs))} note="Every run reads the conversation again" />
-              <Tile label="Failed steps" value={num(errors)} note={errors ? 'Open a run to see which' : 'None'} />
+              <Tile label="Started" value={more ? 'Earlier' : ago(started)} note={more ? `The oldest run here began ${dateTime(started)}` : dateTime(started)} />
+              <Tile label="Tokens" value={`${num(tokens)}${more && tokens !== null ? ' or more' : ''}`} note="Every run reads the conversation again" />
+              <Tile label="Failed steps" value={`${num(errors)}${more ? ' or more' : ''}`} note={errors ? 'Open a run to see which' : more ? 'None in these runs' : 'None'} />
             </div>
             <Card title="Runs"><RunTable runs={runs} /></Card>
             {!reading ? <Card><div className="setting"><div className="grow"><h3>What was said</h3><p>It can hold personal things that people wrote, so it is loaded only if you ask for it.</p></div><Button onClick={() => setReading(true)}>Show what was said</Button></div></Card> : (
