@@ -1,4 +1,4 @@
-import { ArrowUpRight, Info, LoaderCircle, Pencil, Plus, Trash2, TriangleAlert, UserPlus } from 'lucide-react';
+import { ArrowUpRight, Info, LoaderCircle, Pencil, Plus, Send, Trash2, TriangleAlert, UserPlus } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { SECTIONS } from '../data/resources';
 import { useAccount, useZones } from '../lib/account';
@@ -6,8 +6,9 @@ import { bridge, call, enc, get, getAll, useAction, useApi } from '../lib/api';
 import { explain } from '../lib/errors';
 import { num } from '../lib/format';
 import { leave } from '../lib/leave';
-import { aroundNow, invite, loadAccess, loadPeople, saveMember, saveTeam, usersNow } from '../lib/member-save';
-import { aroundMember, aroundText, domainGroups, draftProblem, emailOf, emailProblem, givenBy, givesOwner, isAdmin, isIn, isOwner, know, listed, lost, MADE, placeOf, readRights, roleIn, sameSet, scopeFor, scopeOfRole, sentences, toDraft, understand, usersOf, type Around, type Draft, type Known, type Member, type Policy, type ResourceGroup, type Right, type UserGroup } from '../lib/members';
+import { emailsIn, emailsProblem } from '../lib/account-settings';
+import { aroundNow, inviteAgain, inviteAll, loadAccess, loadPeople, PartlyInvited, saveMember, saveTeam, usersNow } from '../lib/member-save';
+import { aroundMember, aroundText, domainGroups, draftProblem, emailOf, givenBy, givesOwner, isAdmin, isIn, isOwner, know, listed, lost, MADE, placeOf, readRights, roleIn, sameSet, scopeFor, scopeOfRole, sentences, toDraft, understand, usersOf, type Around, type Draft, type Known, type Member, type Policy, type ResourceGroup, type Right, type UserGroup } from '../lib/members';
 import type { Row } from '../lib/resource';
 import { go } from '../lib/route';
 import { ask, Async, Badge, Button, Card, Dialog, Empty, Field, FormError, IconButton, Page, SearchBox, Segmented } from '../ui/kit';
@@ -122,6 +123,10 @@ function MemberPage({ id }: { id: string }) {
   const own = you ? 'yes' : me.data ? 'no' : 'unknown';
 
   const remove = useAction(() => call({ method: 'DELETE', path }), { success: 'Member removed', refresh: stale, needs: NEEDS, onDone: () => leave([PAGE, memberList.id, id], PAGE, memberList.id) });
+  const again = useAction(() => inviteAgain(account.id, id, NEEDS), { success: 'Invitation sent again', refresh: stale, needs: NEEDS, onDone: () => leave([PAGE, memberList.id, id], PAGE, memberList.id) });
+  const askAgain = async () => {
+    if (await ask({ title: `Invite ${email} again?`, body: 'Slopflare takes the open invitation back and sends a new one with the same rights. The link in the old email may stop working.', action: 'Invite again', safe: true })) again.mutate();
+  };
   // Another person who can manage people is in the list of members already, whatever is known about the groups.
   const only = around ? around.only : member && all.data?.some((m) => m.id !== member.id && m.status === 'accepted' && givesOwner(m.policies)) ? false : undefined;
   const askRemove = async () => {
@@ -152,7 +157,7 @@ function MemberPage({ id }: { id: string }) {
             </Card>
             <Card title="Account" pad>
               <dl className="kv-list">
-                <dt>Status</dt><dd><Badge status={m.status ?? 'unknown'} /> {m.status === 'pending' && <span className="muted small">The invitation was not accepted yet.</span>}</dd>
+                <dt>Status</dt><dd><Badge status={m.status ?? 'unknown'} /> {m.status === 'pending' && <><span className="muted small">The invitation was not accepted yet.</span> <Button busy={again.isPending} onClick={askAgain}>{!again.isPending && <Send size={14} />} Invite again</Button></>}</dd>
                 <dt>Two-factor sign-in</dt><dd>{m.user?.two_factor_authentication_enabled === undefined ? 'Not known' : m.user.two_factor_authentication_enabled ? 'On' : 'Off'}</dd>
               </dl>
             </Card>
@@ -240,7 +245,7 @@ const Looking = () => <LoaderCircle size={14} className="spin" />;
 const Warning = ({ children }: { children: ReactNode }) => <div className="trust-warn"><TriangleAlert size={16} /><div>{children}</div></div>;
 
 /** A list with boxes, and a search if it is long. */
-function Pick({ label, items, chosen, onChange, empty }: { label: string; items: { id: string; name: string; note?: string }[]; chosen: string[]; onChange: (ids: string[]) => void; empty: string }) {
+export function Pick({ label, items, chosen, onChange, empty }: { label: string; items: { id: string; name: string; note?: string }[]; chosen: string[]; onChange: (ids: string[]) => void; empty: string }) {
   const [text, setText] = useState('');
   // What is already chosen comes first, but nothing jumps while somebody chooses.
   const [first] = useState(chosen);
@@ -295,7 +300,11 @@ function RightsDialog({ title, who, known, before, own = 'no', around, look, tea
   const [error, setError] = useState(''), [attempt, setAttempt] = useState(0);
   const here = useHere(), [looking, setLooking] = useState(false);
   const stale = useStale();
-  const run = useAction((drafts: Draft[]) => save(drafts, email.trim()), { success: done, refresh: stale, needs: NEEDS, inline: true, onDone: onClose });
+  const run = useAction((drafts: Draft[]) => save(drafts, email).catch((e) => {
+    // Whoever was invited must not get a second invitation.
+    if (e instanceof PartlyInvited) setEmail(e.left.join(', '));
+    throw e;
+  }), { success: invite && emailsIn(email).length > 1 ? 'Invitations sent' : done, refresh: stale, needs: NEEDS, inline: true, onDone: onClose });
 
   /** Roles for the whole account and roles for domains are different ones. What a person already has can stay. */
   const fits = (b: Block, role: string) => { const old = before.find((r) => r.id === b.id), scope = scopeOfRole(known.roles.get(role)); return b.mode === 'all' ? scope === 'account' || !!(old?.where.all && old.roles.includes(role)) : scope === 'zone'; };
@@ -312,10 +321,10 @@ function RightsDialog({ title, who, known, before, own = 'no', around, look, tea
     if (run.isPending || looking) return;
     setError('');
     setAttempt((n) => n + 1);
-    const problem = (invite && emailProblem(email.trim())) || (!blocks.length && empty) || (blocks.some((b) => b.mode === 'group' && !b.group) && 'Choose a domain group.') || draftProblem(drafts, known);
+    const problem = (invite && emailsProblem(email)) || (!blocks.length && empty) || (blocks.some((b) => b.mode === 'group' && !b.group) && 'Choose a domain group.') || draftProblem(drafts, known);
     if (problem) return setError(problem);
     if (!invite && JSON.stringify(toDrafts(start)) === JSON.stringify(drafts) && before.length) return onClose();
-    const name = invite ? email.trim() : who;
+    const people = invite ? emailsIn(email) : [], name = invite ? listed(people) : who;
     let now: Beside = { own, around };
     if (look) {
       setLooking(true);
@@ -332,7 +341,7 @@ function RightsDialog({ title, who, known, before, own = 'no', around, look, tea
     const gone = lost(before, [...drafts, ...(now.around ? givenBy(teams, now.around.known) : [])], roleName, zoneName);
     const loses = now.own !== 'no' && before.some((r) => r.roles.some((x) => isOwner(roleName(x)))) && !drafts.some((d) => d.where.all && d.roles.some((x) => isOwner(roleName(x)))) && !teams.some((t) => givesOwner(t.policies));
     const yes = await ask({
-      title: invite ? `Invite ${name}?` : now.own === 'yes' ? 'Change your own rights?' : 'Save these rights?',
+      title: invite ? (people.length > 1 ? `Invite ${people.length} people?` : `Invite ${name}?`) : now.own === 'yes' ? 'Change your own rights?' : 'Save these rights?',
       body: (
         <div className="stack tight">
           {now.own === 'yes' && <Warning>{team ? 'You are in this group, so these are also your own rights.' : 'These are your own rights.'} If you take away too much, you cannot give it back to yourself, and this app loses it too.</Warning>}
@@ -343,7 +352,7 @@ function RightsDialog({ title, who, known, before, own = 'no', around, look, tea
           {summary.length > 0 && <ul className="trust-list">{summary.map((s) => <li key={s}>{s}</li>)}</ul>}
           {gone.length > 0 && <p>No longer{through}: {gone.join(' ')}</p>}
           {now.around && aroundText(now.around, zoneName).map((t) => <p key={t}>{t}</p>)}
-          {invite && <p>Cloudflare sends an invitation to this address by email.</p>}
+          {invite && <p>Cloudflare sends an invitation to {people.length > 1 ? 'each of these addresses' : 'this address'} by email.</p>}
         </div>
       ),
       action: invite ? 'Invite' : 'Save rights', safe: now.own === 'no' && !strong.length, typeToConfirm: now.own === 'yes' ? 'my own rights' : undefined,
@@ -355,7 +364,7 @@ function RightsDialog({ title, who, known, before, own = 'no', around, look, tea
   return (
     <Dialog wide title={title} stay={run.isPending} onClose={() => { if (!run.isPending) onClose(); }} onSubmit={submit} footer={<><Button className="left" onClick={() => setBlocks((list) => [...list, { key: Math.max(-1, ...list.map((b) => b.key)) + 1, mode: 'zones', zones: [], group: '', roles: [] }])}><Plus size={14} /> Add another right</Button><Button disabled={run.isPending} onClick={onClose}>Cancel</Button><Button type="submit" kind="primary" busy={run.isPending}>{looking && <Looking />}{verb}</Button></>}>
       {own === 'yes' && <Warning>{team ? 'You are in this group.' : 'This is your own account.'} If you take away too much, only another Super Administrator can give it back.</Warning>}
-      {invite && <Field label="Email address"><input type="text" inputMode="email" autoComplete="off" spellCheck={false} value={email} placeholder="ana@example.com" onChange={(e) => setEmail(e.target.value)} /></Field>}
+      {invite && <Field label="Email address" hint="Several people get the same rights if you put commas between their addresses."><input type="text" inputMode="email" autoComplete="off" spellCheck={false} value={email} placeholder="ana@example.com, kit@example.com" onChange={(e) => setEmail(e.target.value)} /></Field>}
       {blocks.map((b, i) => {
         const hidden = b.zones.filter((z) => !zoneName(z));
         const roles = [...known.roles.values()].filter((r) => fits(b, r.id) && (r.meta?.deprecated !== 'true' || b.roles.includes(r.id))).map((r) => ({ id: r.id, name: r.name ?? r.id, note: r.meta?.description })).sort((x, y) => x.name.localeCompare(y.name));
@@ -374,7 +383,7 @@ function RightsDialog({ title, who, known, before, own = 'no', around, look, tea
         );
       })}
       <div className="inset trust-result" role="status" style={{ flex: 'none', maxHeight: '34vh', overflow: 'auto' }}>
-        {summary.length ? <><strong>{invite && !email.trim() ? 'This person' : invite ? email.trim() : who} will be able to use{through}:</strong><ul className="trust-list">{summary.map((s) => <li key={s}>{s}</li>)}</ul>{complete.length < blocks.length && <span className="muted small">One right is not complete yet.</span>}</> : <span className="muted">{blocks.length ? 'Choose where and which roles. This says in words what they allow.' : 'Without a right, this group allows nothing.'}</span>}
+        {summary.length ? <><strong>{!invite ? who : emailsIn(email).length > 1 ? 'Each of these people' : email.trim() || 'This person'} will be able to use{through}:</strong><ul className="trust-list">{summary.map((s) => <li key={s}>{s}</li>)}</ul>{complete.length < blocks.length && <span className="muted small">One right is not complete yet.</span>}</> : <span className="muted">{blocks.length ? 'Choose where and which roles. This says in words what they allow.' : 'Without a right, this group allows nothing.'}</span>}
         {around && aroundText(around, zoneName).map((t) => <p key={t} className="muted small">{t}</p>)}
       </div>
       <FormError error={error || run.error} attempt={attempt} />
@@ -395,7 +404,7 @@ function InviteButton() {
   return (
     <>
       <Button kind="primary" busy={start.isPending} onClick={() => start.mutate()}>{!start.isPending && <UserPlus size={15} />} Invite member</Button>
-      {open && <RightsDialog invite title="Invite a member" who="This person" known={open} before={[]} verb="Invite" done="Invitation sent" empty="Choose at least one right." save={(drafts, email) => invite(account.id, email, drafts)} onClose={() => setOpen(null)} />}
+      {open && <RightsDialog invite title="Invite members" who="This person" known={open} before={[]} verb="Invite" done="Invitation sent" empty="Choose at least one right." save={(drafts, email) => inviteAll(account.id, emailsIn(email), drafts, NEEDS)} onClose={() => setOpen(null)} />}
     </>
   );
 }

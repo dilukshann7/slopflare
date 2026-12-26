@@ -1,4 +1,4 @@
-import { call, CfError, enc, get, getAll } from './api';
+import { call, CfError, enc, explain, get, getAll } from './api';
 import { aroundMember, emailOf, groupName, know, MOST_GROUPS, placeOf, plan, readRights, samePlace, samePolicies, sameSet, savedAs, scopeFor, usersOf, wholeAccount, type Around, type Draft, type Known, type Member, type People, type PermissionGroup, type Planned, type Policy, type Ref, type ResourceGroup, type UserGroup } from './members';
 import type { Zone } from './types';
 
@@ -127,4 +127,39 @@ export async function invite(account: string, email: string, drafts: Draft[]) {
   else await withPlaces(account, plan([], drafts, known), (policies) => post({ email, policies }));
   if (!made?.id) throw new Error(`The invitation was sent, but Slopflare could not check the result. Look in Cloudflare at what ${email} can do now.`);
   await check(account, `${path}/${enc(made.id)}`, drafts, email);
+}
+
+/** Some of several people could not be invited. The others are, so only `left` may be tried again. */
+export class PartlyInvited extends Error {
+  constructor(message: string, readonly left: string[]) { super(message); }
+}
+/** Invites one after the other, because each needs a request of its own. */
+export async function inviteAll(account: string, emails: string[], drafts: Draft[], needs: string) {
+  const failed: { email: string; error: unknown }[] = [];
+  for (const email of emails) await invite(account, email, drafts).catch((error) => { failed.push({ email, error }); });
+  if (!failed.length) return;
+  if (emails.length === 1) throw failed[0].error;
+  const reasons = failed.map(({ email, error }) => { const text = explain(error, needs); return text.includes(email) ? text : `${email}: ${text}`; });
+  throw new PartlyInvited(`${failed.length === emails.length ? 'Nobody was invited.' : `${emails.length - failed.length} of ${emails.length} people were invited. The others are still in the form.`}\n${reasons.join('\n')}`, failed.map((f) => f.email));
+}
+
+/**
+ * Cloudflare has no request for sending an invitation again. So the open one is taken back, and the same
+ * person is invited with the same rights.
+ */
+export async function inviteAgain(account: string, id: string, needs: string) {
+  const path = `/accounts/${account}/members`, now = await get<Member>(`${path}/${enc(id)}`), email = emailOf(now);
+  if (now.status !== 'pending') throw new Error(`${email} has answered the invitation in the meantime, so nothing was sent.`);
+  const ids = (list?: { id?: string }[]) => (list?.length && list.every((x) => x.id) ? list.map((x) => ({ id: x.id! })) : undefined);
+  const policies = (now.policies ?? []).map((p) => ({ access: p.access, permission_groups: ids(p.permission_groups), resource_groups: ids(p.resource_groups) }));
+  if (!policies.length || policies.some((p) => !p.access || !p.permission_groups || !p.resource_groups)) throw new Error(`Slopflare cannot read every right of ${email}, so nothing was changed. Send the invitation again in Cloudflare.`);
+  await call({ method: 'DELETE', path: `${path}/${enc(id)}` });
+  let made: Member | undefined;
+  try {
+    made = (await call<Member>({ method: 'POST', path, body: { email, policies, status: 'pending' } })).result;
+  } catch (error) {
+    throw new Error(`The old invitation was taken back, but the new one could not be sent. Invite ${email} once more. ${explain(error, needs)}`, { cause: error });
+  }
+  const text = (list: Policy[] | typeof policies = []) => JSON.stringify(list.map((p) => [p.access, (p.permission_groups ?? []).map((g) => g.id).sort(), (p.resource_groups ?? []).map((g) => g.id ?? '').sort()].join('|')).sort());
+  if (made?.policies && text(made.policies) !== text(policies)) throw new Error(`The invitation was sent, but Cloudflare saved other rights than before. Look at what ${email} can do now.`);
 }
