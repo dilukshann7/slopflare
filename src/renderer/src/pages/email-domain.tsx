@@ -11,9 +11,10 @@ import { ask, Async, Badge, Button, Card, Dialog, Empty, Field, FormError, IconB
 import { DmarcAndSpf } from './email-dmarc';
 import { NeededRecords, SendingFigures, TestEmail, useMailRecords, useZoneSending, Warning, type SendingDomain } from './email-parts';
 import { Email } from './zone-email';
+import { ReceivedMail } from './zone-email-received';
 import type { PartProps } from './zone-parts';
 
-const PARTS = [['routing', 'Routing'], ['sending', 'Sending'], ['dmarc', 'DMARC and SPF']] as [string, string][];
+const PARTS = [['routing', 'Routing'], ['received', 'Received mail'], ['sending', 'Sending'], ['dmarc', 'DMARC and SPF']] as [string, string][];
 
 /** Everything about email of one domain: what it receives, what it sends, and the records that protect its name. */
 export function EmailTab({ zone, part, onPart }: PartProps) {
@@ -21,7 +22,7 @@ export function EmailTab({ zone, part, onPart }: PartProps) {
   return (
     <>
       <Segmented label="Show" value={current} onChange={onPart} options={PARTS} />
-      {current === 'sending' ? <Sending zone={zone} /> : current === 'dmarc' ? <DmarcAndSpf zone={zone} /> : <Email zone={zone} />}
+      {current === 'received' ? <ReceivedMail zone={zone} /> : current === 'sending' ? <Sending zone={zone} /> : current === 'dmarc' ? <DmarcAndSpf zone={zone} /> : <Email zone={zone} />}
     </>
   );
 }

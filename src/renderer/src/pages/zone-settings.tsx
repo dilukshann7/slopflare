@@ -1,12 +1,13 @@
 import { Lock } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
-import { span } from '../data/phases';
 import { call, CfError, get, useAction, useApi } from '../lib/api';
 import { ago, lines, ttl } from '../lib/format';
+import { go } from '../lib/route';
 import type { Zone } from '../lib/types';
 import { ask, Button, Card, ErrorBox, Field, Segmented, Switch } from '../ui/kit';
 import { WordPress } from './domain-settings';
 import { TransformedPictures } from './images-transform';
+import { CacheLine } from './zone-cache';
 import './zone.css';
 
 export interface Setting {
@@ -118,15 +119,6 @@ const IMAGES: SettingDef[] = [
   { id: 'avif', label: 'Convert to AVIF', help: 'With Polish, sends AVIF if it is smaller and the browser supports it.', plan: 'Pro' },
 ];
 
-const PASSAGE = [300, 900, 1800, 2700, 3600, 7200, 10_800, 14_400, 28_800, 57_600, 86_400, 604_800, 2_592_000, 31_536_000];
-const PROTECTION: SettingDef[] = [
-  { id: 'challenge_ttl', label: 'Challenge passage', help: 'How long a visitor who passed a challenge is not challenged again.', options: PASSAGE.map((s) => [s, span(s)]) },
-  { id: 'browser_check', label: 'Browser integrity check', help: 'Refuses requests with headers that spam programs typically send.' },
-  { id: 'email_obfuscation', label: 'Email address obfuscation', help: 'Hides email addresses on your pages from bots. Visitors still see them.' },
-  { id: 'hotlink_protection', label: 'Hotlink protection', help: 'Stops other sites from showing your images. Search engines and social networks cannot show them either.' },
-  { id: 'server_side_exclude', label: 'Server-side excludes', help: 'Hides text between <!--sse--> marks from suspicious visitors.' },
-];
-
 const NETWORK: SettingDef[] = [
   { id: 'http2', label: 'HTTP/2', help: 'Loads many files over one connection.' },
   { id: 'http3', label: 'HTTP/3', help: 'Connects over QUIC, which is faster on unreliable networks.' },
@@ -155,7 +147,7 @@ export function Speed({ zone }: { zone: Zone }) {
           <Group zone={zone} title="Faster pages" defs={PAGES} />
           <Group zone={zone} title="Images" defs={IMAGES}><TransformedPictures zone={zone} /></Group>
           <WordPress zone={zone} />
-          <Group zone={zone} title="Protection" defs={PROTECTION} />
+          <p className="ai-quiet">Hotlink protection, hidden email addresses and the checks of visitors are under Security. <button type="button" className="link go" onClick={() => go('zones', zone.id, 'security', 'settings')}>Open the security settings</button></p>
         </div>
         <div className="stack">
           <Group zone={zone} title="Visitors’ connections" defs={NETWORK} />
@@ -226,45 +218,64 @@ const PURGE: Record<Purge, { label: string; placeholder: string }> = {
 };
 /** Accepted by Cloudflare in one purge request on every plan. */
 const PURGE_BATCH = 30;
+/** What happens to the copies. Both take the same choices, and count towards the same limits. */
+type Way = 'purge' | 'check';
+const WAYS: Record<Way, { path: string; about: string; one: string; many: (n: number) => string; all: string; done: string; allDone: string; ask: (zone: string) => { title: string; body: string; action: string; safe?: boolean } }> = {
+  purge: {
+    path: 'purge_cache', about: 'The copies are deleted. Your server sends every file again. Choose this if nobody may see the old content any more.',
+    one: 'Purge', many: (n) => `Purge ${n} entries`, all: 'Purge everything', done: 'Purged. New copies are fetched on the next request.', allDone: 'The whole cache was purged',
+    ask: (zone) => ({ title: `Purge everything for ${zone}?`, body: 'Every cached file is removed. Your server gets all the traffic until the cache fills again.', action: 'Purge everything' }),
+  },
+  check: {
+    path: 'invalidate_cache', about: 'The copies stay. With the next request, Cloudflare asks your server whether each one is still right, and only loads what changed. Your server has to send ETag or Last-Modified. While it does not answer, visitors can still get the old copy.',
+    one: 'Mark as outdated', many: (n) => `Mark ${n} entries as outdated`, all: 'Mark everything as outdated', done: 'Marked. Cloudflare asks your server with the next request.', allDone: 'Everything in the cache is marked as outdated',
+    ask: (zone) => ({ title: `Mark everything of ${zone} as outdated?`, body: 'With the next request for each file, Cloudflare asks your server whether its copy is still right. That makes many small requests to your server for a while.', action: 'Mark everything as outdated', safe: true }),
+  },
+};
 
 export function Caching({ zone }: { zone: Zone }) {
   const [kind, setKind] = useState<Purge>('files');
   const [text, setText] = useState('');
-  const path = `/zones/${zone.id}/purge_cache`;
+  const [way, setWay] = useState<Way>('purge'), words = WAYS[way], pathOf = (w: Way) => `/zones/${zone.id}/${WAYS[w].path}`;
   // A comma can be part of a URL.
   const items = kind === 'files' || kind === 'prefixes' ? [...new Set(text.split('\n').map((s) => s.trim()).filter(Boolean))] : lines(text);
   const tiered = useSetting(zone, TIERED.id, TIERED.path);
   const purge = useAction(
-    async () => {
-      for (let i = 0; i < items.length; i += PURGE_BATCH) await call({ method: 'POST', path, body: { [kind]: items.slice(i, i + PURGE_BATCH) } });
+    async (w: Way) => {
+      for (let i = 0; i < items.length; i += PURGE_BATCH) await call({ method: 'POST', path: pathOf(w), body: { [kind]: items.slice(i, i + PURGE_BATCH) } });
     },
-    { success: 'Purged. New copies are fetched on the next request.', onDone: () => setText(''), needs: 'Cache Purge' },
+    { success: (w) => WAYS[w].done, onDone: () => setText(''), needs: 'Cache Purge' },
   );
-  const purgeAll = useAction(() => call({ method: 'POST', path, body: { purge_everything: true } }), { success: 'The whole cache was purged', needs: 'Cache Purge' });
+  const purgeAll = useAction((w: Way) => call({ method: 'POST', path: pathOf(w), body: { purge_everything: true } }), { success: (w) => WAYS[w].allDone, needs: 'Cache Purge' });
   return (
-    <div className="zone-columns">
-      <div className="stack">
-        <Card title="Purge cache" pad>
-          <form className="stack" onSubmit={(e) => { e.preventDefault(); purge.mutate(); }}>
-            <Segmented label="Purge by" value={kind} onChange={setKind} options={[['files', 'URL'], ['hosts', 'Hostname'], ['prefixes', 'Prefix'], ['tags', 'Tag']]} />
-            <Field label={PURGE[kind].label}><textarea rows={5} value={text} placeholder={PURGE[kind].placeholder} spellCheck={false} onChange={(e) => setText(e.target.value)} /></Field>
-            <div className="row between wrap">
-              <Button type="submit" kind="primary" disabled={!items.length} busy={purge.isPending}>{items.length > 1 ? `Purge ${items.length} entries` : 'Purge'}</Button>
-              <Button kind="danger" busy={purgeAll.isPending} onClick={async () => {
-                if (await ask({ title: `Purge everything for ${zone.name}?`, body: 'Every cached file is removed. Your server gets all the traffic until the cache fills again.', action: 'Purge everything' })) purgeAll.mutate();
-              }}>Purge everything</Button>
-            </div>
-          </form>
-        </Card>
-        <Card title="Between Cloudflare and your server">
-          <SettingRow zone={zone} def={TIERED} />
-          <SettingRow zone={zone} def={SMART} blocked={tiered.data?.value === 'off' ? 'Turn on Tiered Cache first.' : undefined} />
-          {/enterprise/i.test(zone.plan.name) && <SettingRow zone={zone} def={REGIONAL} blocked={tiered.data?.value === 'off' ? 'Turn on Tiered Cache first.' : undefined} />}
-          <SettingRow zone={zone} def={RESERVE}>{(s) => s.value === 'off' && s.modified_on && <ClearReserve zone={zone} />}</SettingRow>
-          <SettingRow zone={zone} def={ARGO} />
-        </Card>
+    <div className="stack">
+      <CacheLine zone={zone} />
+      <div className="zone-columns">
+        <div className="stack">
+          <Card title="Refresh the cache" pad>
+            <form className="stack" onSubmit={(e) => { e.preventDefault(); purge.mutate(way); }}>
+              <div className="stack tight">
+                <Segmented label="What happens to the copies" value={way} onChange={setWay} options={[['purge', 'Delete copies'], ['check', 'Check them again']]} />
+                <p className="small muted">{words.about}</p>
+              </div>
+              <Segmented label="Which copies" value={kind} onChange={setKind} options={[['files', 'URL'], ['hosts', 'Hostname'], ['prefixes', 'Prefix'], ['tags', 'Tag']]} />
+              <Field label={PURGE[kind].label}><textarea rows={5} value={text} placeholder={PURGE[kind].placeholder} spellCheck={false} onChange={(e) => setText(e.target.value)} /></Field>
+              <div className="row between wrap">
+                <Button type="submit" kind="primary" disabled={!items.length} busy={purge.isPending}>{items.length > 1 ? words.many(items.length) : words.one}</Button>
+                <Button kind={way === 'purge' ? 'danger' : undefined} busy={purgeAll.isPending} onClick={async () => { if (await ask(words.ask(zone.name))) purgeAll.mutate(way); }}>{words.all}</Button>
+              </div>
+            </form>
+          </Card>
+          <Card title="Between Cloudflare and your server">
+            <SettingRow zone={zone} def={TIERED} />
+            <SettingRow zone={zone} def={SMART} blocked={tiered.data?.value === 'off' ? 'Turn on Tiered Cache first.' : undefined} />
+            {/enterprise/i.test(zone.plan.name) && <SettingRow zone={zone} def={REGIONAL} blocked={tiered.data?.value === 'off' ? 'Turn on Tiered Cache first.' : undefined} />}
+            <SettingRow zone={zone} def={RESERVE}>{(s) => s.value === 'off' && s.modified_on && <ClearReserve zone={zone} />}</SettingRow>
+            <SettingRow zone={zone} def={ARGO} />
+          </Card>
+        </div>
+        <SettingsGate zone={zone} probe="cache_level"><Group zone={zone} title="Cache settings" defs={CACHE} /></SettingsGate>
       </div>
-      <SettingsGate zone={zone} probe="cache_level"><Group zone={zone} title="Cache settings" defs={CACHE} /></SettingsGate>
     </div>
   );
 }

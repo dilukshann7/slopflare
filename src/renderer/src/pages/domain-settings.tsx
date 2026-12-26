@@ -72,17 +72,20 @@ export function UrlNormalization({ zone }: { zone: Zone }) {
 
 /* ---------- security.txt ---------- */
 
+async function loadSecurityTxt(zone: Zone): Promise<SecurityFile | null> {
+  const file = await get<SecurityFile | null>(`/zones/${zone.id}/security-center/securitytxt`).catch((error) => {
+    if (error instanceof CfError && error.status === 404) return null;
+    throw error;
+  });
+  return hasSecurityFile(file) ? file : null;
+}
+export const useSecurityTxt = (zone: Zone) => useApi(['security-txt', zone.id], () => loadSecurityTxt(zone));
+
 export function SecurityTxt({ zone }: { zone: Zone }) {
   const path = `/zones/${zone.id}/security-center/securitytxt`;
   const key = ['security-txt', zone.id];
-  const load = async (): Promise<SecurityFile | null> => {
-    const file = await get<SecurityFile | null>(path).catch((error) => {
-      if (error instanceof CfError && error.status === 404) return null;
-      throw error;
-    });
-    return hasSecurityFile(file) ? file : null;
-  };
-  const query = useApi(key, load);
+  const load = () => loadSecurityTxt(zone);
+  const query = useSecurityTxt(zone);
   const [editing, setEditing] = useState(false);
   const publish = useAction(async (enabled: boolean) => {
     const now = await load();
@@ -182,10 +185,12 @@ function SecurityDialog({ path, zone, file, load, onClose }: { path: string; zon
 
 const LEAKED = 'cf.waf.credential_check.password_leaked';
 
+export const useLeakedPasswords = (zone: Zone) => useApi(['leaked-passwords', zone.id], () => get<{ enabled?: boolean } | null>(`/zones/${zone.id}/leaked-credential-checks`));
+
 export function LeakedPasswords({ zone }: { zone: Zone }) {
   const path = `/zones/${zone.id}/leaked-credential-checks`;
   const key = ['leaked-passwords', zone.id];
-  const query = useApi(key, () => get<{ enabled?: boolean } | null>(path));
+  const query = useLeakedPasswords(zone);
   const save = useAction((enabled: boolean) => call({ method: 'POST', path, body: { enabled } }), { success: (on) => `Checks for leaked passwords are ${on ? 'on' : 'off'}`, refresh: [key], needs: 'Zone WAF' });
   const change = async (on: boolean) => {
     if (on || (await ask({ title: 'Turn off the checks for leaked passwords?', body: 'Rules that use the result of this check no longer find anything, so they stop protecting your sign-in pages.', action: 'Turn off' }))) save.mutate(on);

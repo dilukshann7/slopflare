@@ -60,6 +60,7 @@ export function Email({ zone }: { zone: Zone }) {
         <div className="stack">
           <Routing zone={zone} settings={settings} />
           {settings.enabled && <Rules zone={zone} />}
+          {settings.enabled && <p className="small muted part-foot">Did a mail not arrive? <button type="button" className="link go" onClick={() => go('zones', zone.id, 'email', 'received')}>See what was received</button></p>}
         </div>
       )}
     </Async>

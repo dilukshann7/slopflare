@@ -36,3 +36,6 @@
 .em-good { color: var(--good); }
 .em-warn { color: var(--warn-ink); }
 .em-bad, .em-low { color: var(--bad-ink); }
+
+/* Checks of the senders, beside a list with bars. */
+.mail-checks { margin-bottom: 10px; }
