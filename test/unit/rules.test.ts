@@ -192,6 +192,10 @@ describe('editing rules', () => {
       settings: [{ action: 'set_config', action_parameters: { ssl: 'full', security_level: 'medium', autominify: { css: true }, disable_apps: true } }],
       compression: [{ action: 'compress_response', action_parameters: { algorithms: [{ name: 'brotli' }, { name: 'gzip' }] } }],
       errors: [{ action: 'serve_error', action_parameters: { asset_name: 'page', content_type: 'text/html' } }],
+      'cache-responses': [
+        { action: 'set_cache_settings', action_parameters: { strip_set_cookie: true, strip_etags: false } }, { action: 'set_cache_tags', action_parameters: { operation: 'add', values: ['a', 'b'] } }, { action: 'set_cache_tags', action_parameters: { operation: 'set', expression: 'split(http.host, ".", 9)' } },
+        { action: 'set_cache_control', action_parameters: { 's-maxage': { operation: 'set', value: 60, cloudflare_only: false }, private: { operation: 'set', qualifiers: ['x-user'] }, 'no-cache': { operation: 'set', qualifiers: [] }, 'no-store': { operation: 'remove', cloudflare_only: true } } },
+      ],
     };
     for (const [name, list] of Object.entries(rules)) for (const rule of list) {
       const old = { ...server, ref: 'r', enabled: true, description: 'D', expression: 'ssl', ...rule };
@@ -220,7 +224,8 @@ describe('editing rules', () => {
     expect(fits(phase('waf'), { action: 'execute' })).toBe(false);
     expect(fits(phase('waf'), { action: 'skip', action_parameters: { rules: { a: ['b'] } } })).toBe(false);
     expect(fits(phase('redirects'), { action: 'redirect', action_parameters: { from_list: {} } })).toBe(false);
-    expect(fits(phase('cache'), { action: 'set_cache_settings', action_parameters: { respect_strong_etags: true } })).toBe(false);
+    expect(fits(phase('cache'), { action: 'set_cache_settings', action_parameters: { shared_dictionary: { match_pattern: '/*' } } })).toBe(false);
+    expect(fits(phase('cache-responses'), { action: 'set_cache_control', action_parameters: { 'new-thing': { operation: 'set' } } })).toBe(false);
     for (const p of PHASES) expect(p.tell({ action: 'something_new' })).toMatch(/\w/);
   });
   it('checks JSON before sending it', () => {

@@ -38,9 +38,13 @@ export interface RuleField {
   say?: [yes: string, no: string];
   /** Phases that run late enough to know this. */
   phases?: string[];
+  /** Phases that do not know this, by Cloudflare's lists of fields. */
+  not?: string[];
 }
 
-const RESPONSE = ['http_response_headers_transform', 'http_response_compression', 'http_custom_errors'];
+const RESPONSE = ['http_response_headers_transform', 'http_response_compression', 'http_custom_errors', 'http_response_cache_settings'];
+/** The rules about the cache know little about the visitor. */
+const CACHE = ['http_request_cache_settings', 'http_response_cache_settings'];
 export const FIELDS: RuleField[] = [
   { id: 'http.request.uri.path', label: 'URL path', kind: 'text', placeholder: '/admin' },
   { id: 'http.host', label: 'Hostname', kind: 'text', placeholder: 'www.example.com' },
@@ -48,14 +52,14 @@ export const FIELDS: RuleField[] = [
   { id: 'http.request.uri.query', label: 'Query string', kind: 'text', placeholder: 'preview=1' },
   { id: 'http.request.uri.path.extension', label: 'File extension', kind: 'text', placeholder: 'jpg' },
   { id: 'http.request.method', label: 'Request method', kind: 'method' },
-  { id: 'ip.src.country', label: 'Country', kind: 'country', alias: 'ip.geoip.country' },
-  { id: 'ip.src', label: 'IP address', kind: 'ip', placeholder: '203.0.113.7' },
-  { id: 'ip.src.asnum', label: 'Network (AS number)', kind: 'number', placeholder: '64500', alias: 'ip.geoip.asnum' },
+  { id: 'ip.src.country', label: 'Country', kind: 'country', alias: 'ip.geoip.country', not: CACHE },
+  { id: 'ip.src', label: 'IP address', kind: 'ip', placeholder: '203.0.113.7', not: CACHE },
+  { id: 'ip.src.asnum', label: 'Network (AS number)', kind: 'number', placeholder: '64500', alias: 'ip.geoip.asnum', not: CACHE.slice(1) },
   { id: 'http.user_agent', label: 'User agent', kind: 'text', placeholder: 'curl/' },
   { id: 'http.referer', label: 'Referrer', kind: 'text', placeholder: 'https://example.org/' },
   { id: 'http.cookie', label: 'Cookie', kind: 'text', placeholder: 'session=' },
-  { id: 'cf.client.bot', label: 'Known bot', kind: 'flag', say: ['known bot', 'not a known bot'] },
-  { id: 'ssl', label: 'HTTPS', kind: 'flag', say: ['uses HTTPS', 'does not use HTTPS'] },
+  { id: 'cf.client.bot', label: 'Known bot', kind: 'flag', say: ['known bot', 'not a known bot'], not: CACHE },
+  { id: 'ssl', label: 'HTTPS', kind: 'flag', say: ['uses HTTPS', 'does not use HTTPS'], not: CACHE.slice(1) },
   { id: 'http.response.code', label: 'Status code', kind: 'number', placeholder: '404', phases: RESPONSE },
   { id: 'http.response.content_type.media_type', label: 'Content type', kind: 'text', placeholder: 'text/html', phases: ['http_response_compression'] },
 ];
@@ -73,7 +77,7 @@ const opposite = (op: Op) => OPPOSITE[op] ?? ((op[0] === '!' ? op.slice(1) : `!$
 export const many = (op: Op) => op === 'in' || op === '!in';
 
 export const fieldOf = (id: string) => FIELDS.find((f) => f.id === id || f.alias === id);
-export const fieldsFor = (phase: string) => FIELDS.filter((f) => !f.phases || f.phases.includes(phase));
+export const fieldsFor = (phase: string) => FIELDS.filter((f) => (!f.phases || f.phases.includes(phase)) && !f.not?.includes(phase));
 
 /** Text in double quotes. Only these two characters are special there. */
 export const quote = (text: string) => `"${text.replace(/[\\"]/g, '\\$&')}"`;
@@ -291,7 +295,11 @@ export function toForms(phase: Phase, rule?: Row): Form[] {
   });
 }
 
-export function formsProblem(phase: Phase, forms: Form[]): string | null {
+/** Some kinds of rule repeat their fields only after a certain choice. */
+export const repeats = (phase: Phase, forms: Form[]) => (typeof phase.many === 'function' ? phase.many(forms[0]) : phase.many);
+
+export function formsProblem(phase: Phase, all: Form[]): string | null {
+  const forms = repeats(phase, all) ? all : all.slice(0, 1);
   for (const form of forms) {
     const problem = formProblem(phase.fields, form, 'create');
     if (problem) return problem;
@@ -318,7 +326,7 @@ export function ruleBody(phase: Phase, forms: Form[], head: { description: strin
   // Parameters belong to the action that they were made for.
   if (old && !same) delete rule.action_parameters;
   Object.assign(rule, { action, description: head.description.trim(), expression: head.expression.trim() });
-  if (!phase.many) {
+  if (typeof phase.many !== 'string') {
     const before = old && toForm(phase.fields, read(phase, old)[0]);
     for (const field of visible(phase.fields, form, 'edit')) {
       const value = form[field.path];
@@ -345,6 +353,14 @@ const READ_ONLY = ['using_latest_model', 'stale_zone_configuration'];
 /** Older settings and the ones that took over from them. */
 const REPLACED: Record<string, string[]> = { ai_bots_protection: ['ai_training', 'ai_search', 'ai_user'], is_robots_txt_managed: ['bot_preference_sync_enabled'] };
 export const replaced = (settings: Row, name: string) => !!REPLACED[name]?.some((k) => settings[k] !== undefined);
+/** The agents that Cloudflare lets one decide about by name. */
+export const AGENTS: [id: string, name: string][] = [['openai_agent', 'Agents of OpenAI'], ['anthropic_agent', 'Agents of Anthropic'], ['google_agent', 'Agents of Google'], ['muse', 'Muse'], ['instinct', 'Instinct']];
+/** One agent is changed beside the others. A change for all agents is one for each of them too, as in the dashboard of Cloudflare. */
+export function withAgents(settings: Row, change: Row): Row {
+  const now: Row | undefined = settings.ai_agents;
+  if (change.ai_agents) return { ...change, ai_agents: { ...now, ...change.ai_agents } };
+  return change.ai_user !== undefined && now ? { ...change, ai_agents: Object.fromEntries(Object.keys(now).map((id) => [id, change.ai_user])) } : change;
+}
 /** Everything that can be written, with one change. An older setting must not contradict the new one. */
 export function botBody(settings: Row, change: Row): Row {
   return Object.fromEntries(Object.entries({ ...settings, ...change }).filter(([k, v]) => v !== null && v !== undefined && !READ_ONLY.includes(k) && (k in change || !replaced(settings, k))));

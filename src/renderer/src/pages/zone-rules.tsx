@@ -8,24 +8,29 @@ import { num } from '../lib/format';
 import type { WorkerScript, Zone } from '../lib/types';
 import { ask, Async, Button, Card, Dialog, Empty, Field, FormError, IconButton, Switch } from '../ui/kit';
 import { RuleList } from '../ui/rule-editor';
+import { countsByPart } from '../lib/rule-overview';
 import { UrlNormalization } from './domain-settings';
+import { CustomPages } from './zone-custom-pages';
 import { Parts, type PartProps } from './zone-parts';
+import { RulesOverview, useAllRules } from './zone-rules-overview';
 import { Snippets } from './zone-snippets';
 import './rules.css';
 
 export function Rules(props: PartProps) {
-  const { zone } = props;
+  const { zone } = props, all = useAllRules(zone, tell);
   return (
     <div className="stack rule-tabs">
       <Parts
-        {...props} list={ZONE.snippets.filter((d) => d.id !== 'snippets')}
+        {...props} list={ZONE.snippets.filter((d) => d.id !== 'snippets')} counts={countsByPart(all.lines, 'rules')}
         custom={[
+          { id: 'overview', title: 'All rules', show: () => <RulesOverview zone={zone} all={all} /> },
           ...PHASES.filter((p) => p.where === 'rules').map((p) => ({ id: p.id, title: p.title, show: () => <RuleList key={p.id} zone={zone} phase={p} /> })),
           { id: 'routes', title: 'Worker routes', show: () => <WorkerRoutes zone={zone} /> },
           { id: 'page-rules', title: 'Page rules', show: () => <PageRules zone={zone} /> },
           { id: 'managed-headers', title: 'Managed headers', show: () => <ManagedHeaders zone={zone} /> },
           { id: 'snippets', title: 'Snippets', show: () => <Snippets zone={zone} /> },
           { id: 'url-normalization', title: 'URL normalization', show: () => <UrlNormalization zone={zone} /> },
+          { id: 'custom-pages', title: 'Block and error pages', show: () => <CustomPages zone={zone} /> },
         ]}
       />
     </div>

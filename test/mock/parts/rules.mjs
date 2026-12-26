@@ -1,10 +1,25 @@
-// Rulesets, Worker routes, page rules, bot settings and security events. Like Cloudflare, a rule is
+// Rulesets, Worker routes, page rules and bot settings. Like Cloudflare, a rule is
 // replaced as a whole by PATCH, and properties that a rule does not have are refused.
 import { createHash } from 'node:crypto';
 
-const id = (name) => createHash('md5').update(`rules ${name}`).digest('hex');
+export const id = (name) => createHash('md5').update(`rules ${name}`).digest('hex');
 const EDITABLE = ['action', 'action_parameters', 'description', 'enabled', 'expression', 'ratelimit', 'logging', 'ref', 'exposed_credential_check'];
 const MANAGED = [['efb7b8c949ac4650a09736fc376e9aee', 'Cloudflare Managed Ruleset'], ['4814384a9e5d4991b9815dcfc25d2f1f', 'Cloudflare OWASP Core Ruleset']];
+
+/** Rules of the managed rulesets: made-up names in the style of Cloudflare. */
+const KINDS = [['SQLi', 'sqli'], ['XSS', 'xss'], ['Command injection', 'rce'], ['File inclusion', 'file-inclusion'], ['Broken access control', 'broken-access-control'], ['Deserialization', 'deserialization'], ['Information disclosure', 'information-disclosure']];
+const APPS = [['WordPress', 'wordpress'], ['Drupal', 'drupal'], ['Joomla', 'joomla'], ['PHP', 'php'], ['Apache Struts', 'apache-struts'], ['Shop software', 'magento'], ['Any site', '']];
+const SQL = 'c1a2b3d4e5f60718293a4b5c6d7e8f90', SCORE = '6179ae15870a4bb7b2d480d4843b323c';
+const RULES = {
+  [MANAGED[0][0]]: [
+    { id: SQL, action: 'block', description: 'SQLi - Comment and quote in the query', categories: ['sqli'], enabled: true },
+    ...Array.from({ length: 180 }, (_, i) => { const [kind, tag] = KINDS[i % KINDS.length], [app, appTag] = APPS[(i * 3 + Math.floor(i / 7)) % APPS.length]; return { id: createHash('md5').update(`managed ${i}`).digest('hex'), action: i % 11 === 4 ? 'managed_challenge' : i % 17 === 5 ? 'log' : 'block', description: `${app} - ${kind} - ${['Body', 'Query', 'URI', 'Headers'][i % 4]}${i % 5 ? '' : ' - CVE:CVE-2026-' + (10_000 + i * 37)}`, categories: [tag, ...(appTag ? [appTag] : []), ...(i % 5 ? [] : [`cve-2026-${10_000 + i * 37}`])], enabled: i % 9 !== 7 }; }),
+  ],
+  [MANAGED[1][0]]: [
+    ...Array.from({ length: 60 }, (_, i) => ({ id: createHash('md5').update(`owasp ${i}`).digest('hex'), action: 'score', description: `${920_100 + i * 170}: ${KINDS[i % KINDS.length][0]} found in ${['a parameter', 'a header', 'the body'][i % 3]}`, categories: [`paranoia-level-${i < 34 ? 1 : i < 46 ? 2 : i < 54 ? 3 : 4}`, `attack-${KINDS[i % KINDS.length][1]}`], enabled: true })),
+    { id: SCORE, action: 'block', score_threshold: 40, description: '949110: Inbound Anomaly Score Exceeded', enabled: true },
+  ],
+};
 
 const SEED = {
   http_request_firewall_custom: [
@@ -26,13 +41,22 @@ const SEED = {
   http_request_late_transform: [{ description: 'Tell the server where visitors are', expression: 'true', action: 'rewrite', action_parameters: { headers: { 'X-Country': { operation: 'set', expression: 'ip.src.country' }, 'X-Powered-By': { operation: 'remove' } } } }],
   http_response_headers_transform: [{ description: 'No framing', expression: 'true', action: 'rewrite', action_parameters: { headers: { 'X-Frame-Options': { operation: 'set', value: 'DENY' } } } }],
   http_request_origin: [{ description: 'New API server', expression: '(starts_with(http.request.uri.path, "/api/"))', action: 'route', action_parameters: { origin: { port: 8443 } } }],
+  http_response_cache_settings: [
+    { description: 'No cookies on pictures', expression: '(http.request.uri.path.extension in {"jpg" "png" "webp"})', action: 'set_cache_settings', action_parameters: { strip_set_cookie: true, strip_etags: false } },
+    { description: 'Keep the shop pages longer', expression: '(http.response.code eq 200 and starts_with(http.request.uri.path, "/shop/"))', action: 'set_cache_control', action_parameters: { 's-maxage': { operation: 'set', value: 86_400, cloudflare_only: true }, private: { operation: 'remove' } } },
+  ],
+  http_request_firewall_managed: [
+    { description: 'The editor may send HTML', expression: '(http.host eq "example.com" and http.request.uri.path eq "/admin/save")', action: 'skip', action_parameters: { rules: { [MANAGED[0][0]]: [SQL] } }, logging: { enabled: true } },
+    { description: 'Execute the Cloudflare Managed Ruleset', expression: 'true', action: 'execute', action_parameters: { id: MANAGED[0][0], version: 'latest', overrides: { categories: [{ category: 'joomla', enabled: false }], rules: [{ id: RULES[MANAGED[0][0]][3].id, action: 'log' }] } } },
+    { description: 'Our load test', expression: '(ip.src in {198.51.100.0/24})', action: 'skip', action_parameters: { ruleset: 'current' } },
+  ],
   http_config_settings: [{ description: 'Protect the sign-in page', expression: '(http.request.uri.path eq "/login")', action: 'set_config', action_parameters: { security_level: 'under_attack', rocket_loader: false } }],
 };
 
 const make = (phase, rules) => ({ id: id(phase), name: 'default', kind: 'zone', phase, version: '1', rules: rules.map((r, i) => ({ id: id(`${phase} ${i}`), version: '1', last_updated: '2026-12-01T10:00:00Z', enabled: true, ref: id(`${phase} ${i}`), ...structuredClone(r) })) });
 function store(db) {
   db.rules ??= new Map(Object.entries(SEED).map(([phase, rules]) => [`${db.zones[0].id} ${phase}`, make(phase, rules)]));
-  db.bots ??= { fight_mode: false, enable_js: true, sbfm_definitely_automated: 'managed_challenge', sbfm_likely_automated: 'allow', sbfm_verified_bots: 'allow', sbfm_static_resource_protection: false, optimize_wordpress: false, ai_bots_protection: 'block', ai_training: 'block', ai_search: 'disabled', ai_user: 'disabled', crawler_protection: 'disabled', is_robots_txt_managed: true, using_latest_model: true };
+  db.bots ??= { fight_mode: false, enable_js: true, sbfm_definitely_automated: 'managed_challenge', sbfm_likely_automated: 'allow', sbfm_verified_bots: 'allow', sbfm_static_resource_protection: false, optimize_wordpress: false, ai_bots_protection: 'block', ai_training: 'block', ai_search: 'disabled', ai_user: 'disabled', ai_agents: { openai_agent: 'disabled', anthropic_agent: 'disabled', google_agent: 'disabled', instinct: 'block', muse: 'disabled' }, crawler_protection: 'disabled', is_robots_txt_managed: true, using_latest_model: true };
   db.pagerules[0].modified_on ??= '2026-11-02T08:00:00Z';
   return db;
 }
@@ -46,23 +70,33 @@ function problem(rule) {
   for (const ttl of [edge_ttl, browser_ttl]) if (ttl && (!ttl.mode || (ttl.mode === 'override_origin') !== (ttl.default !== undefined))) return 'the mode and the default of a TTL do not fit together';
   if (rule.ratelimit && rule.action !== 'block' && rule.ratelimit.mitigation_timeout) return 'mitigation_timeout must be 0 for challenges';
   if (rule.logging && rule.action !== 'skip') return 'logging is only available for skip rules';
+  const { vary, cache_reserve, overrides } = rule.action_parameters ?? {};
+  if (vary && !vary.default?.action) return 'vary needs a default';
+  if (cache_reserve && cache_reserve.eligible === undefined) return 'cache_reserve needs "eligible"';
+  if (overrides && (!Object.keys(overrides).length || [...(overrides.rules ?? []), ...(overrides.categories ?? [])].some((o) => Object.keys(o).length < 2))) return 'an override must change something';
   return null;
 }
 
-export default async function ({ is, Z, body, db, ok, fail }) {
+export default async function ({ is, Z, body, q, db, ok, fail }) {
   store(db);
   let m;
   const key = (zone, phase) => `${zone} ${phase}`;
   const find = (zone, ruleset) => [...db.rules].find(([k, r]) => k.startsWith(zone) && r.id === ruleset)?.[1];
   const added = (rule) => ({ id: id(`new ${Math.random()}`), version: '1', last_updated: new Date().toISOString(), enabled: true, ...rule });
-  const bad = (rules) => { const text = rules.map(problem).find(Boolean); if (text) fail(400, 20_127, text); return !!text; };
+  // A dry run is checked like a real change, and answers nothing.
+  const dry = q.get('dry_run') === 'true';
+  const bad = (rules) => { const text = rules.map(problem).find(Boolean); if (text) fail(400, 20_127, text); else if (dry) ok(null); return !!text || dry; };
 
   // Tests set `db.refuseRules` to see what a token without the permission gets.
   if (db.refuseRules && is(`\\w+ ${Z}/(rulesets|bot_management|pagerules).*`)) return fail(403, 10_000, 'Authentication error'), true;
-  if ((m = is(`GET ${Z}/rulesets`))) return ok([...(db.zones.find((z) => z.id === m[1])?.plan.name === 'Free Website' ? [] : MANAGED).map(([rid, name]) => ({ id: rid, name, kind: 'managed', phase: 'http_request_firewall_managed', version: '40' })), ...[...db.rules].filter(([k]) => k.startsWith(m[1])).map(([, { rules: _r, ...r }]) => r)]), true;
+  if ((m = is(`GET ${Z}/rulesets`))) return ok([{ id: '4d21379b4f9f4bb088e0729962c8b3cf', name: 'HTTP DDoS Attack Protection ruleset', kind: 'managed', phase: 'ddos_l7', version: '1' }, ...(db.zones.find((z) => z.id === m[1])?.plan.name === 'Free Website' ? [] : MANAGED).map(([rid, name]) => ({ id: rid, name, kind: 'managed', phase: 'http_request_firewall_managed', version: '40' })), ...[...db.rules].filter(([k]) => k.startsWith(m[1])).map(([, { rules: _r, ...r }]) => r)]), true;
   if ((m = is(`GET ${Z}/rulesets/phases/(\\w+)/entrypoint`))) {
     const set = db.rules.get(key(m[1], m[2]));
     return set ? ok(set) : fail(404, 10_003, 'could not find entrypoint ruleset in the given phase'), true;
+  }
+  if ((m = is(`GET ${Z}/rulesets/(\\w+)`))) {
+    const [mid, name] = MANAGED.find(([rid]) => rid === m[2]) ?? [], own = find(m[1], m[2]);
+    return mid ? ok({ id: mid, name, kind: 'managed', phase: 'http_request_firewall_managed', version: '40', rules: RULES[mid].map((r) => ({ version: '40', last_updated: '2026-12-15T09:00:00Z', ref: r.id, ...r })) }) : own ? ok(own) : fail(404, 10_003, 'could not find ruleset'), true;
   }
   if ((m = is(`PUT ${Z}/rulesets/phases/(\\w+)/entrypoint`))) {
     if (bad(body.rules)) return true;
@@ -73,8 +107,9 @@ export default async function ({ is, Z, body, db, ok, fail }) {
   if ((m = is(`POST ${Z}/rulesets/(\\w+)/rules`))) {
     const set = find(m[1], m[2]);
     if (!set) return fail(404, 10_003, 'could not find ruleset'), true;
-    if (bad([body])) return true;
-    set.rules.push(added(body));
+    const { position, ...rule } = body;
+    if (bad([rule])) return true;
+    set.rules.splice(position?.before === '' ? 0 : position?.before ? set.rules.findIndex((r) => r.id === position.before) : set.rules.length, 0, added(rule));
     return ok(set), true;
   }
   if ((m = is(`(PATCH|DELETE) ${Z}/rulesets/(\\w+)/rules/(\\w+)`))) {
@@ -85,7 +120,7 @@ export default async function ({ is, Z, body, db, ok, fail }) {
     const { position, ...change } = body;
     const next = Object.keys(change).length ? { id: old.id, version: String(Number(old.version) + 1), last_updated: new Date().toISOString(), enabled: true, ...change } : old;
     if (Object.keys(change).length && bad([change])) { set.rules.splice(at, 0, old); return true; }
-    const place = position?.before !== undefined ? set.rules.findIndex((r) => r.id === position.before) : position?.after !== undefined ? set.rules.findIndex((r) => r.id === position.after) + 1 : at;
+    const place = position?.before === '' ? 0 : position?.before !== undefined ? set.rules.findIndex((r) => r.id === position.before) : position?.after !== undefined ? set.rules.findIndex((r) => r.id === position.after) + 1 : at;
     set.rules.splice(place, 0, next);
     return ok(set), true;
   }
@@ -121,21 +156,4 @@ export default async function ({ is, Z, body, db, ok, fail }) {
     return ok(m[1] === 'DELETE' ? { id: rule.id } : rule), true;
   }
   return false;
-}
-
-const AGENTS = ['Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36', 'sqlmap/1.8.4#stable (https://sqlmap.org)', 'python-requests/2.32.3', 'curl/8.11.0', ''];
-const EVENTS = [
-  ['block', 'firewallCustom', '/wp-login.php', 'RU', '203.0.113.66', 64_500, 1], ['managed_challenge', 'firewallCustom', '/login', 'US', '198.51.100.23', 64_501, 0], ['block', 'rateLimit', '/login', 'BR', '203.0.113.140', 64_502, 2],
-  ['block', 'firewallManaged', '/search', 'CN', '2001:db8:20::9c1', 64_503, 1], ['challenge_solved', 'firewallCustom', '/login', 'US', '198.51.100.23', 64_501, 0], ['skip', 'firewallCustom', '/health', 'LK', '198.51.100.200', 64_510, 3],
-  ['block', 'firewallCustom', '/wp-admin/setup-config.php', 'RU', '203.0.113.66', 64_500, 1], ['managed_challenge', 'botFight', '/products/very/long/path/with/many/parts/that/does/not/fit/on/one/line.html', 'DE', '192.0.2.77', 64_504, 2], ['block', 'uaBlock', '/', 'T1', '192.0.2.5', 64_505, 4],
-];
-/** Tests set `db.events` to 'none' or to a number of events. */
-export function graphql(query, v, db) {
-  if (!query.includes('firewallEventsAdaptive')) return undefined;
-  const total = db.events === 'none' || v.zone !== db.zones[0].id ? 0 : Math.min(db.events ?? 164, Number(/limit: (\d+)/.exec(query)[1]));
-  const events = Array.from({ length: total }, (_, i) => {
-    const [action, source, clientRequestPath, clientCountryName, clientIP, clientAsn, agent] = EVENTS[(i * i + (i >> 2)) % EVENTS.length];
-    return { action, source, clientRequestPath, clientCountryName, clientIP, clientAsn: String(clientAsn), clientRequestHTTPHost: 'example.com', clientRequestQuery: i % 4 ? '' : '?id=1%27%20OR%201=1', userAgent: AGENTS[agent], datetime: new Date(Date.now() - 40_000 - i * 520_000 * (164 / Math.max(total, 164))).toISOString().replace(/\.\d+/, '') };
-  });
-  return { viewer: { zones: [{ events }] } };
 }

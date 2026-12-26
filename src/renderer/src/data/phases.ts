@@ -1,4 +1,6 @@
 import type { Field, Form, Row } from '../lib/resource.ts';
+import { ruleLines, rulesFrom } from '../lib/managed-rules.ts';
+import { cacheResponseRules, cacheRules } from './cache-phases.ts';
 
 /**
  * One kind of rule. Field paths point into the rule. Paths without a dot, other than `action`,
@@ -17,8 +19,12 @@ export interface Phase {
   needs: string;
   add?: string;
   hint?: string;
-  /** Label of the button that repeats the fields, for actions that hold a list. */
-  many?: string;
+  /** Label of the button that repeats the fields, for actions that hold a list. A function decides by the first set of fields. */
+  many?: string | ((first: Form) => string | undefined);
+  /** With `many` as a function: fields that stand once above the repeated ones. */
+  head?: string[];
+  /** Fields for a special case, which the form shows only on request. */
+  groups?: { title: string; about?: string; paths: string[] }[];
   /** What the form shows for a rule: one entry per set of fields. */
   read?: (rule: Row) => Row[];
   /** Last change to the rule: form-only choices, and properties that depend on others. */
@@ -41,7 +47,7 @@ const spans = (...list: number[]): [string, string][] => list.map((s) => [String
 
 export const ACTIONS: Record<string, string> = {
   block: 'Block', managed_challenge: 'Managed challenge', js_challenge: 'JavaScript challenge', challenge: 'Interactive challenge', skip: 'Skip', log: 'Log', execute: 'Run ruleset',
-  redirect: 'Redirect', rewrite: 'Rewrite', route: 'Change origin', set_cache_settings: 'Cache settings', set_config: 'Settings', compress_response: 'Compression', serve_error: 'Error page',
+  redirect: 'Redirect', rewrite: 'Rewrite', route: 'Change origin', set_cache_settings: 'Cache settings', set_cache_control: 'Cache-Control', set_cache_tags: 'Cache tags', set_config: 'Settings', compress_response: 'Compression', serve_error: 'Error page',
 };
 export const actionName = (rule: Row) => ACTIONS[rule.action] ?? String(rule.action ?? '').replace(/_/g, ' ');
 
@@ -154,34 +160,8 @@ export const PHASES: Phase[] = [
     fits: (rule) => !!rule.action_parameters?.from_value,
     tell: (rule) => { const to = rule.action_parameters?.from_value; return to ? `${to.status_code ? `${to.status_code} to` : 'To'} ${to.target_url?.value ?? to.target_url?.expression ?? ''}` : actionName(rule); },
   },
-  {
-    id: 'cache', phase: 'http_request_cache_settings', title: 'Cache rules', about: 'Decide what is cached and for how long.', where: 'rules', action: 'set_cache_settings', needs: 'Cache Settings',
-    fields: [
-      { path: 'action_parameters.cache', label: 'Matching requests', type: 'select', options: [['true', 'Can be cached'], ['false', 'Are never cached']], value: 'true', optional: true, to: isTrue, back: text },
-      { path: 'action_parameters.edge_ttl.mode', label: 'Keep at Cloudflare', type: 'select', options: [['respect_origin', 'As long as your server says, or the default'], ['bypass_by_default', 'Only if your server says how long'], ['override_origin', 'For a fixed time']], optional: true, when: (f) => f['action_parameters.cache'] !== 'false' },
-      { path: 'action_parameters.edge_ttl.default', label: 'Time at Cloudflare, in seconds', type: 'number', placeholder: '86400', when: (f) => f['action_parameters.cache'] !== 'false' && f['action_parameters.edge_ttl.mode'] === 'override_origin' },
-      { path: 'action_parameters.browser_ttl.mode', label: 'Keep in browsers', type: 'select', options: [['respect_origin', 'As long as your server says'], ['bypass_by_default', 'Only if your server says how long'], ['override_origin', 'For a fixed time'], ['bypass', 'Never']], optional: true },
-      { path: 'action_parameters.browser_ttl.default', label: 'Time in browsers, in seconds', type: 'number', placeholder: '14400', when: (f) => f['action_parameters.browser_ttl.mode'] === 'override_origin' },
-    ],
-    write: (rule, _forms, old) => {
-      const to = params(rule);
-      // Requests that are no longer cached have no time at Cloudflare.
-      if (to.cache === false && old?.action_parameters?.cache !== false) delete to.edge_ttl;
-      for (const name of ['edge_ttl', 'browser_ttl']) {
-        if (!to[name]) continue;
-        if (to[name].mode !== 'override_origin') delete to[name].default;
-        // The mode is required as soon as anything else is set, such as times per status code.
-        if (!to[name].mode) { if (Object.keys(to[name]).length) to[name].mode = 'respect_origin'; else delete to[name]; }
-      }
-    },
-    check: ([f]) => (['action_parameters.cache', 'action_parameters.edge_ttl.mode', 'action_parameters.browser_ttl.mode'].every((p) => !f[p]) ? 'Change at least one setting.' : null),
-    fits: (rule) => ['cache', 'edge_ttl', 'browser_ttl'].some((k) => rule.action_parameters?.[k] !== undefined),
-    tell: (rule) => {
-      const { cache, edge_ttl: edge, browser_ttl: browser } = rule.action_parameters ?? {};
-      const parts = [cache === false ? 'Never cached' : cache ? 'Can be cached' : '', edge?.mode === 'override_origin' ? `${span(edge.default ?? 0)} at Cloudflare` : '', browser?.mode === 'override_origin' ? `${span(browser.default ?? 0)} in browsers` : ''].filter(Boolean);
-      return parts.join(', ') || actionName(rule);
-    },
-  },
+  cacheRules(span, actionName),
+  cacheResponseRules(span, actionName),
   {
     id: 'rewrites', phase: 'http_request_transform', title: 'URL rewrites', about: 'Change the path or query before the request reaches your server.', where: 'rules', action: 'rewrite', needs: 'Zone Transform Rules', add: 'Add rewrite',
     fields: [
@@ -291,7 +271,9 @@ function settings(): Phase {
     pick('ssl', 'Encryption to your server', [['off', 'Off'], ['flexible', 'Flexible'], ['full', 'Full'], ['strict', 'Full (strict)'], ['origin_pull', 'Strict, always HTTPS (Enterprise)']]),
     onOff('bic', 'Browser integrity check'), onOff('automatic_https_rewrites', 'Automatic HTTPS rewrites'), onOff('opportunistic_encryption', 'Opportunistic encryption'), onOff('email_obfuscation', 'Hide email addresses'),
     onOff('hotlink_protection', 'Hotlink protection'), onOff('rocket_loader', 'Rocket Loader'), onOff('fonts', 'Cloudflare Fonts'), pick('polish', 'Image compression (Polish)', [['off', 'Off'], ['lossless', 'Lossless'], ['lossy', 'Lossy']]),
-    off('disable_rum', 'Web Analytics'), off('disable_zaraz', 'Zaraz'),
+    onOff('server_side_excludes', 'Server-side excludes'), onOff('content_converter', 'Markdown for AI agents'), onOff('redirects_for_ai_training', 'Send AI training crawlers to the main address of a page'),
+    pick('request_body_buffering', 'Wait for the whole request', [['standard', 'Only the beginning, for security checks'], ['full', 'All of it'], ['none', 'No, without security checks of the content']]), pick('response_body_buffering', 'Wait for the whole answer', [['standard', 'Only the beginning'], ['none', 'No, and change nothing in it']]),
+    off('disable_rum', 'Web Analytics'), off('disable_zaraz', 'Zaraz'), off('disable_google_tag_gateway', 'Google tag gateway'), off('disable_pay_per_crawl', 'Pay per crawl'),
   ];
   const label = (field: Field, value: unknown) => field.options!.find(([id]) => id === String(value))?.[1] ?? String(value);
   return {
@@ -323,4 +305,25 @@ export const managed = (rulesets: [string, string][]): Phase => ({
     const single = (overrides.rules?.length ?? 0) + (overrides.categories?.length ?? 0);
     return [rulesets.find(([r]) => r === id)?.[1] ?? MANAGED[id] ?? id, overrides.action && `always ${(ACTIONS[overrides.action] ?? overrides.action).toLowerCase()}`, overrides.enabled === false && 'rules off', single && `${single} ${single === 1 ? 'exception' : 'exceptions'}`].filter(Boolean).join(', ');
   },
+});
+
+/** Requests that managed rules do not look at. `chosen` keeps the rules as lines, because the form shows them by name. */
+export const exceptions = (rulesets: [string, string][]): Phase => ({
+  id: 'exceptions', phase: 'http_request_firewall_managed', title: 'Exceptions', about: 'Requests that some or all managed rules leave alone, for example because a rule blocked something that is harmless.', where: 'security', action: 'skip', needs: 'Zone WAF', add: 'Add exception',
+  hint: 'An exception belongs before the rulesets that it is about, so a new one goes to the top.',
+  fields: [
+    { path: 'what', label: 'Skip', type: 'select', options: [['rules', 'Single rules'], ['rulesets', 'Whole rulesets'], ['all', 'All managed rules']], value: 'rules' },
+    { path: 'chosen', label: 'Rules to skip', type: 'lines', when: (f) => f.what === 'rules' },
+    { path: 'action_parameters.rulesets', label: 'Rulesets to skip', type: 'checks', options: rulesets, when: (f) => f.what === 'rulesets' },
+    { path: 'logging.enabled', label: 'List skipped requests under Events', type: 'switch', value: true },
+  ],
+  read: (rule) => { const { ruleset, rulesets: sets, rules } = rule.action_parameters ?? {}; return [{ ...rule, logging: rule.logging ?? { enabled: true }, what: ruleset ? 'all' : sets ? 'rulesets' : 'rules', chosen: ruleLines(rules) }]; },
+  write: (rule, [form]) => {
+    const to = params(rule), keep = form.what === 'all' ? 'ruleset' : form.what === 'rulesets' ? 'rulesets' : 'rules';
+    for (const name of ['ruleset', 'rulesets', 'rules']) if (name !== keep) delete to[name];
+    if (keep === 'ruleset') to.ruleset = 'current';
+    if (keep === 'rules') to.rules = rulesFrom(String(form.chosen).split('\n').filter(Boolean));
+  },
+  fits: (rule) => ['ruleset', 'rulesets', 'rules'].some((k) => rule.action_parameters?.[k] !== undefined) && !rule.action_parameters.phases && !rule.action_parameters.products,
+  tell: actionName,
 });
