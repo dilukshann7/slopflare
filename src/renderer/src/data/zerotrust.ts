@@ -104,7 +104,6 @@ export const deviceTests: Resource = {
   path: 'dex/devices/dex_tests', perPage: 50, key: 'test_id', name: 'name', needs: DEX, opens: true,
   columns: [
     { label: 'Name', path: 'name', sub: 'description' }, { label: 'Test', path: 'data.kind', labels: { http: 'Website', traceroute: 'Traceroute' } }, { label: 'Target', path: 'data.host', as: 'mono' }, { label: 'Runs every', path: 'interval', as: 'span' },
-    { label: 'Only for', path: 'target_policies.*.name', as: 'list' },
   ],
   fields: [
     { path: 'data.kind', label: 'Test', type: 'select', on: 'create', options: [['http', 'Open a website'], ['traceroute', 'Trace the way to a server']], value: 'http' },

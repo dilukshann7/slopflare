@@ -13,6 +13,7 @@ import { Tile } from '../ui/figures';
 import { ask, Async, Badge, Button, Card, Empty, Page, SearchBox, Segmented, Switch } from '../ui/kit';
 import { FormDialog, ResourceCard, useResource } from '../ui/resource';
 import { OpenZeroTrust } from './dlp';
+import { FleetHistory, Slowest, TEST_COLUMNS, TestTotals } from './device-tests-more';
 import './zerotrust.css';
 
 const PAGE = 'device-tests';
@@ -30,7 +31,7 @@ export function DeviceTests({ tab, id }: { tab?: string; id?: string }) {
   return (
     <Page title="Device tests" actions={<OpenZeroTrust />}>
       <Segmented label="Show" value={shown} onChange={(t) => go(PAGE, t)} options={[[deviceTests.id, deviceTests.title], ['devices', 'Devices now'], [testRules.id, testRules.title]]} />
-      {shown === 'devices' ? <Fleet /> : <ResourceCard key={shown} def={shown === testRules.id ? testRules : deviceTests} place={[PAGE, shown]} />}
+      {shown === 'devices' ? <Fleet /> : shown === testRules.id ? <ResourceCard key={shown} def={testRules} place={[PAGE, shown]} /> : <><TestTotals /><ResourceCard key={shown} def={deviceTests} place={[PAGE, shown]} more={TEST_COLUMNS} /></>}
     </Page>
   );
 }
@@ -95,6 +96,7 @@ function Test({ id }: { id: string }) {
             {!row.enabled && <div className="note-box"><Info size={16} /><div>This test is off, so no new results arrive. Cloudflare keeps results for 7 days.</div></div>}
             <Segmented label="Period" value={period} onChange={setPeriod} options={PERIODS} />
             <TestResults id={id} kind={kind} period={period} />
+            <Slowest id={id} kind={kind} period={period} />
             {kind === 'traceroute' && <NetworkPath id={id} period={period} />}
             <Card title="Settings">
               <div className="setting"><div className="grow"><h3>Runs every {TEST_INTERVALS.find(([v]) => v === fullInterval(row.interval))?.[1] ?? row.interval}</h3><p>{row.target_policies?.length ? `Only on devices of ${row.target_policies.map((r: Row) => r.name ?? r.id).join(', ')}` : 'On all devices that can run it'}</p></div><Switch label="Run this test" checked={row.enabled} disabled={turn.isPending} onChange={async (on) => {
@@ -251,6 +253,7 @@ function Fleet() {
               <BarList title="Versions of the client" items={top(stats.byVersion, (v) => v || 'Unknown')} empty="No devices." />
               <BarList title="Data centers" items={top(stats.byColo, (code) => place(code).split(',')[0])} empty="No devices." />
             </div>
+            <FleetHistory />
             <DeviceList />
           </div>
         );
