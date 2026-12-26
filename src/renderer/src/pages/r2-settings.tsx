@@ -1,7 +1,8 @@
 import { Info, Plus, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useAccount } from '../lib/account';
-import { call, CfError, enc, get, useAction, useApi } from '../lib/api';
+import { plural } from '../lib/ai-search';
+import { call, CfError, enc, getAll, useAction, useApi } from '../lib/api';
 import { ANALYTICS, figures } from '../lib/data-metrics';
 import { bytes, dash, num } from '../lib/format';
 import { EMPTY_SOURCE, eventProblem, eventRule, eventsText, movedSoFar, rcloneConfig, s3Address, sourceBody, sourceProblem, type EventDraft, type MovedGroup, type Provider, type SourceDraft } from '../lib/r2-settings';
@@ -98,7 +99,7 @@ export function StorageClass({ target: { path, jurisdiction }, held }: Props & {
                 {job ? (
                   <p role={running ? 'status' : undefined}>
                     {running ? `Moving to ${className(job.destinationStorageClass).toLowerCase()}. This continues if you close the app. ` : latest!.status === 'COMPLETED' ? `The last move, to ${className(job.destinationStorageClass).toLowerCase()}, is done. ` : 'The last move stopped before it was done. '}
-                    {[`${num(job.migratedObjects)} files${job.migratedBytes ? ` (${bytes(job.migratedBytes)})` : ''} moved`, job.skippedObjects && `${num(job.skippedObjects)} skipped`, job.failedObjects && `${num(job.failedObjects)} failed`].filter(Boolean).join(', ')}.
+                    {[`${plural(job.migratedObjects, 'file')}${job.migratedBytes ? ` (${bytes(job.migratedBytes)})` : ''} moved`, job.skippedObjects && `${num(job.skippedObjects)} skipped`, job.failedObjects && `${num(job.failedObjects)} failed`].filter(Boolean).join(', ')}.
                   </p>
                 ) : <p>Moves all files of the bucket to another storage class. To move only some of them after a while, use a lifecycle rule.</p>}
               </div>
@@ -111,7 +112,7 @@ export function StorageClass({ target: { path, jurisdiction }, held }: Props & {
         <Dialog title="Move all files" loose stay={start.isPending} onClose={() => { if (!start.isPending) setMoving(null); }} onSubmit={() => start.mutate(moving.to)} footer={<><Button disabled={start.isPending} onClick={() => setMoving(null)}>Cancel</Button><Button type="submit" kind="primary" busy={start.isPending}>Move files</Button></>}>
           <Choices label="Move" value={moving.to} onChange={(to) => setMoving({ to: to as Class })} options={[['InfrequentAccess', 'From standard to infrequent access', 'Cheaper to store, for files that are hardly ever read.'], ['Standard', 'From infrequent access to standard', 'For files that are read often.']]} />
           <div className="mv-warn"><Info size={16} /><div>
-            <b>This can cost money.</b> {moving.to === 'InfrequentAccess' ? COSTS : 'Files that were in infrequent access for less than 30 days are billed for 30 days anyway, and reading them out can cost $0.01 per GB.'} Moving can be billed as one write request (Class A) for each file. {held && `The bucket holds ${num(held.files)} files with ${bytes(held.bytes)}.`} <Web to={PRICES}>See the prices</Web>
+            <b>This can cost money.</b> {moving.to === 'InfrequentAccess' ? COSTS : 'Files that were in infrequent access for less than 30 days are billed for 30 days anyway, and reading them out can cost $0.01 per GB.'} Moving can be billed as one write request (Class A) for each file. {held && `The bucket holds ${plural(held.files, 'file')} with ${bytes(held.bytes)}.`} <Web to={PRICES}>See the prices</Web>
           </div></div>
           <p className="muted small">Cloudflare moves the files in the background, and this cannot be stopped. Files that arrive in the meantime keep their class. The bucket can be used as before.</p>
           <FormError error={start.error} attempt={start.failureCount} />
@@ -182,7 +183,7 @@ export function Events({ target: { path, jurisdiction } }: Props) {
 
 function AddRule({ base, jurisdiction, listKey, onClose }: { base: string; jurisdiction: string; listKey: string[]; onClose: () => void }) {
   const account = useAccount();
-  const queues = useApi(['queues', account.id, 'choices'], () => get<{ queue_id: string; queue_name: string }[]>(`/accounts/${account.id}/queues`, { per_page: 100 }));
+  const queues = useApi(['queues', account.id, 'choices'], () => getAll<{ queue_id: string; queue_name: string }>(`/accounts/${account.id}/queues`, {}, 500, 10_000));
   const [draft, setDraft] = useState(NO_RULE), [problem, setProblem] = useState<string | null>(null), [attempt, setAttempt] = useState(0);
   const set = (change: Partial<EventDraft>) => setDraft((d) => ({ ...d, ...change }));
   const save = useAction(() => call({ method: 'PUT', path: `${base}/queues/${enc(draft.queue)}`, jurisdiction, body: { rules: [eventRule(draft)] } }), { success: 'Rule added', refresh: [listKey], needs: NEEDS, inline: true, onDone: onClose });
@@ -245,7 +246,7 @@ export function OnDemand({ target }: Props) {
             </dl>
             <div className="st-inside">
               <Figures query={moved} what="how much was moved" needs={ANALYTICS}>
-                {({ own, old, copied }) => own + old + copied ? <p>In the last 7 days, R2 answered <b>{pct(share(own, own + old))}</b> of {num(own + old)} requests itself and asked the old storage for the others. <b>{bytes(copied)}</b> were copied to R2.</p> : <p className="muted">Nobody asked for a file in the last 7 days.</p>}
+                {({ own, old, copied }) => own + old + copied ? <p>In the last 7 days, R2 answered <b>{pct(share(own, own + old))}</b> of {plural(own + old, 'request')} itself and asked the old storage for the others. <b>{bytes(copied)}</b> were copied to R2.</p> : <p className="muted">Nobody asked for a file in the last 7 days.</p>}
               </Figures>
             </div>
             <p className="muted small st-foot">Files that nobody asks for are not moved. To finish, copy the rest under <button type="button" className="link go" onClick={() => go('migration')}>Data migration</button>.</p>

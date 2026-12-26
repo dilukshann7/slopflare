@@ -6,7 +6,7 @@ import { useAccount } from '../lib/account';
 import { bridge, call, enc, explain, get, useAction, useApi } from '../lib/api';
 import { dateTime } from '../lib/format';
 import { leave } from '../lib/leave';
-import { basicSql, bindingFor, COMPRESSION, compressionName, curlFor, EMPTY_SINK, exampleEvent, fieldsFrom, FIELD_TYPES, flowOf, httpBody, isSettled, isTable, LEAST_SECONDS, megabytes, mentions, nameProblem, originsOf, originsProblem, otherTables, PATTERNS, rollingBody, rollingProblem, sinkBody, sinkProblem, SINK_TYPES, STATUS, streamBody, streamProblem, typeName, workerFor, type FieldDraft, type SchemaField, type SinkDraft, type StreamDraft, type Table } from '../lib/pipelines';
+import { basicSql, bindingFor, COMPRESSION, compressionName, curlFor, EMPTY_SINK, exampleEvent, fieldsFrom, FIELD_TYPES, flowOf, httpBody, isSettled, isTable, LEAST_SECONDS, megabytes, mentions, nameIn, nameProblem, originsOf, originsProblem, otherTables, PATTERNS, rollingBody, rollingProblem, sinkBody, sinkProblem, SINK_TYPES, STATUS, streamBody, streamProblem, typeName, workerFor, type FieldDraft, type SchemaField, type SinkDraft, type StreamDraft, type Table } from '../lib/pipelines';
 import { changedSince, dropPath, type Resource, type Row } from '../lib/resource';
 import type { RangeId } from '../lib/ranges';
 import { go, useRoute } from '../lib/route';
@@ -38,7 +38,7 @@ function Lists({ def }: { def: Resource }) {
   useEffect(() => { if (def === pipelines && query.data) void query.refetch(); }, [def]);
   const add = <Button kind="primary" onClick={() => setCreating(true)}><Plus size={15} /> Add {def.noun}</Button>;
   return (
-    <Page title="Pipelines" actions={<Button onClick={() => bridge.openExternal('https://dash.cloudflare.com/?to=/:account/pipelines/overview')}><ArrowUpRight size={14} /> Open in Cloudflare</Button>}>
+    <Page title="Pipelines" part={def === pipelines ? undefined : def.title} actions={<Button onClick={() => bridge.openExternal('https://dash.cloudflare.com/?to=/:account/pipelines/overview')}><ArrowUpRight size={14} /> Open in Cloudflare</Button>}>
       <Segmented label="Show" value={def.id} onChange={(id) => { close(); go(PAGE, id); }} options={ALL.map((d) => [d.id, d.title])} />
       <PipelinesTotals />
       <ResourceCard key={def.id} def={def} place={[PAGE, def.id]} toolbar={query.data && add} more={PIPELINE_COLUMNS[def.id]} />
@@ -77,7 +77,7 @@ function useView(def: Resource, id: string) {
 /** The figures of one item, with the names of what it is connected with. */
 function Figures({ def, id, range }: { def: Resource; id: string; range: RangeId }) {
   const others = useResource(def === pipelines ? sinks : pipelines).query.data?.rows;
-  return <PipelineMetrics kind={def.id as 'pipelines'} id={id} range={range} nameOf={(other) => others?.find((r) => r.id === other)?.name ?? (def === pipelines ? 'A deleted sink' : 'A deleted pipeline')} />;
+  return <PipelineMetrics kind={def.id as 'pipelines'} id={id} range={range} nameOf={(other) => nameIn(others, other, def === pipelines ? 'sink' : 'pipeline')} />;
 }
 
 function useUsers(name?: string) {

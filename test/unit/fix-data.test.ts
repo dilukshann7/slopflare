@@ -40,7 +40,8 @@ const TOGETHER: Record<string, string[]> = { 'network/gre customer_gre_endpoint'
 /** A change of these needs something else too: a new secret, or the other source of certificates emptied. */
 /** A sender has to fit its kind, and a trusted domain needs at least one of its two switches. */
 const BESIDE: Record<string, (now: Form[string]) => Form> = { pattern_type: (now) => ({ pattern: now === 'EMAIL' ? 'another.example.com' : 'another@example.com' }), is_similarity: () => ({ is_recent: true }), is_recent: () => ({ is_similarity: true }) };
-const along = (id: string, path: string, now: Form[string]): Form => (id.startsWith('email-security/') ? (BESIDE[path]?.(now) ?? {}) : path.startsWith('config.') && ['access/login-methods', 'devices/connections'].includes(id) ? { 'config.client_secret': 'new', 'config.access_client_secret': 'new', ...(path === 'config.metadata_url' ? { 'config.idp_public_certs': '', 'config.idp_public_cert': '' } : {}) } : {});
+/** In a waiting room, the limit for a minute cannot be above the other one. */
+const along = (id: string, path: string, now: Form[string]): Form => (path === 'new_users_per_minute' ? { total_active_users: '90000' } : id.startsWith('email-security/') ? (BESIDE[path]?.(now) ?? {}) : path.startsWith('config.') && ['access/login-methods', 'devices/connections'].includes(id) ? { 'config.client_secret': 'new', 'config.access_client_secret': 'new', ...(path === 'config.metadata_url' ? { 'config.idp_public_certs': '', 'config.idp_public_cert': '' } : {}) } : {});
 function other(f: Field, now: Form[string]): Form[string] {
   if (f.path === 'interface_address') return '10.213.0.40/31';
   if (f.path === 'prefix') return '198.51.100.0/24';
@@ -50,6 +51,8 @@ function other(f: Field, now: Form[string]): Form[string] {
   if (f.path === 'associated_hostnames' || f.path === 'domains') return `${now}\nanother.example.com`;
   if (f.type === 'lines') return `${now}\n192.0.2.9/32`;
   if (f.type === 'json') return '{"another":1}';
+  if (f.path === 'total_active_users') return '90000';
+  if (f.path === 'new_users_per_minute') return '201';
   if (f.type === 'number') return '7';
   if (f.path === 'email' || (f.path === 'pattern' && String(now).includes('@'))) return 'another@example.com';
   if (/^ip(_range)?$|\.ip_addr$/.test(f.path) || /^\d+(\.\d+){3}(\/\d+)?$/.test(String(now))) return '198.51.100.7';
@@ -110,6 +113,32 @@ describe('saving an item', () => {
       ['security/user-agents', { configuration: { target: 'ua', value: 'x' }, mode: 'block', description: 'b' }, 'description', ''],
     ];
     for (const [id, row, path, empty] of cases) expect(saved(id, row, { [path]: '' })[path], `${id} ${path}`).toEqual(empty);
+  });
+});
+
+describe('waiting rooms in the list', () => {
+  const id = 'balancing/waiting', room = SEEDS[id].find((r) => r.name === 'ticket_sale')!;
+  it('refuse the same limits as the page of a room', () => {
+    expect(() => saved(id, room, { total_active_users: '10' })).toThrow(/at least 200/);
+    expect(() => saved(id, room, { total_active_users: '300' })).toThrow(/cannot be more than visitors at once/);
+    expect(() => saved(id, room, { session_duration: '31' })).toThrow(/1 to 30 minutes/);
+    expect(() => added(id, { name: 'sale', host: 'shop.example.com', total_active_users: '199' })).toThrow(/at least 200/);
+    expect(added(id, { name: 'sale', host: 'shop.example.com' })).toMatchObject({ total_active_users: 200, new_users_per_minute: 200, session_duration: 5 });
+  });
+  it('can be renamed whatever limits they have', () => expect(saved(id, { ...room, total_active_users: 10 }, { name: 'other' })).toEqual({ name: 'other' }));
+  it('say what lower limits do', () => {
+    const { confirm } = product(id).edit!;
+    expect(confirm!({ total_active_users: 600 }, room)).toBe('Visitors have to wait earlier than before.');
+    expect(confirm!({ name: 'other' }, room)).toBeUndefined();
+    expect(confirm!({ total_active_users: 600 }, { ...room, suspended: true })).toBeUndefined();
+  });
+});
+
+describe('monitors in the list', () => {
+  it('without a name are called as in the choices of a pool', () => {
+    const { note } = product('load-balancing/monitors').columns[0];
+    expect(note!({ id: 'm', type: 'https', path: '/up', port: 8443, description: '' })).toBe('GET https://server:8443/up');
+    expect(note!({ id: 'm', type: 'https', description: 'Home page' })).toBeUndefined();
   });
 });
 

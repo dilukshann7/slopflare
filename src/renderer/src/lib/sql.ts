@@ -6,6 +6,9 @@ function strip(sql: string): string {
 /** "PRAGMA x(y)" sets x to y, except for these, where y is the thing to look up. */
 const LOOKUPS = /^pragma\s+(?:\w+\s*\.\s*)?(table_list|table_x?info|index_list|index_x?info|foreign_key_list|foreign_key_check|quick_check|integrity_check)\b/i;
 
+/** Those that say something when they stand alone. Others can do something, such as optimize, which writes statistics into the database. */
+const READS = /^pragma\s+(?:\w+\s*\.\s*)?(table_list|quick_check|integrity_check|foreign_key_check|database_list|function_list|module_list|pragma_list|collation_list|compile_options|foreign_keys|defer_foreign_keys|case_sensitive_like|ignore_check_constraints|legacy_alter_table|recursive_triggers|reverse_unordered_selects|page_count|page_size|freelist_count|user_version|schema_version|application_id|encoding|journal_mode|synchronous|auto_vacuum|cache_size)$/i;
+
 /**
  * True unless every statement clearly only reads. This decides whether to ask first,
  * so anything unrecognised counts as a change.
@@ -18,7 +21,7 @@ export function changesData(sql: string): boolean {
     .some((s) => {
       if (/^(select|values|explain)\b/i.test(s)) return false;
       if (/^with\b/i.test(s)) return /\b(insert|update|delete|replace)\b/i.test(s);
-      if (/^pragma\b/i.test(s)) return s.includes('=') || (s.includes('(') && !LOOKUPS.test(s));
+      if (/^pragma\b/i.test(s)) return s.includes('=') || !(s.includes('(') ? LOOKUPS : READS).test(s);
       return true;
     });
 }

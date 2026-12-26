@@ -1,6 +1,7 @@
 import { Database, Eye, Lightbulb, ListPlus, PackageOpen, SquareTerminal, Timer } from 'lucide-react';
 import { useState } from 'react';
 import { useAccount } from '../lib/account';
+import { plural } from '../lib/ai-search';
 import { call, get, useAction, useApi, type CfError } from '../lib/api';
 import { ANALYTICS, delta, deltaNote, figures, level, ms, queryHint, type D1Query, type QueryOrder } from '../lib/data-metrics';
 import { ago, bytes, dash, num } from '../lib/format';
@@ -205,7 +206,7 @@ function Advice({ item: r, onQuery }: { item: Recommendation; onQuery: (sql: str
       </div>
       {queries.length > 0 && (
         <details><summary>{queries.length === 1 ? 'One query gets faster' : `${num(queries.length)} queries get faster`}</summary>
-          <ul>{queries.map((q) => <li key={q.query}><code className="break">{q.query}</code>{q.metrics && <span className="muted small">{[q.metrics.execution_count !== undefined && `${num(q.metrics.execution_count)} runs`, q.metrics.total_rows_read !== undefined && `${num(q.metrics.total_rows_read)} rows read`, q.metrics.p95_query_duration_ms !== undefined && `the slowest 5% take ${ms(q.metrics.p95_query_duration_ms)} or more`].filter(Boolean).join(', ')}</span>}</li>)}</ul>
+          <ul>{queries.map((q) => <li key={q.query}><code className="break">{q.query}</code>{q.metrics && <span className="muted small">{[q.metrics.execution_count !== undefined && plural(q.metrics.execution_count, 'run'), q.metrics.total_rows_read !== undefined && `${plural(q.metrics.total_rows_read, 'row')} read`, q.metrics.p95_query_duration_ms !== undefined && `the slowest 5% take ${ms(q.metrics.p95_query_duration_ms)} or more`].filter(Boolean).join(', ')}</span>}</li>)}</ul>
         </details>
       )}
     </li>

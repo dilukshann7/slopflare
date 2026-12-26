@@ -3,6 +3,9 @@ import type { Row } from './resource.ts';
 /** The rule of Cloudflare's own tool, because the SQL uses these names for tables. */
 export const nameProblem = (name: string): string | null => (!name.trim() ? 'Name is required.' : !/^\w{1,128}$/.test(name.trim()) ? 'The name can have letters, numbers and underscores only, because the SQL uses it.' : null);
 
+/** Several can be deleted, so each of them needs a name of its own. */
+export const nameIn = (rows: Row[] | undefined, id: string, noun: string): string => rows?.find((r) => r.id === id)?.name ?? `${rows ? `A deleted ${noun}` : noun.replace(/^./, (c) => c.toUpperCase())} (${id.slice(0, 6)})`;
+
 /* ---------- Streams ---------- */
 
 /** Types that an event sent as JSON usually needs. Lists and nested objects are kept as JSON. */

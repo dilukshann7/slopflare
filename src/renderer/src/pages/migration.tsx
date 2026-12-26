@@ -2,6 +2,7 @@ import { ArrowUpRight, Check, CircleStop, Info, Pause, Play, Plus, Trash2 } from
 import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useAccount } from '../lib/account';
+import { plural } from '../lib/ai-search';
 import { bridge, call, enc, explain, get, useAction, useApi } from '../lib/api';
 import { ago, dateTime, num } from '../lib/format';
 import { leave } from '../lib/leave';
@@ -60,7 +61,7 @@ function RowProgress({ job }: { job: Job }) {
   const { data, error } = useProgress(job);
   if (!data) return <span className="faint small">{error ? 'Not known' : 'Loading'}</span>;
   const { done, found, failed } = progressOf(data);
-  return <div className="mv-meter"><span className="small">{found ? `${num(done)} of ${num(found)} files` : 'No files found yet'}{failed > 0 && `, ${num(failed)} failed`}</span><Bar progress={data} /></div>;
+  return <div className="mv-meter"><span className="small">{found ? `${num(done)} of ${plural(found, 'file')}` : 'No files found yet'}{failed > 0 && `, ${num(failed)} failed`}</span><Bar progress={data} /></div>;
 }
 
 function Jobs() {

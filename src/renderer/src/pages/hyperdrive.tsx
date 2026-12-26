@@ -2,6 +2,7 @@ import { Activity, Cable, Clock, Hourglass, Info, Pencil, RotateCw, Timer, Trash
 import { useState, type ReactNode } from 'react';
 import { useAccount } from '../lib/account';
 import { call, enc, get, useAction, useApi } from '../lib/api';
+import { fresh, useOpened } from '../lib/careful';
 import { ANALYTICS, CACHE_WORDS, compares, delta, deltaNote, figures, FREE, hitShare, ms, today } from '../lib/data-metrics';
 import { ago, bytes, dash, dateTime, num } from '../lib/format';
 import { cacheProblem, checkOf, isMySql, limitProblem, originChange, originDraft, originProblem, tlsBody, tlsDraft, tlsProblem, usualPort, wayOf, type Hyperdrive, type OriginDraft, type TlsDraft, type Way } from '../lib/hyperdrive';
@@ -204,9 +205,10 @@ function Settings({ path, config: c }: { path: string; config: Hyperdrive }) {
 }
 
 /** A form for one part of the settings. It sends only this part, and Cloudflare keeps all others. */
-function EditDialog({ path, config, onClose, title, action, wide, success, problem, body, before, sure, children }: Edit & { title: string; action: string; wide?: boolean; success: string; problem: () => string | null; /** Null if nothing changed. */ body: () => Record<string, unknown> | null; /** What has to happen first. */ before?: () => Promise<unknown>; /** Asked before it is saved. */ sure?: () => Promise<boolean>; children: ReactNode }) {
+function EditDialog({ path, /** As it was when the window opened. */ config, onClose, title, action, wide, success, problem, body, before, sure, children }: Edit & { title: string; action: string; wide?: boolean; success: string; problem: () => string | null; /** Null if nothing changed. */ body: () => Record<string, unknown> | null; /** What has to happen first. */ before?: () => Promise<unknown>; /** Asked before it is saved. */ sure?: () => Promise<boolean>; children: ReactNode }) {
   const account = useAccount(), [wrong, setWrong] = useState<string | null>(null), [attempt, setAttempt] = useState(0);
   const save = useAction(async (change: Record<string, unknown>) => {
+    await fresh(path, config, change, 'connection');
     await before?.();
     const { result } = await call<Hyperdrive>({ method: 'PATCH', path, body: change });
     const wanted = (change.mtls as Hyperdrive['mtls'])?.ca_certificate_id;
@@ -231,19 +233,19 @@ function EditDialog({ path, config, onClose, title, action, wide, success, probl
 }
 
 function NameDialog(props: Edit) {
-  const [name, setName] = useState(props.config.name);
+  const config = useOpened(props.config), [name, setName] = useState(config.name);
   return (
-    <EditDialog {...props} title="Rename connection" action="Rename" success="Connection renamed" problem={() => (name.trim() ? null : 'Enter a name.')} body={() => (name.trim() === props.config.name ? null : { name: name.trim() })}>
+    <EditDialog {...props} config={config} title="Rename connection" action="Rename" success="Connection renamed" problem={() => (name.trim() ? null : 'Enter a name.')} body={() => (name.trim() === config.name ? null : { name: name.trim() })}>
       <Field label="Name" hint="Workers find the connection by its ID, so nothing else has to change."><input value={name} maxLength={2048} spellCheck={false} onChange={(e) => setName(e.target.value)} /></Field>
     </EditDialog>
   );
 }
 
 function CacheDialog(props: Edit) {
-  const { caching: c } = props.config;
+  const config = useOpened(props.config), { caching: c } = config;
   const [on, setOn] = useState(!c?.disabled), [age, setAge] = useState(String(c?.max_age ?? 60)), [stale, setStale] = useState(String(c?.stale_while_revalidate ?? 15));
   return (
-    <EditDialog {...props} title="Change cache" action="Save cache" success="Cache saved" problem={() => (on ? cacheProblem(age, stale) : null)} body={() => ({ caching: on ? { disabled: false, max_age: Number(age), stale_while_revalidate: Number(stale) } : { disabled: true } })}>
+    <EditDialog {...props} config={config} title="Change cache" action="Save cache" success="Cache saved" problem={() => (on ? cacheProblem(age, stale) : null)} body={() => ({ caching: on ? { disabled: false, max_age: Number(age), stale_while_revalidate: Number(stale) } : { disabled: true } })}>
       <div className="row between"><div><div>Keep answers in the cache</div><div className="small muted">Only for queries that read, and that always give the same answer.</div></div><Switch label="Keep answers in the cache" checked={on} onChange={setOn} /></div>
       {on ? (
         <div className="cols">
@@ -256,9 +258,9 @@ function CacheDialog(props: Edit) {
 }
 
 function LimitDialog(props: Edit) {
-  const old = props.config.origin_connection_limit, [limit, setLimit] = useState(old ? String(old) : '');
+  const config = useOpened(props.config), old = config.origin_connection_limit, [limit, setLimit] = useState(old ? String(old) : '');
   return (
-    <EditDialog {...props} title="Change limit" action="Save limit" success="Limit saved" problem={() => limitProblem(limit)} body={() => (Number(limit) === old ? null : { origin_connection_limit: Number(limit) })}>
+    <EditDialog {...props} config={config} title="Change limit" action="Save limit" success="Limit saved" problem={() => limitProblem(limit)} body={() => (Number(limit) === old ? null : { origin_connection_limit: Number(limit) })}>
       <Field label="Connections at the same time" hint="At least 5. How many are possible depends on your plan: about 20 with Workers Free, and more with Workers Paid."><input inputMode="numeric" value={limit} onChange={(e) => setLimit(e.target.value)} /></Field>
       <p className="muted small">Keep it below what your database allows, and leave some for other programs. For a short time, Hyperdrive can open a few more. <Web to="https://developers.cloudflare.com/hyperdrive/configuration/tune-connection-pool/">How to choose it</Web></p>
     </EditDialog>
@@ -266,12 +268,12 @@ function LimitDialog(props: Edit) {
 }
 
 function DatabaseDialog(props: Edit) {
-  const { origin } = props.config, account = useAccount();
+  const config = useOpened(props.config), { origin } = config, account = useAccount();
   const [d, setDraft] = useState(() => originDraft(origin)), set = (change: Partial<OriginDraft>) => setDraft((old) => ({ ...old, ...change }));
   const services = useApi(['vpc-services', account.id], () => get<{ service_id: string; name: string; type: string }[]>(`/accounts/${account.id}/connectivity/directory/services`), { enabled: d.way === 'vpc' });
   return (
     <EditDialog
-      {...props} wide title="Change database" action="Save database" success="Database saved" problem={() => originProblem(d, origin)}
+      {...props} config={config} wide title="Change database" action="Save database" success="Database saved" problem={() => originProblem(d, origin)}
       body={() => { const change = originChange(d, origin); return change && { origin: change }; }}
       sure={() => ask({ title: 'Use this database from now on?', body: 'Cloudflare first tries to connect with it, and saves nothing if that fails. After that, all Workers that use this connection talk to it.', action: 'Save database' })}
     >
@@ -304,7 +306,7 @@ function DatabaseDialog(props: Edit) {
 interface Certificate { id: string; name?: string; ca: boolean; expires_on?: string }
 
 function TlsDialog(props: Edit) {
-  const { path, config } = props, account = useAccount(), old = tlsDraft(config.mtls);
+  const { path } = props, config = useOpened(props.config), account = useAccount(), old = tlsDraft(config.mtls);
   const [d, setDraft] = useState(old), set = (change: Partial<TlsDraft>) => setDraft((now) => ({ ...now, ...change }));
   const certificates = useApi(['mtls-certificates', account.id], () => get<Certificate[]>(`/accounts/${account.id}/mtls_certificates`, { per_page: 1000 }));
   /** A certificate has to be made ready for Hyperdrive before a connection can use it. */
@@ -318,7 +320,7 @@ function TlsDialog(props: Edit) {
       : <Field label={label} hint={certificates.data && !list.length ? 'There is none yet. Upload one with wrangler cert upload.' : undefined}><select value={value} onChange={(e) => onChange(e.target.value)}><option value="">{certificates.data ? none : 'Loading'}</option>{value && !list.some((c) => c.id === value) && <option value={value}>{value}</option>}{list.map((c) => <option key={c.id} value={c.id}>{c.name || c.id}{c.expires_on && Date.parse(c.expires_on) < Date.now() ? ' (expired)' : ''}</option>)}</select></Field>;
   };
   return (
-    <EditDialog {...props} title="Change encryption" action="Save encryption" success="Encryption saved" before={bind} problem={() => tlsProblem(d)} body={() => (d.check === old.check && d.client === old.client && (d.check === 'require' || d.ca === old.ca) ? null : { mtls: tlsBody(d, config.origin.scheme) })}>
+    <EditDialog {...props} config={config} title="Change encryption" action="Save encryption" success="Encryption saved" before={bind} problem={() => tlsProblem(d)} body={() => (d.check === old.check && d.client === old.client && (d.check === 'require' || d.ca === old.ca) ? null : { mtls: tlsBody(d, config.origin.scheme) })}>
       <Choices label="How does Hyperdrive check the database?" value={d.check} onChange={(check) => set({ check: check as TlsDraft['check'] })} options={[['require', 'Encrypted only', 'Any certificate is fine.'], ['ca', 'Check who issued the certificate', 'It has to come from your authority.'], ['full', 'Check the issuer and the host', 'The certificate also has to be for this host.']]} />
       {d.check !== 'require' && choose('Certificate of your authority (CA)', d.ca, true, 'Choose a certificate', (ca) => set({ ca }))}
       {choose('Certificate that Hyperdrive shows (optional)', d.client, false, 'None', (client) => set({ client }))}

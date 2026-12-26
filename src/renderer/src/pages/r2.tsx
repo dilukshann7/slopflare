@@ -41,7 +41,7 @@ const Views = ({ value }: { value: 'buckets' | 'metrics' }) => <Tabs value={valu
 
 function Overview() {
   const [range, setRange] = useRange('r2');
-  return <Page title="R2 buckets" name="" actions={<RangePicker value={range} onChange={setRange} />}><Views value="metrics" /><AccountMetrics range={range} /></Page>;
+  return <Page title="R2 buckets" part="Metrics" actions={<RangePicker value={range} onChange={setRange} />}><Views value="metrics" /><AccountMetrics range={range} /></Page>;
 }
 
 /* ---------- Usage ---------- */
@@ -320,7 +320,7 @@ function BucketView({ name, jurisdiction }: { name: string; jurisdiction: string
       <Tabs value={tab} onChange={(t) => go('r2', name, jurisdiction, t)} tabs={TABS} />
       <TransferCards target={target} transfers={transfers} />
       {deletions.active.map((j) => (
-        <div className="note-box" key={j.id} role="status"><Trash2 size={15} /><span className="break">Deleting everything {j.prefixDelete?.prefix ? <>in <span className="mono">{j.prefixDelete.prefix}</span></> : 'in this bucket'}. {num(j.prefixDelete?.deletedObjects)} files deleted so far. This continues if you close the app.</span></div>
+        <div className="note-box" key={j.id} role="status"><Trash2 size={15} /><span className="break">Deleting everything {j.prefixDelete?.prefix ? <>in <span className="mono">{j.prefixDelete.prefix}</span></> : 'in this bucket'}. {num(j.prefixDelete?.deletedObjects)} {j.prefixDelete?.deletedObjects === 1 ? 'file' : 'files'} deleted so far. This continues if you close the app.</span></div>
       ))}
       {tab === 'usage' ? <BucketMetrics bucket={usageName(name, jurisdiction)} range={range} /> : tab === 'settings' ? <BucketSettings target={target} addresses={addresses} deletions={deletions} account={account.id} held={now && { files: now.objectCount, bytes: now.payloadSize + now.metadataSize }} /> : (
         <DropZone to={`${name}/${prefix}`} onDrop={transfers.drop}>

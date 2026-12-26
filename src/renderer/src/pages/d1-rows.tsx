@@ -1,6 +1,7 @@
 import { ArrowDown, ArrowUp, Eye, Info, Pencil, Plus, Trash2, WrapText, X } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { copy, useAction, useApi } from '../lib/api';
+import { useOpened } from '../lib/careful';
 import { columnsOf, COLUMN_TYPES, countOf, createTable, CUT, deleteRow, dropTable, fitting, insertRow, isReachable, keyOf, linkEffects, linksOf, mustBeOne, NEW_COLUMN, oneRow, pageOfRows, readLinks, readRows, shown, sqliteProblem, storedAs, tableProblem, toJson, updateRow, valueProblem, type Cell, type Column, type Draft, type Key, type NewColumn, type Row, type Sort, type Statement } from '../lib/d1-rows';
 import type { Filter, FilterField } from '../lib/filters';
 import { bytes, num } from '../lib/format';
@@ -67,14 +68,17 @@ function Loaded({ tables, table, shape }: { tables: Tables; table: string; shape
   const { id, run } = tables;
   const found = keyOf(shape), key = typeof found === 'string' ? undefined : found, why = typeof found === 'string' ? found : undefined;
   const every = columnsOf(shape), columns = fitting(every, key);
-  const [page, setPage] = useState(0), [sort, setSort] = useState<Sort>(), [filters, setFilters] = useState<Filter[]>([]);
+  const [page, setPage] = useState(0), [order, setOrder] = useState<Sort>(), [asked, setFilters] = useState<Filter[]>([]);
+  // A column can be gone since somebody chose it.
+  const has = (name: string) => columns.some((c) => c.name === name), sort = order && has(order.column) ? order : undefined, filters = asked.filter((f) => has(f.field));
   /** The filters that the rows were counted for, and when. */
   const [counted, setCounted] = useState<{ which: string; at: number }>();
-  const [open, setOpen] = useState<{ row?: Row } | null>(null);
-  const query = useApi(['d1-rows', id, table, page, sort, filters], async () => {
+  const [open, setOpen] = useState<{ row: Row; columns: Column[] } | 'new' | null>(null);
+  // Rows belong to the columns that were asked for, also while the rows of new columns are on their way.
+  const query = useApi(['d1-rows', id, table, columns.map((c) => c.name), page, sort, filters], async () => {
     const s = pageOfRows(table, columns, key, { filters, sort, page, size: PAGE });
     const [answer] = await run(s.sql, s.params);
-    return { rows: readRows(answer, key, CUT), read: answer.meta.rows_read, page };
+    return { columns, rows: readRows(answer, key, CUT), read: answer.meta.rows_read, page };
   }, { keep: true });
   const which = JSON.stringify(filters);
   const counts = counted?.which === which;
@@ -84,32 +88,32 @@ function Loaded({ tables, table, shape }: { tables: Tables; table: string; shape
   }, { enabled: counts });
   const total = counts ? count.data : undefined;
   const changed = () => { setOpen(null); setCounted(undefined); tables.onChanged(); };
-  const order = (column: string) => { setPage(0); setSort(sort?.column !== column ? { column, down: false } : sort.down ? undefined : { column, down: true }); };
+  const sortBy = (column: string) => { setPage(0); setOrder(sort?.column !== column ? { column, down: false } : sort.down ? undefined : { column, down: true }); };
   const fields = columns.map((c): FilterField => ({ id: c.name, label: c.name, ops: OPS, hint: 'Write NULL to find rows without a value.' }));
   return (
     <>
       <div className="st-tools">
         <Filters fields={fields} value={filters} onChange={(next) => { setFilters(next); setPage(0); }} />
-        {key && <Button onClick={() => setOpen({})}><Plus size={14} /> Add row</Button>}
+        {key && <Button onClick={() => setOpen('new')}><Plus size={14} /> Add row</Button>}
       </div>
       {why && <p className="muted small st-line">{why}</p>}
       {columns.length < every.length && <p className="muted small st-line">D1 answers with at most 100 columns, so {every.length - columns.length === 1 ? 'the last one is' : `the last ${every.length - columns.length} are`} not shown.</p>}
       <Async query={query} rows={8} needs={NEEDS}>
-        {({ rows, read, page: at }) => (
+        {({ columns: cols, rows, read, page: at }) => (
           <>
             {rows.length ? (
               <div className="table-wrap s-grid st-rows"><table>
                 <thead><tr>
-                  {columns.map((c) => {
+                  {cols.map((c) => {
                     const on = sort?.column === c.name;
-                    return <th key={c.name} className={isNumber(c) ? 'num' : ''} aria-sort={on ? (sort.down ? 'descending' : 'ascending') : 'none'}><button type="button" title={`Sort by ${c.name}`} onClick={() => order(c.name)}>{c.name}{on && (sort.down ? <ArrowDown size={12} /> : <ArrowUp size={12} />)}</button></th>;
+                    return <th key={c.name} className={isNumber(c) ? 'num' : ''} aria-sort={on ? (sort.down ? 'descending' : 'ascending') : 'none'}><button type="button" title={`Sort by ${c.name}`} onClick={() => sortBy(c.name)}>{c.name}{on && (sort.down ? <ArrowDown size={12} /> : <ArrowUp size={12} />)}</button></th>;
                   })}
                   <th><span className="sr">Actions</span></th>
                 </tr></thead>
                 <tbody>{rows.slice(0, PAGE).map((r, i) => (
-                  <tr key={i} onClick={() => { if (!getSelection()?.toString()) setOpen({ row: r }); }}>
-                    {r.cells.map((c, n) => <td key={n} className={`mono ${isNumber(columns[n]) ? 'num' : ''}`}><div className="cell"><Value cell={c} /></div></td>)}
-                    <td className="end"><IconButton label={`${key ? 'Edit' : 'Show'} row ${at * PAGE + i + 1}`} onClick={(e) => { e.stopPropagation(); setOpen({ row: r }); }}>{key ? <Pencil size={14} /> : <Eye size={14} />}</IconButton></td>
+                  <tr key={i} onClick={() => { if (!getSelection()?.toString()) setOpen({ row: r, columns: cols }); }}>
+                    {r.cells.map((c, n) => <td key={n} className={`mono ${isNumber(cols[n]) ? 'num' : ''}`}><div className="cell"><Value cell={c} /></div></td>)}
+                    <td className="end"><IconButton label={`${key ? 'Edit' : 'Show'} row ${at * PAGE + i + 1}`} onClick={(e) => { e.stopPropagation(); setOpen({ row: r, columns: cols }); }}>{key ? <Pencil size={14} /> : <Eye size={14} />}</IconButton></td>
                   </tr>
                 ))}</tbody>
               </table></div>
@@ -126,7 +130,7 @@ function Loaded({ tables, table, shape }: { tables: Tables; table: string; shape
           </>
         )}
       </Async>
-      {open && <RowDialog tables={tables} table={table} shape={shape} columns={columns} access={key ?? why!} row={open.row} onClose={() => setOpen(null)} onDone={changed} />}
+      {open && <RowDialog tables={tables} table={table} shape={shape} columns={open === 'new' ? columns : open.columns} access={key ?? why!} row={open === 'new' ? undefined : open.row} onClose={() => setOpen(null)} onDone={changed} />}
     </>
   );
 }
@@ -134,8 +138,9 @@ function Loaded({ tables, table, shape }: { tables: Tables; table: string; shape
 /* ---------- One row ---------- */
 
 /** Shows a row, changes it, or adds one. */
-function RowDialog({ tables, table, shape, columns, access, row, onClose, onDone }: { tables: Tables; table: string; shape: TableShape; columns: Column[]; /** How to find the row, or why it can only be read. */ access: Key | string; /** Not there for a new row. */ row?: Row; onClose: () => void; onDone: () => void }) {
-  const { id, run, travels } = tables;
+function RowDialog({ tables, table, row, onClose, onDone, ...given }: { tables: Tables; table: string; shape: TableShape; columns: Column[]; /** How to find the row, or why it can only be read. */ access: Key | string; /** Not there for a new row. */ row?: Row; onClose: () => void; onDone: () => void }) {
+  // The table can change while the window is open, but what was read and entered belongs to the columns of now.
+  const { id, run, travels } = tables, { shape, columns, access } = useOpened({ shape: given.shape, columns: given.columns, access: given.access });
   const key = typeof access === 'string' || (row && !isReachable(row)) ? undefined : access;
   const why = typeof access === 'string' ? access : key ? undefined : 'The key of this row is binary data, so the row can only be read here.';
   const [opened] = useState(() => Date.now());

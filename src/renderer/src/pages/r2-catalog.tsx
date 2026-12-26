@@ -179,6 +179,7 @@ function MaintenanceDialog({ path, refresh, name, now: given, known, token: hasT
     if (!change && !needed) return onClose();
     if (deletesMore(now, form) && !(await ask({ title: 'Delete old snapshots?', body: `Cloudflare deletes snapshots of all tables in ${name} that are older than ${ageText(form.age + form.unit)}, and the data that only they hold. The newest ${Number(form.least).toLocaleString('en-US')} of each table stay. Deleted snapshots cannot be brought back.`, action: 'Delete old snapshots' }))) return;
     void run(async () => {
+      if (change && maintenanceChange(now, maintenanceForm((await call<CatalogInfo>({ path })).result?.maintenance_config ?? {}))) throw new Error('The maintenance was changed elsewhere after you opened it, so nothing was saved. Close this window and open it again, so that the other change is not lost.');
       if (needed) await call({ method: 'POST', path: `${path}/credential`, body: { token: token.trim() } });
       if (change) await call({ method: 'POST', path: `${path}/maintenance-configs`, body: change });
     }, 'Maintenance saved');

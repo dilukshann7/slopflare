@@ -46,14 +46,16 @@ export function D1({ databaseId }: { databaseId?: string }) {
 }
 
 interface Used { database_id: string; queries: number; rows_read: number; rows_written: number }
+/** Cloudflare names no more databases than this, the ones with the most rows read. */
+const MOST_USED = 1000;
 /** What every database did. Deleted ones count too, because they count for the limits. */
 function useUsage() {
   const account = useAccount();
   return useApi(['d1-usage', account.id], async () => {
-    const since = (time: string) => get<Used[]>(`/accounts/${account.id}/d1/insights/databases`, { order_by: 'rows_read', since: time, until: new Date().toISOString(), limit: 1000 });
+    const since = (time: string) => get<Used[]>(`/accounts/${account.id}/d1/insights/databases`, { order_by: 'rows_read', since: time, until: new Date().toISOString(), limit: MOST_USED });
     const [month, day] = await Promise.all([since(new Date(Date.now() - 30 * 86_400_000).toISOString()), since(`${today()}T00:00:00Z`)]);
     const all = (part: 'rows_read' | 'rows_written') => (day ?? []).reduce((n, d) => n + d[part], 0);
-    return { of: new Map((month ?? []).map((d) => [d.database_id, d])), read: all('rows_read'), written: all('rows_written') };
+    return { of: new Map((month ?? []).map((d) => [d.database_id, d])), cut: (month?.length ?? 0) >= MOST_USED, cutToday: (day?.length ?? 0) >= MOST_USED, read: all('rows_read'), written: all('rows_written') };
   });
 }
 
@@ -94,10 +96,10 @@ function List() {
           {(list) => !list.length ? <Empty title="No databases yet" action={add}>D1 is a SQLite database that Workers can query.</Empty> : !shown.length ? <Empty title={`No database is named like “${text}”`} /> : (
             <>
               <div className="table-wrap"><table>
-                <thead><tr><th>Name</th><th className="num">Size</th><th className="num">Queries</th><th className="num">Rows read</th><th className="num">Rows written</th><th>Stored in</th><th>Created</th><th><span className="sr">Actions</span></th></tr></thead>
+                <thead><tr><th>Name</th><th className="num">Size</th><th className="num">Queries</th><th className="num">Rows read</th><th className="num">Rows written</th><th>Guaranteed place</th><th>Created</th><th><span className="sr">Actions</span></th></tr></thead>
                 <tbody>{shown.map((d) => {
-                  // A database that Cloudflare leaves out did nothing.
-                  const used = usage.data && (usage.data.of.get(d.uuid) ?? { queries: 0, rows_read: 0, rows_written: 0 });
+                  // A database that Cloudflare leaves out did nothing, unless there are too many for one answer.
+                  const used = usage.data && (usage.data.of.get(d.uuid) ?? (usage.data.cut ? undefined : { queries: 0, rows_read: 0, rows_written: 0 }));
                   return (
                     <tr key={d.uuid}>
                       <td><div className="cell"><button className="link" onClick={() => go('d1', d.uuid)}>{d.name}</button><div className="st-id small faint mono"><span className="truncate">{d.uuid}</span><CopyButton text={d.uuid} label="Copy ID" /></div></div></td>
@@ -105,14 +107,14 @@ function List() {
                       <td className="num">{num(used?.queries)}</td>
                       <td className="num">{num(used?.rows_read)}</td>
                       <td className="num">{num(used?.rows_written)}</td>
-                      <td className="muted">{d.jurisdiction ? (JURISDICTIONS[d.jurisdiction] ?? d.jurisdiction) : 'Anywhere'}</td>
+                      <td className="muted">{d.jurisdiction ? (JURISDICTIONS[d.jurisdiction] ?? d.jurisdiction) : 'None'}</td>
                       <td className="muted" title={dateTime(d.created_at)}>{ago(d.created_at)}</td>
                       <td className="end"><RowPin pin={{ name: d.name, to: ['d1', d.uuid] }} pins={pins} /></td>
                     </tr>
                   );
                 })}</tbody>
               </table></div>
-              <div className="table-foot"><span className="break">{usage.error ? `The usage is not available: ${usage.error.message}` : 'Queries and rows of the last 30 days. A day starts at midnight in UTC.'}</span></div>
+              <div className="table-foot"><span className="break">{usage.error ? `The usage is not available: ${usage.error.message}` : `Queries and rows of the last 30 days. A day starts at midnight in UTC.${usage.data?.cut ? ` Cloudflare counts only the ${num(MOST_USED)} databases with the most rows read, so others are missing here${usage.data.cutToday ? ' and in the totals above' : ''}.` : ''}`}</span></div>
             </>
           )}
         </Async>
@@ -205,7 +207,7 @@ function Tables({ id, run, query, travels, onQuery, onChanged }: { id: string; r
   if (query.data && !list.length) return <Card><Empty title="No tables yet" action={<Button kind="primary" onClick={() => setCreating(true)}><Plus size={15} /> Create table</Button>}>You can also create tables in the SQL console, or with a Wrangler migration.</Empty>{create}</Card>;
   return (
     <div className="s-panes">
-      <Card title={list.length > 8 || text ? <SearchBox value={text} onChange={setText} placeholder="Filter tables" /> : <><h2>Tables</h2>{list.length > 0 && <span className="count">{num(list.length)}</span>}</>} actions={query.data && <IconButton label="Create table" title="Create table" onClick={() => setCreating(true)}><Plus size={16} /></IconButton>}>
+      <Card title={list.length > 8 || text ? <SearchBox value={text} onChange={setText} placeholder="Filter tables" /> : <><h2>{list.some((t) => t.type === 'view') ? 'Tables and views' : 'Tables'}</h2>{list.length > 0 && <span className="count">{num(list.length)}</span>}</>} actions={query.data && <IconButton label="Create table" title="Create table" onClick={() => setCreating(true)}><Plus size={16} /></IconButton>}>
         <Async query={query} needs={NEEDS}>
           {() => !shown.length ? <Empty title={`No table is named like “${text}”`} /> : (
             <div className="s-keys">

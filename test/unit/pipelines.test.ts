@@ -7,6 +7,15 @@ import { dropPath } from '../../src/renderer/src/lib/resource';
 import * as spend from '../../src/renderer/src/lib/spending';
 import { SEEDS } from '../mock/seeds.mjs';
 
+describe('sinks and pipelines in a chart', () => {
+  it('have names of their own, also after several were deleted', () => {
+    const rows = [{ id: 'a1', name: 'archive' }], ids = ['a1', '3f2a1c99', '77b0de12'];
+    expect(ids.map((id) => pipe.nameIn(rows, id, 'sink'))).toEqual(['archive', 'A deleted sink (3f2a1c)', 'A deleted sink (77b0de)']);
+    // Before the list is there, nobody knows whether it was deleted.
+    expect(pipe.nameIn(undefined, '3f2a1c99', 'sink')).toBe('Sink (3f2a1c)');
+  });
+});
+
 describe('streams', () => {
   const draft: pipe.StreamDraft = { name: ' clicks ', fixed: true, fields: [{ name: 'user', type: 'string', required: true }, { name: 'at', type: 'timestamp:second', required: false }], http: true, login: false, origins: 'https://example.com/\nhttps://example.com' };
   it('reads the fields of example events', () => {

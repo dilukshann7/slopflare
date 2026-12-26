@@ -1,5 +1,6 @@
 import { Boxes, Eye, HardDrive, KeyRound, Pencil, Timer } from 'lucide-react';
 import { useAccount } from '../lib/account';
+import { plural } from '../lib/ai-search';
 import { useApi } from '../lib/api';
 import { ANALYTICS, compares, delta, deltaNote, figures, kvResult, level, measured, ms } from '../lib/data-metrics';
 import { bytes, num } from '../lib/format';
@@ -54,7 +55,7 @@ export function KvMetrics({ id, range }: { id: string; range: RangeId }) {
           <div className="stack st-six">
             <Trends>
               <Trend title="Reads" icon={Eye} value={num(sum(reads))} delta={delta(range, sum(reads), old('read'))} note={sum(reads) ? note : 'Nothing was read in this period'} bars points={points} lines={[{ name: 'Close to the visitor', values: over(of('hot_read')) }, { name: 'From central storage', values: over(of('cold_read')) }, { name: 'Key does not exist', values: over(of('not_found')) }, ...(others.length ? [{ name: 'Other', values: over(others) }] : [])]} />
-              <Trend title="Changes and lists" icon={Pencil} value={num(sum(writes) + sum(deletes) + sum(lists))} delta={delta(range, sum(writes) + sum(deletes) + sum(lists), before.length ? old('write')! + old('delete')! + old('list')! : undefined)} note={`${num(sum(writes))} writes, ${num(sum(deletes))} deletes, ${num(sum(lists))} lists`} bars points={points} lines={[{ name: 'Writes', values: over(writes) }, { name: 'Deletes', values: over(deletes) }, { name: 'Lists', values: over(lists) }]} />
+              <Trend title="Changes and lists" icon={Pencil} value={num(sum(writes) + sum(deletes) + sum(lists))} delta={delta(range, sum(writes) + sum(deletes) + sum(lists), before.length ? old('write')! + old('delete')! + old('list')! : undefined)} note={`${plural(sum(writes), 'write')}, ${plural(sum(deletes), 'delete')}, ${plural(sum(lists), 'list')}`} bars points={points} lines={[{ name: 'Writes', values: over(writes) }, { name: 'Deletes', values: over(deletes) }, { name: 'Lists', values: over(lists) }]} />
               <Trend title="Time of a read" icon={Timer} value={ms(measured(read?.quantiles.latencyMsP50))} note={read ? `Median. The slowest 1% took ${ms(measured(read.quantiles.latencyMsP99))} or more` : ''} format={ms} points={pointNames(each)} lines={[{ name: 'Median', values: time('latencyMsP50') }, { name: 'Slowest 1%', values: time('latencyMsP99') }]} />
               <Trend title="Data read" icon={Boxes} value={bytes(objects(reads))} note={found ? `${pct(share(hot, found))} of the values were found close to the visitor` : ''} format={bytes} bars points={points} lines={[{ name: 'Data read', values: over(reads, 'objectBytes') }]} />
               <Trend title="Keys" icon={KeyRound} value={num(keys.at(-1))} note={measuredYet} points={points} lines={[{ name: 'Keys', values: keys, color: 'var(--series-2)' }]} />
