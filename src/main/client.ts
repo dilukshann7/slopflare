@@ -28,7 +28,7 @@ export function buildUrl(base: string, path: string, query?: Query): URL {
   }
   const url = new URL(base + path);
   for (const [key, value] of Object.entries(query ?? {})) {
-    if (value !== undefined && value !== null && value !== '') url.searchParams.set(key, String(value));
+    for (const one of Array.isArray(value) ? value : [value]) if (one !== undefined && one !== null && one !== '') url.searchParams.append(key, String(one));
   }
   return url;
 }

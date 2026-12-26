@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { buildUrl, CloudflareClient, DEFAULT_BASE } from '../../src/main/client';
 
-const url = (path: string, query?: Record<string, string | number | undefined>) => buildUrl(DEFAULT_BASE, path, query).href;
+const url = (path: string, query?: Record<string, string | number | string[] | undefined>) => buildUrl(DEFAULT_BASE, path, query).href;
 
 describe('buildUrl', () => {
+  it('sends a list as the same parameter several times', () => expect(url('/x', { 'a.not': ['one', '', 'two'], b: 1 })).toBe('https://api.cloudflare.com/client/v4/x?a.not=one&a.not=two&b=1'));
   it('appends path and query, skipping empty values', () => {
     expect(url('/zones', { page: 2, name: 'a b', status: undefined, type: '' })).toBe(`${DEFAULT_BASE}/zones?page=2&name=a+b`);
   });
