@@ -5,9 +5,11 @@ import { useAccount } from '../lib/account';
 import { bridge, call, CfError, enc, get, useAction, useApi } from '../lib/api';
 import { ago, dateTime, num } from '../lib/format';
 import { leave } from '../lib/leave';
+import { usePins } from '../lib/pins';
 import { go } from '../lib/route';
 import { blocks, centsOf, CHANGES, COUNTS, differences, dollars, draftOf, draftProblem, kindName, offQuestion, policyBody, PRODUCTS, productName, reachedName, saveQuestion, stateOf, STOPS, type Change, type Draft, type Policy, type Reached } from '../lib/spending';
 import { ask, Async, Badge, Button, Card, Dialog, Empty, Field, FormError, IconButton, Page, Segmented, Switch } from '../ui/kit';
+import { RowPin } from '../ui/pin';
 import { useResource } from '../ui/resource';
 import { Choices } from '../ui/steps';
 import { BudgetAlerts } from './billing-budget';
@@ -77,11 +79,11 @@ export function Spending({ id }: { id?: string }) {
 
 function All() {
   const { query, turn, remove, busy } = usePolicies();
-  const [form, setForm] = useState<Policy | 'new' | null>(null);
+  const [form, setForm] = useState<Policy | 'new' | null>(null), pins = usePins(useAccount().id);
   const rows = query.data?.rows as Policy[] | undefined;
   const add = <Button kind="primary" onClick={() => setForm('new')}><Plus size={15} /> Add limit or alert</Button>;
   return (
-    <Page title="Billing" actions={<OpenSpending />}>
+    <Page title="Billing" part={spending.title} actions={<OpenSpending />}>
       <Tabs />
       <BudgetAlerts />
       <Card title={<><h2>{spending.title}</h2>{!!rows?.length && <span className="count">{num(rows.length)}</span>}</>} actions={!!rows?.length && add}>
@@ -100,7 +102,7 @@ function All() {
                         <td><Spend policy={p} /></td>
                         <td><Badge status={state.badge} label={state.label} />{state.note && <div className="small faint">{state.note}</div>}</td>
                         <td><Switch label={`On: ${p.name}`} checked={p.enabled} disabled={busy} onChange={(on) => turn(p, on)} /></td>
-                        <td className="end"><IconButton label={`Edit ${p.name}`} onClick={() => setForm(p)}><Pencil size={15} /></IconButton><IconButton label={`Delete ${p.name}`} danger onClick={() => remove(p)}><Trash2 size={15} /></IconButton></td>
+                        <td className="end"><RowPin pin={{ name: p.name, to: ['billing', spending.id, p.id], note: p.action === 'usage_block' ? 'Spending limit' : 'Spending alert' }} pins={pins} /><IconButton label={`Edit ${p.name}`} onClick={() => setForm(p)}><Pencil size={15} /></IconButton><IconButton label={`Delete ${p.name}`} danger onClick={() => remove(p)}><Trash2 size={15} /></IconButton></td>
                       </tr>
                     );
                   })}

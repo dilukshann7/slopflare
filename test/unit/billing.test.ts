@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addedUp, budgetBody, budgetDraft, budgetProblem, componentText, currenciesOf, daysOf, expiryOf, firstDays, fixedCosts, latest, methodName, money, nextBudget, paymentProblem, payPage, periodQuery, periodsOf, productsOf, receiptName, sameAlert, switched, toldBy, unpaidOf, type AlertPolicy, type Charge, type Subscription } from '../../src/renderer/src/lib/billing';
+import { addedUp, budgetBody, budgetDraft, budgetProblem, componentText, currenciesOf, daysOf, expiryOf, firstDays, fixedCosts, latest, methodName, money, nextBudget, paymentProblem, payPage, periodQuery, periodsOf, productsOf, sameDays, receiptName, sameAlert, switched, toldBy, unpaidOf, type AlertPolicy, type Charge, type Subscription } from '../../src/renderer/src/lib/billing';
 
 const at = (day: string) => Date.parse(`${day}T00:00:00Z`);
 const day = (t: number) => new Date(t).toISOString().slice(0, 10);
@@ -51,6 +51,18 @@ describe('usage', () => {
     expect(daysOf(period, [charge('a', '2026-11-30')], at('2026-12-02')).points.map(day)).toEqual(['2026-11-30', '2026-12-01', '2026-12-02']);
   });
   it('is compared with as many days of the period before', () => expect(firstDays([charge('a', '2026-11-01'), charge('a', '2026-11-03'), charge('a', '2026-11-04')], { start: at('2026-11-01') }, 3)).toHaveLength(2));
+  it('is compared only by days that are over and counted', () => {
+    const rows = (from: string, days: number, cost: number) => Array.from({ length: days }, (_, i) => ({ ...charge('a', new Date(at(from) + i * 86_400_000).toISOString().slice(0, 10)), BilledCost: cost }));
+    const before = { rows: rows('2026-11-02', 30, 1), period: { start: at('2026-11-02') } }, start = { start: at('2026-12-02') }, now = at('2026-12-04') + 36e6, all = () => true;
+    // Cloudflare has not counted today yet, or only a part of it.
+    expect(sameDays(rows('2026-12-02', 2, 1), start, before, all, now)).toEqual({ days: 2, now: 2, before: 2 });
+    expect(sameDays([...rows('2026-12-02', 2, 1), ...rows('2026-12-04', 1, 0.3)], start, before, all, now)).toEqual({ days: 2, now: 2, before: 2 });
+    // Yesterday can be missing too.
+    expect(sameDays(rows('2026-12-02', 1, 3), start, before, all, now)).toEqual({ days: 1, now: 3, before: 1 });
+    expect(sameDays(rows('2026-12-02', 1, 1), start, before, all, at('2026-12-02') + 36e6)).toBeUndefined();
+    // A day without costs of the chosen product was still counted.
+    expect(sameDays([...rows('2026-12-02', 1, 1), { ...charge('b', '2026-12-03'), BilledCost: 5 }], start, before, (r) => r.ServiceName !== 'b', now)).toMatchObject({ days: 2, now: 1 });
+  });
   it('adds up', () => expect(addedUp([1, 0, 2.5])).toEqual([1, 1, 3.5]));
 });
 

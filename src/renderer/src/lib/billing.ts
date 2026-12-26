@@ -72,10 +72,19 @@ export function daysOf({ start, end }: Pick<Period, 'start' | 'end'>, rows: Char
   return { id: '30d', label: `${points.length} days`, since: `${isoDay(first)}T00:00:00Z`, until: `${isoDay(last + DAY)}T00:00:00Z`, firstDay: isoDay(first), lastDay: isoDay(last), before: '', field: 'date', points, step: DAY };
 }
 
-/** The first days of an earlier period, as many as there are in the running one. */
+/** The first days of a period. */
 export const firstDays = (rows: Charge[], { start }: Pick<Period, 'start'>, count: number) => rows.filter((r) => Date.parse(r.ChargePeriodStart) < start + count * DAY);
 
 export const costOf = (rows: Pick<Charge, 'BilledCost'>[]) => rows.reduce((n, r) => n + (Number(r.BilledCost) || 0), 0);
+/**
+ * What the same days cost in the running period and in the one before. Cloudflare counts once a day, so only days that
+ * are over and counted are compared. Undefined as long as there are none.
+ */
+export function sameDays(rows: Charge[], { start }: Pick<Period, 'start'>, before: { rows: Charge[]; period: Pick<Period, 'start'> }, fits: (r: Charge) => boolean, now = Date.now()): { days: number; now: number; before: number } | undefined {
+  const last = rows.reduce((t, r) => Math.max(t, floorDay(Date.parse(r.ChargePeriodStart)) || 0), 0), days = Math.round((Math.min(last + DAY, floorDay(now)) - start) / DAY);
+  const cost = (list: Charge[], from: Pick<Period, 'start'>) => costOf(firstDays(list, from, days).filter(fits));
+  return days > 0 ? { days, now: cost(rows, { start }), before: cost(before.rows, before.period) } : undefined;
+}
 /** Amounts in different currencies cannot be added up, so each has a sum of its own. The largest comes first. */
 export function currenciesOf(rows: Charge[]): [currency: string, cost: number][] {
   const sums = new Map<string, number>();

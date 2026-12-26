@@ -2,7 +2,7 @@ import { CreditCard, TriangleAlert } from 'lucide-react';
 import { useAccount } from '../lib/account';
 import { CfError, get, useApi } from '../lib/api';
 import { dayText, expiryOf, methodName, money, paymentProblem, type PaymentMethod } from '../lib/billing';
-import { country, dash, num } from '../lib/format';
+import { country, dash, plural } from '../lib/format';
 import { Tile } from '../ui/figures';
 import { Async, Badge, Card, Empty } from '../ui/kit';
 import { BILLING, OpenBilling, UnpaidNote } from './billing-parts';
@@ -41,7 +41,7 @@ export function BillingPayment() {
       {(next.data?.date || credits?.has_record) && (
         <div className="tiles bl-tiles">
           {next.data?.date && <Tile label="Next bill" value={dayText(next.data.date)} />}
-          {credits?.has_record && <Tile label="Credits left" value={money((credits.confirmed_balance_cents ?? 0) / 100, credits.currency)} note={[credits.original_amount_cents && `Of ${money(credits.original_amount_cents / 100, credits.currency)}.`, credits.valid_to && `They end on ${dayText(credits.valid_to)}${credits.days_remaining !== undefined && credits.days_remaining >= 0 ? `, in ${num(credits.days_remaining)} days` : ''}.`, credits.projected_depletion_date && `Cloudflare expects them to be used up on ${dayText(credits.projected_depletion_date)}.`].filter(Boolean).join(' ')} />}
+          {credits?.has_record && <Tile label="Credits left" value={money((credits.confirmed_balance_cents ?? 0) / 100, credits.currency)} note={[credits.original_amount_cents && `Of ${money(credits.original_amount_cents / 100, credits.currency)}.`, credits.valid_to && `They end on ${dayText(credits.valid_to)}${credits.days_remaining !== undefined && credits.days_remaining >= 0 ? `, in ${plural(credits.days_remaining, 'day')}` : ''}.`, credits.projected_depletion_date && `Cloudflare expects them to be used up on ${dayText(credits.projected_depletion_date)}.`].filter(Boolean).join(' ')} />}
         </div>
       )}
       <Card title="Payment methods" actions={<OpenBilling label="Change in Cloudflare" />}>

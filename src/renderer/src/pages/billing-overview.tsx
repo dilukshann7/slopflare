@@ -3,7 +3,7 @@ import { useState, type ReactNode } from 'react';
 import { SECTIONS } from '../data/resources';
 import { useAccount } from '../lib/account';
 import { bridge, get, useApi } from '../lib/api';
-import { addedUp, budgetOf, costOf, currenciesOf, dayText, daysOf, firstDays, fixedCosts, latest, money, nextBudget, paymentProblem, periodQuery, periodsOf, periodText, productsOf, quantity, type Charge, type Period, type Subscription, type UsageInfo } from '../lib/billing';
+import { addedUp, budgetOf, costOf, currenciesOf, dayText, daysOf, fixedCosts, latest, money, nextBudget, paymentProblem, periodQuery, periodsOf, periodText, productsOf, quantity, sameDays, type Charge, type Period, type Subscription, type UsageInfo } from '../lib/billing';
 import { dash, num } from '../lib/format';
 import { course, pointNames, split, top } from '../lib/ranges';
 import { toCsv } from '../lib/resource';
@@ -78,8 +78,8 @@ function Costs({ rows, period, before, actions, children }: { rows: Charge[]; pe
   const fits = (r: Charge) => (r.BillingCurrency || 'USD') === currency && (!family || r.ServiceFamilyName === family) && (!zone || r.ZoneName === zone);
   const products = productsOf(rows.filter(fits)), only = products.find((p) => p.id === product);
   const filter = (r: Charge) => fits(r) && (!only || (r.ServiceName === only.name && (r.ConsumedUnit ?? '') === only.unit));
-  const seen = rows.filter(filter), cost = costOf(seen), days = range.points.length;
-  const old = before && costOf((span.running ? firstDays(before.rows, before.period, days) : before.rows).filter(filter));
+  const seen = rows.filter(filter), cost = costOf(seen);
+  const old = before && (span.running ? sameDays(rows, span, before, filter) : { days: 0, now: cost, before: costOf(before.rows.filter(filter)) });
   const total = course(range, seen, byDay, (r) => r.BilledCost, 'sum'), parts = split(range, seen, byDay, (r) => r.ServiceName, (r) => r.BilledCost);
   const narrowed = [only?.name, !only && family, zone].filter(Boolean).join(', ');
   // An alert counts everything, so it belongs only to the sum of everything.
@@ -96,8 +96,8 @@ function Costs({ rows, period, before, actions, children }: { rows: Charge[]; pe
   return (
     <div className="stack">
       <Trend
-        wide title="Cost of usage" icon={Coins} value={cash(cost)} delta={old === undefined ? undefined : change(cost, old)} points={pointNames(range)} format={cash} bars={view === 'day'} lines={lines}
-        note={<>{narrowed ? `Only ${narrowed}, ` : ''}{narrowed ? 'since' : 'Since'} {dayText(span.start)}{span.running ? `. The period ends on ${dayText(span.end)}.` : `, until ${dayText(span.end - 86_400_000)}.`}{old !== undefined && ` ${cash(old)} in the ${span.running ? `first ${days === 1 ? 'day' : `${days} days`} of the ` : ''}period before.`}{others.length > 0 && ` Also ${others.map(([c, n]) => money(n, c)).join(' and ')}.`}</>}
+        wide title="Cost of usage" icon={Coins} value={cash(cost)} delta={old && change(old.now, old.before)} points={pointNames(range)} format={cash} bars={view === 'day'} lines={lines}
+        note={<>{narrowed ? `Only ${narrowed}, ` : ''}{narrowed ? 'since' : 'Since'} {dayText(span.start)}{span.running ? `. The period ends on ${dayText(span.end)}.` : `, until ${dayText(span.end - 86_400_000)}.`}{old && (span.running ? ` The first ${old.days === 1 ? 'day' : `${old.days} days`} cost ${cash(old.now)}, and ${cash(old.before)} in the period before.` : ` ${cash(old.before)} in the period before.`)}{others.length > 0 && ` Also ${others.map(([c, n]) => money(n, c)).join(' and ')}.`}</>}
         actions={<>{actions}<Segmented label="Costs" value={view} onChange={setView} options={[['day', 'By day'], ['sum', 'Added up']]} /></>}
       />
       {children}
