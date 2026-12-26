@@ -82,12 +82,12 @@ export function resourcesOf({ kind, zones, user }: Where, account: string): Reco
 
 const listed = (names: string[]) => (names.length < 2 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`);
 /** The place in words. A token of an account cannot reach another account, whatever its policy says. */
-export function whereText({ kind, zones }: Where, owner: Owner, zoneName: (id: string) => string | undefined, most = 3): string {
+export function whereText({ kind, zones }: Where, owner: Owner, zoneName: (id: string) => string | undefined): string {
   switch (kind) {
     case 'zones': {
       const names = zones.map((z) => zoneName(z)).filter((n) => n !== undefined).sort(), strange = zones.length - names.length;
-      const all = [...names, ...(strange ? [strange === 1 ? 'a domain whose name is not known' : `${strange} domains whose names are not known`] : [])];
-      return listed(all.length > most + 1 ? [...all.slice(0, most), `${all.length - most} more`] : all);
+      // All of them, because this is what somebody reads to check a token.
+      return listed([...names, ...(strange ? [strange === 1 ? 'a domain whose name is not known' : `${strange} domains whose names are not known`] : [])]);
     }
     case 'all-zones': return 'All domains of this account, also those that are added later';
     case 'every-zone': return owner === 'account' ? 'All domains of this account, also those that are added later' : 'All domains of all accounts that you can open';
@@ -261,20 +261,25 @@ export function differences(asked: TokenBody, saved: ApiToken): string[] {
 
 /* ---------- In words ---------- */
 
-export interface Grant { text: string; names: string[]; /** It takes something away. */ denies?: boolean; /** This app does not understand it. */ unclear?: boolean }
+export interface Grant { text: string; names: string[]; /** The domains by their ID, if it counts for some of them only. */ zones?: Record<string, string>; /** It takes something away. */ denies?: boolean; /** This app does not understand it. */ unclear?: boolean }
 /** What a token may do, one entry for each policy. */
 export function grantsOf(policies: TokenPolicy[], owner: Owner, account: string, zoneName: (id: string) => string | undefined, groups: PermissionGroup[] = []): Grant[] {
   return policies.map((p) => {
     const where = whereOf(p.resources, account), denies = p.effect !== 'allow';
     const names = (p.permission_groups ?? []).map((g) => nameFor(g.name ?? groups.find((x) => x.id === g.id)?.name)).sort((a, b) => a.localeCompare(b));
-    return { text: where ? whereText(where, owner, zoneName) : `Something else in Cloudflare: ${Object.keys(p.resources ?? {}).join(', ') || 'not named'}`, names, ...(denies && { denies }), ...(!where && { unclear: true }) };
+    return { text: where ? whereText(where, owner, zoneName) : `Something else in Cloudflare: ${Object.keys(p.resources ?? {}).join(', ') || 'not named'}`, names, ...(where?.kind === 'zones' && { zones: Object.fromEntries(where.zones.map((z) => [z, zoneName(z) ?? `the domain with the ID ${z}, whose name is not known`])) }), ...(denies && { denies }), ...(!where && { unclear: true }) };
   });
 }
-/** What a change gives and takes, as "permission: place". */
+/** What a change gives and takes, as "permission: places". Domains are compared one by one, so that an exchanged one is seen. */
 export function changesOf(before: Grant[], after: Grant[]) {
-  const list = (grants: Grant[]) => new Set(grants.flatMap((g) => g.names.map((n) => `${g.denies ? 'Not ' : ''}${n}: ${g.text.charAt(0).toLowerCase()}${g.text.slice(1)}`)));
+  const list = (grants: Grant[]) => new Map(grants.flatMap((g) => g.names.flatMap((n) => Object.entries(g.zones ?? { '': `${g.text.charAt(0).toLowerCase()}${g.text.slice(1)}` }).map(([zone, place]) => [`${g.denies ? 'Not ' : ''}${n}\n${zone || place}`, place] as const))));
   const a = list(before), b = list(after);
-  return { gained: [...b].filter((x) => !a.has(x)), lost: [...a].filter((x) => !b.has(x)) };
+  const only = (some: Map<string, string>, others: Map<string, string>) => {
+    const out = new Map<string, string[]>();
+    for (const [key, place] of some) if (!others.has(key)) { const [name] = key.split('\n'); out.set(name, [...(out.get(name) ?? []), place]); }
+    return [...out].map(([name, places]) => `${name}: ${listed(places.sort())}`);
+  };
+  return { gained: only(b, a), lost: only(a, b) };
 }
 /** Its first and last characters, to tell tokens apart. Older tokens do not have them. */
 export const recognise = ({ token_prefix, token_suffix }: ApiToken) => (token_suffix ? `${token_prefix ? `${token_prefix}_` : ''}\u2026${token_suffix}` : undefined);

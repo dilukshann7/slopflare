@@ -9,7 +9,7 @@ import { Choices, StepDialog } from '../ui/steps';
 import { toast } from '../ui/toast';
 import { Pick } from './members';
 import { AppWarning, defOf, inUse, useAppToken, useMe, usePermissions, useTokenBase, useTokenKeys, Warning } from './token-data';
-import type { Secret } from './token-secret';
+import { useSecretOnItsWay, type Secret } from './token-secret';
 
 interface Props {
   owner: Owner;
@@ -52,15 +52,16 @@ function Form({ owner, token, onMade, onClose, groups, user }: Props & { groups:
     if (!token) {
       const { result } = await call<ApiToken & { value?: string }>({ method: 'POST', path: base, body });
       if (!result?.value) throw new Error('Cloudflare made the token, but did not send its secret. Open it in the list and make a new secret.');
-      // The secret goes to its window and nowhere else.
+      // The secret goes to its window and nowhere else. That one stands alone, so this one closes without waiting for the lists.
       onMade?.({ name: body.name, value: result.value, odd: differences(body, result) });
-      return;
+      return onClose();
     }
     const path = `${base}/${enc(token.id)}`;
     if (!sameToken(token, await get<ApiToken>(path))) throw new Error('This token was changed elsewhere after you opened it. Close this window and open it again, so that the other change is not lost.');
     const { result } = await call<ApiToken | null>({ method: 'PUT', path, body }), odd = result ? differences(body, result) : [];
     if (odd.length) throw new Error(`Cloudflare did not save ${odd.join(' and ')} as you chose. Close this window and look at the token.`);
   }, { success: token ? 'Changes saved' : 'Token created', refresh: useTokenKeys(owner), needs, inline: true, onDone: onClose });
+  useSecretOnItsWay(!token && send.isPending);
 
   const next = async () => {
     setAttempt((n) => n + 1);

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { PHASES } from '../../src/renderer/src/data/phases';
 import { SECTIONS, ZONE } from '../../src/renderer/src/data/resources';
-import { byHand, nameInForm, tokenUrl } from '../../src/renderer/src/lib/token';
+import { byHand, nameInForm, permissionName, tokenUrl } from '../../src/renderer/src/lib/token';
 
 // The permission reference at developers.cloudflare.com/fundamentals/api/how-to/account-owned-token-template.
 const DOCUMENTED = new Set([
@@ -49,6 +49,13 @@ describe('permissions to add by hand', () => {
     expect(access(byHand('edit'), 'Allow Request Tracer')).toBe('Read');
     expect(access(byHand('edit'), 'Registrar Domains')).not.toBe('Edit');
     expect(byHand('read').filter((p) => p.access === 'Edit').map((p) => `${p.scope} ${p.name}`)).toEqual(['Account Logs', 'Zone Logs']);
+  });
+  it('names the level that can also add and delete', () => {
+    // In Cloudflare's schema, only the group "Magic Network Monitoring Admin" may add and delete flow rules.
+    expect(permissionName('Magic Network Monitoring Config', 'Edit')).toBe('Magic Network Monitoring Admin');
+    expect(permissionName('Magic Network Monitoring Config', 'Read')).toBe('Magic Network Monitoring Read');
+    expect(byHand('edit').find((p) => p.name === 'Magic Network Monitoring')?.access).toBe('Admin');
+    expect(permissionName('DNS', 'Edit')).toBe('DNS Edit');
   });
   it('lists every permission once', () => {
     const ids = byHand('edit').map((p) => p.scope + p.name);

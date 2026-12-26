@@ -10,7 +10,7 @@ import { ask, Async, Badge, Button, Card, CopyButton, Empty, Page } from '../ui/
 import type { ItemProps } from './registry';
 import { AppWarning, defOf, inUse, useAppToken, useTokenBase, useTokenKeys } from './token-data';
 import { Grants, TokenForm } from './token-form';
-import { SecretDialog, type Secret } from './token-secret';
+import { SecretDialog, useSecretOnItsWay, type Secret } from './token-secret';
 
 export const AccountTokenPage = ({ id }: ItemProps) => <TokenPage owner="account" id={id} />;
 export const OwnTokenPage = ({ id }: { id: string }) => <TokenPage owner="user" id={id} />;
@@ -23,9 +23,12 @@ function TokenPage({ owner, id }: { owner: Owner; id: string }) {
   const query = useApi(['api-token', base, id], () => get<ApiToken>(path)), token = query.data;
   const use = inUse(useAppToken(), id), [editing, setEditing] = useState<ApiToken | null>(null), [secret, setSecret] = useState<Secret | null>(null);
   const names = new Map((zones.data ?? []).map((z) => [z.id, z.name]));
+  /** Until the answer is there. The lists are loaded again after that. */
+  const [waiting, setWaiting] = useState(false);
 
   const roll = useAction(async (name: string) => {
-    const { result } = await call<string>({ method: 'PUT', path: `${path}/value`, body: {} });
+    setWaiting(true);
+    const { result } = await call<string>({ method: 'PUT', path: `${path}/value`, body: {} }).finally(() => setWaiting(false));
     if (typeof result !== 'string' || !result) throw new Error('Cloudflare did not send the new secret. The old one may not work any more, so try once more.');
     // The secret goes to its window and nowhere else.
     setSecret({ name, value: result, app: use === 'yes' });
@@ -33,6 +36,7 @@ function TokenPage({ owner, id }: { owner: Owner; id: string }) {
     // With its old secret, the app would only get refusals now.
     refresh: use === 'yes' ? [] : keys, needs,
   });
+  useSecretOnItsWay(waiting);
   const turn = useAction(async (on: boolean) => {
     const now = await get<ApiToken>(path);
     if (!sameToken(token!, now)) throw new Error('This token was changed elsewhere in the meantime. Look at it again, and then try once more.');

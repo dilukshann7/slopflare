@@ -15,6 +15,12 @@ export interface Secret {
   app?: boolean;
 }
 
+/** Asks before the page is left while Cloudflare makes a secret, because its answer is the only one that has it. */
+export function useSecretOnItsWay(waiting: boolean) {
+  const question = { title: 'Leave before you see the new secret?', body: 'Cloudflare is sending it now, and only once. If you leave, nobody can see it, and you have to make another one.', action: 'Leave' };
+  useLeaveGuard(() => waiting, question, { ...question, title: 'Close before you see the new secret?', action: 'Close' });
+}
+
 /** Shows a secret once. Until it was copied, only a clear answer closes the window. */
 export function SecretDialog({ secret: { name, value, odd = [], app }, onClose }: { secret: Secret; onClose: () => void }) {
   const [copied, setCopied] = useState(false), [busy, setBusy] = useState(false), [error, setError] = useState(''), asking = useRef(false);

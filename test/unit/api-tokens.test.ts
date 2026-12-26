@@ -170,11 +170,21 @@ describe('a token in words', () => {
       { effect: 'allow', permission_groups: [{ id: id('DNS Write'), name: 'DNS Write' }, { id: id('Page Shield Read') }], resources: { [`com.cloudflare.api.account.zone.${ZONE}`]: '*' } },
       { effect: 'deny', permission_groups: [{ id: '1', name: 'Zone Read' }], resources: { 'com.cloudflare.edge.r2.bucket.x': '*' } },
     ], 'account', ACCOUNT, named, groups);
-    expect(list).toEqual([{ text: 'example.com', names: ['Client-side security Read', 'DNS Edit'] }, { text: 'Something else in Cloudflare: com.cloudflare.edge.r2.bucket.x', names: ['Zone Read'], denies: true, unclear: true }]);
+    expect(list).toEqual([{ text: 'example.com', names: ['Client-side security Read', 'DNS Edit'], zones: { [ZONE]: 'example.com' } }, { text: 'Something else in Cloudflare: com.cloudflare.edge.r2.bucket.x', names: ['Zone Read'], denies: true, unclear: true }]);
   });
   it('says what a change gives and takes', () => {
     const a = [{ text: 'example.com', names: ['DNS Read', 'Zone Read'] }], b = [{ text: 'example.com', names: ['DNS Edit', 'Zone Read'] }, { text: 'This account', names: ['Billing Read'] }];
     expect(changesOf(a, b)).toEqual({ gained: ['DNS Edit: example.com', 'Billing Read: this account'], lost: ['DNS Read: example.com'] });
+  });
+  it('names every domain, and sees when one of many is exchanged', () => {
+    const zone = (n: number) => String(n).padStart(32, '0'), name = (z: string) => (Number(z) < 90 ? `site${Number(z)}.example` : undefined);
+    const grants = (...sites: number[]) => grantsOf([{ effect: 'allow', permission_groups: [{ id: id('DNS Write'), name: 'DNS Write' }, { id: '1', name: 'Zone Read' }], resources: Object.fromEntries(sites.map((n) => [`com.cloudflare.api.account.zone.${zone(n)}`, '*'])) }], 'account', ACCOUNT, name, groups);
+    expect(grants(0, 1, 2, 3, 4, 5)[0].text).toBe('site0.example, site1.example, site2.example, site3.example, site4.example and site5.example');
+    expect(changesOf(grants(0, 1, 2, 3, 4, 5), grants(0, 1, 2, 3, 4, 9))).toEqual({ gained: ['DNS Edit: site9.example', 'Zone Read: site9.example'], lost: ['DNS Edit: site5.example', 'Zone Read: site5.example'] });
+    expect(changesOf(grants(0, 1), grants(0, 1, 2, 3))).toEqual({ gained: ['DNS Edit: site2.example and site3.example', 'Zone Read: site2.example and site3.example'], lost: [] });
+    // Two domains without a known name are not the same one.
+    expect(changesOf(grants(0, 98), grants(0, 99)).gained[0]).toContain(zone(99));
+    expect(changesOf(grants(0, 98), grants(98, 0))).toEqual({ gained: [], lost: [] });
   });
   it('is recognised by its ends', () => {
     expect(recognise({ id: '', name: '', token_prefix: 'cfat', token_suffix: 'a1b2' })).toBe('cfat_\u2026a1b2');
